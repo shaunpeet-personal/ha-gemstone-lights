@@ -1,6 +1,8 @@
 import { accents, bulbs, draw, numbers, outputs, pack, reflectedRun, rgb, track } from "./geometry.js";
+import { cameraControls, designerStyles, icon, paintPreview } from "./preview.js";
 
 export const styles = `
+  ${designerStyles}
   [hidden] {display:none!important}
   nav,.actions,.steps,.tiles,.choice,.inline {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   nav {margin:0 0 20px;gap:4px;border-bottom:1px solid var(--line)}
@@ -103,6 +105,7 @@ export class StudioEditor {
     this.status = root.querySelector("#message");
     this.banner = root.querySelector("#session");
     this.angle = 32;
+    this.previewSize = new ResizeObserver(() => this.paintDock());
     this.bindings = [];
     root.addEventListener("click", (e) => {
       const target = e.target.closest("button[data-action]");
@@ -114,10 +117,7 @@ export class StudioEditor {
       try {
         this.bindings[input.dataset.field](input);
         input.setCustomValidity("");
-        if (input.validity.valid) {
-          this.paint();
-          if (input.type !== "range" && this.page === "Editor") this.edited = Date.now();
-        }
+        if (input.validity.valid) this.paint();
       } catch (err) {
         input.setCustomValidity(err.message);
       }
@@ -126,15 +126,19 @@ export class StudioEditor {
 
   connect() {
     this.disconnect();
+    const dock = this.main.querySelector("#preview");
+    if (dock) this.previewSize.observe(dock);
     this.timer = setInterval(() => this.tick(), 1000);
   }
 
   disconnect() {
     clearInterval(this.timer);
+    this.previewSize.disconnect();
   }
 
   reset() {
     this.go("Shows");
+    this.previewSize.disconnect();
     this.data = this.layout = null;
     this.bindings = [];
     this.drawing = null;
@@ -167,6 +171,7 @@ export class StudioEditor {
     const now = Date.now();
     if (
       session?.kind === "preview" &&
+      session.token === this.previewToken &&
       session.mine &&
       !session.restoring &&
       this.edited > (session.due - 900) * 1000 &&
@@ -187,7 +192,7 @@ export class StudioEditor {
   }
 
   countdown() {
-    const node = this.banner.querySelector("span");
+    const node = this.root.querySelector('[role="timer"]');
     if (!node) return;
     const session = this.data.session;
     const left = Math.max(0, Math.ceil(session.due - Date.now() / 1000));
@@ -200,6 +205,12 @@ export class StudioEditor {
 
   updateBanner() {
     const session = this.data.session;
+    if (session?.token !== this.previewToken) this.previewToken = null;
+    if (this.page === "Editor") {
+      this.banner.replaceChildren();
+      this.renderDock(session);
+      return;
+    }
     const current = this.main.querySelector('[data-action="playCurrent"]');
     if (current) current.disabled = !!session;
     for (const control of this.main.querySelectorAll("[data-play]")) {
@@ -228,6 +239,11 @@ export class StudioEditor {
     this.countdown();
   }
 
+  markEdited() {
+    this.dirty = true;
+    if (this.page === "Editor") this.edited = Date.now();
+  }
+
   field(title, value, accept, type = "text", options = {}) {
     const index =
       this.bindings.push((input) => {
@@ -240,7 +256,7 @@ export class StudioEditor {
         if (typeof v === "number" && !(options.decimal ? Number.isFinite(v) : Number.isInteger(v)))
           throw Error("Check this number.");
         accept(v);
-        if (!options.view) this.dirty = true;
+        if (!options.view) this.markEdited();
       }) - 1;
     const attr = `data-field="${index}"`;
     if (type === "select")
@@ -271,6 +287,11 @@ export class StudioEditor {
   }
 
   render() {
+    this.previewSize.disconnect();
+    this.root.host.style.removeProperty("--preview-space");
+    if (this.page === "Editor" && this.main.querySelector(".fold")) {
+      this.expanded = new Set([...this.main.querySelectorAll(".fold[open]")].map((el) => el.dataset.fold));
+    }
     this.bindings = [];
     this.drawing = null;
     const where = this.page === "Editor" ? "Shows" : this.page === "Rotation" ? "Schedules" : this.page;
@@ -292,7 +313,13 @@ export class StudioEditor {
             ? this.rotation()
             : this.library();
     this.updateBanner();
-    this.paint();
+    this.paint(false);
+    const dock = this.main.querySelector("#preview");
+    if (dock) {
+      this.previewSize.observe(dock);
+      const selected = this.main.querySelector('.group-bar [aria-pressed="true"]');
+      if (selected) selected.parentElement.scrollLeft = selected.offsetLeft - selected.parentElement.offsetLeft - 8;
+    }
   }
 
   currentPreset() {
@@ -399,8 +426,8 @@ export class StudioEditor {
       </div>${actions(button("Save schedule", "save", "schedules", "primary"), button("Cancel", "nav", "Schedules"))}`;
   }
 
-  diagram(runs, plan = false, index = -1, groups = []) {
-    this.drawing = { runs, plan, index, groups };
+  diagram(runs, plan = false, index = -1) {
+    this.drawing = { runs, plan, index };
     return `<canvas width="760" height="340" aria-label="${plan ? "Plan" : "3D"} bulb layout"></canvas>
       ${
         plan
@@ -417,7 +444,7 @@ export class StudioEditor {
       }`;
   }
 
-  paint() {
+  paint(repaintPreview = true) {
     const preview = this.main.querySelector("[data-pattern]");
     if (preview) {
       try {
@@ -431,10 +458,15 @@ export class StudioEditor {
         preview.textContent = err.message;
       }
     }
+    if (this.page === "Editor") {
+      this.summarize();
+      if (repaintPreview) this.paintDock();
+      return;
+    }
     const canvas = this.main.querySelector("canvas");
     if (!canvas || !this.drawing) return;
-    const { runs, plan, index, groups } = this.drawing;
-    draw(canvas, runs, this.angle, plan, index, groups, this.item?.brightness);
+    const { runs, plan, index } = this.drawing;
+    draw(canvas, runs, this.angle, plan, index);
   }
 
   devicePicker(key, change) {
@@ -597,98 +629,163 @@ export class StudioEditor {
       </details>`;
   }
 
-  editor() {
-    const show = this.item,
-      group = show.groups[this.selected];
-    const d = this.data.controllers[group?.controller];
-    const count = sum(d?.counts ?? []);
-    const map = this.data.maps[group?.controller];
-    const mapped = map && same(map.counts, d?.counts) && map.runs.length;
-    const controls = `<div class="paper">${this.bind(show, "name", "Show name")}
-      ${this.bind(show, "brightness", "Master brightness · 0–255", "number")}
-      ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
-      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}</div>`;
-    const groups = `<div class="inline"><h2>Groups</h2>${button("+ Group", "addGroup")}</div>
-      <div class="choice">${show.groups.map((g, i) => button(g.name || `Group ${i + 1}`, "select", i, "", i === this.selected)).join("")}</div>`;
-    const save = actions(
-      button("Save draft", "save", "drafts"),
-      button("Share show", "save", "shows", "primary"),
-      button("Cancel", "nav", "Shows"),
-    );
-    let content = "";
-    if (group) {
-      const animation = group.animation;
-      const native = Object.entries(d?.native ?? {});
-      const picker = this.devicePicker(group.controller, (key) => this.act("groupDevice", key));
-      const animationOk = d?.firmware === "1.1.5" && native.length;
-      const matches = same(group.counts, d?.counts);
-      const preview = mapped
-        ? this.diagram(
-            map.runs,
-            false,
-            -1,
-            show.groups.filter((g) => g.controller === group.controller),
-          ) + hint("Mapped bulbs · Palette preview only. Use Apply & restart to check actual motion.")
-        : "";
-      const palette = group.colors
-        .map(
-          (color, i) => `<div class="swatch">
-        ${this.field(
-          `Colour ${i + 1}`,
-          rgb(color & 0xffffff),
-          (hex) => {
-            group.colors[i] = pack(hex, group.colors[i] >>> 24);
-          },
-          "color",
-        )}
-        ${this.field(
-          "White",
-          color >>> 24,
-          (v) => {
-            group.colors[i] = pack(rgb(group.colors[i] & 0xffffff), v);
-          },
-          "number",
-        )}
-        ${group.colors.length > 1 ? button("Remove", "removeColor", i) : ""}</div>`,
-        )
-        .join("");
-      content = `<div class="paper">${this.bind(group, "name", "Group name")}${picker}
-        ${
-          matches && count
-            ? `${hint(`${count} bulbs · ${native.length} native zones`)}${preview}
-        <div class="choice">${button("Static", "mode", "static", "", !animation)}
-          ${animationOk ? button("Animated", "mode", "animated", "", !!animation) : ""}</div>
-        ${
-          animation
-            ? `${hint("A controller supports up to four animated native zones.")}
-          ${this.field("Native zone", group.zone, (id) => this.act("zone", id), "select", {
-            items: native.map(([key, z]) => [key, z.name]),
-          })}
-          ${this.bind(group, "animation", "Effect", "select", { items: this.data.effects.map((e) => [e, e.replaceAll("_", " ")]) })}
-          ${this.bind(group, "speed", "Speed", "number")}${this.bind(group, "reverse", "Reverse direction", "checkbox")}`
-            : `${!animationOk ? hint("Animations need native zones on Hub2 firmware 1.1.5. Static groups work without zones.") : ""}
-          ${mapped ? actions(...map.runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
-          ${this.patternControls(group, mapped ? map.runs : [])}
-          ${this.field(
-            "Bulbs, for example 1–5, 8, 12",
-            group.bulbs.join(", "),
-            (v) => {
-              group.bulbs = numbers(v, count);
-            },
-            "text",
-            { length: 400000 },
-          )}
-          ${this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox")}`
-        }
-        ${this.bind(group, "level", "Relative brightness · 0–255", "number")}${palette}
-        ${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}`
-            : hint("Controller or outputs changed. Remove this group or choose a new controller.")
-        }
-        ${actions(button("Remove group", "removeGroup", "", "remove"))}</div>`;
+  renderDock(session) {
+    const dock = this.main.querySelector("#preview");
+    const live = session?.kind === "preview";
+    const own = live && session.mine && session.token === this.previewToken;
+    const count = new Set(this.item.groups.map((g) => g.controller)).size;
+    const scope = `Whole show · ${count} controller${count === 1 ? "" : "s"}`;
+    const disabled = session || !count ? "disabled" : "";
+    const modes = `<div class="destinations" role="group" aria-label="Preview destination">
+      <button type="button" ${live ? 'data-action="stop"' : ""} aria-pressed="${!live}">
+        ${icon("here")}Preview here</button>
+      <button type="button" data-action="preview" aria-pressed="${live}" ${disabled}
+        title="Replace playback on every controller in this show"
+        aria-label="Preview live" aria-describedby="scope">${icon("live")}<span>Preview live
+        <small id="scope">${live ? "On controllers" : scope}</small></span></button></div>`;
+    let state = "";
+    if (session) {
+      const label = live ? (own ? "Live" : "Existing preview")
+        : session.kind === "identify" ? "Identifying" : `Playing · ${session.name}`;
+      state = session.restoring
+        ? `<div class="session-state">Restoration pending. ${button("Retry", "stop")}</div>`
+        : `<div class="session-state"><strong>${escape(label)}</strong>
+          ${session.due ? '<span role="timer"></span>' : ""}
+          ${own || (session.kind === "identify" && session.mine) ? button("Extend", "extend") : ""}
+          ${!live ? button("Stop", "stop") : ""}</div>`;
     }
-    return `<h1>Show designer</h1>${controls}${groups}${content}${save}
-      ${hint("Apply & restart replaces playback on every selected controller. Edits stay here until you apply. Preview restores after 15 minutes unless extended.")}
-      ${actions(button("Apply & restart", "preview", "", "primary"))}`;
+    if (live) {
+      dock.innerHTML = modes + state + (session.restoring ? "" :
+        `${button("Stop live preview", "stop", "", "stop")}
+        ${own ? `<div class="live-actions">${button("Apply & restart", "preview")}</div>
+          <p class="caption">Edits stay here until applied · 15 min idle limit</p>`
+          : '<p class="caption">Stop this preview before starting another.</p>'}`);
+    } else {
+      const full = this.camera.full;
+      dock.innerHTML = modes + state + `<div class="views" role="group" aria-label="On-screen view">
+        ${button("Editing", "view", "editing", "", !full)}
+        ${button("Full 3D", "view", "full", "", full)}
+        ${full ? cameraControls() : ""}</div>
+        <div class="scene"><canvas role="img"></canvas><span></span></div><p class="caption"></p>`;
+    }
+    this.countdown();
+    this.paintDock();
+  }
+
+  paintDock() {
+    const dock = this.main.querySelector("#preview");
+    if (!dock) return;
+    this.root.host.style.setProperty("--preview-space", `${dock.offsetHeight + 8}px`);
+    paintPreview(dock, this.data, this.item, this.item.groups[this.selected], this.camera);
+  }
+
+  fold(key, title, body) {
+    return `<details class="fold" data-fold="${key}" ${this.expanded.has(key) ? "open" : ""}>
+      <summary>${icon(key)}<span>${title}<span data-summary="${key}"></span></span>${icon("chevron")}</summary>
+      ${body}</details>`;
+  }
+
+  summarize() {
+    const show = this.item, g = show.groups[this.selected];
+    if (!g) return;
+    const active = this.main.querySelector('.group-bar [aria-pressed="true"]');
+    active.textContent = g.name || `Group ${this.selected + 1}`;
+    const d = this.data.controllers[g.controller];
+    const summary = (key, html) => {
+      const node = this.main.querySelector(`[data-summary="${key}"]`);
+      if (node) node.innerHTML = html;
+    };
+    const dot = (color) => {
+      const label = `${rgb(color & 0xffffff)} · White ${color >>> 24}`;
+      return `<i role="img" aria-label="${label}" title="${label}" style="background:${rgb(color)}"></i>`;
+    };
+    const level = (n) => `${Math.round(n * 100 / 255)}%`;
+    summary("colours", g.colors.slice(0, 6).map(dot).join("") +
+      (g.colors.length > 6 ? `+${g.colors.length - 6}` : "") +
+      `${icon("brightness")} ${level(show.brightness)} master · ${level(g.level)} group${g.mirror_colors ? " · Mirrored" : ""}`);
+    summary("animation", g.animation ? escape(g.animation.replaceAll("_", " ")) : "Static");
+    summary("settings", `Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} · Background ${dot(g.background ?? 0)}`);
+    const zone = g.animation ? ` · ${d?.native[g.zone]?.name ?? "Missing zone"}` : "";
+    const count = g.bulbs.length;
+    summary("bulbs", escape(`${d?.name ?? "Missing controller"}${zone} · ${count} bulb${count === 1 ? "" : "s"}`));
+  }
+
+  colourFields(label, color, update, remove = "") {
+    return `<div class="swatch">
+      ${this.field(label, rgb(color & 0xffffff), (hex) => {
+        color = pack(hex, color >>> 24);
+        update(color);
+      }, "color")}
+      ${this.field(label === "Background" ? "Background white" : "White", color >>> 24, (v) => {
+        if (v < 0 || v > 255) throw Error("White must be between 0 and 255.");
+        color = pack(rgb(color & 0xffffff), v);
+        update(color);
+      }, "number")}${remove}</div>`;
+  }
+
+  groupControls(show, group) {
+    const d = this.data.controllers[group.controller];
+    const count = sum(d?.counts ?? []);
+    const map = this.data.maps[group.controller];
+    const runs = map && same(map.counts, d?.counts) ? map.runs : [];
+    const native = Object.entries(d?.native ?? {});
+    const animationOk = d?.firmware === "1.1.5" && native.length > 0;
+    const animated = !!group.animation;
+    const picker = this.devicePicker(group.controller, (key) => this.act("groupDevice", key));
+    const remove = actions(button("Remove group", "removeGroup", "", "remove"));
+    if (!count || !same(group.counts, d?.counts))
+      return picker + hint("Controller or outputs changed. Remove this group or choose a new controller.") + remove;
+    const palette = group.colors.map((color, i) =>
+      this.colourFields(`Colour ${i + 1}`, color, (v) => { group.colors[i] = v; },
+        group.colors.length > 1 ? button("Remove", "removeColor", i) : "")
+    ).join("");
+    const colours = this.fold("colours", "Colours &amp; brightness", `
+      <div class="form">${this.bind(show, "brightness", "Master brightness · 0–255", "number")}
+      ${this.bind(group, "level", "Relative brightness · 0–255", "number")}</div>
+      ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
+      ${palette}${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}
+      ${animated ? "" : this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox")}`);
+    const animation = this.fold("animation", "Animation", `
+      <div class="choice">${button("Static", "mode", "static", "", !animated)}
+      ${animationOk ? button("Animated", "mode", "animated", "", animated) : ""}</div>
+      ${!animationOk ? hint("Animations need native zones on Hub2 firmware 1.1.5. Static groups work without zones.") : ""}
+      ${animated ? this.bind(group, "animation", "Effect", "select", {
+        items: this.data.effects.map((e) => [e, e.replaceAll("_", " ")]),
+      }) + hint("Use up to four animated native zones per controller. Choose the zone under Zones & bulbs.") : ""}`);
+    const settings = animated ? this.fold("settings", "Animation settings", `
+      ${this.bind(group, "speed", "Speed", "number")}
+      ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
+      ${this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
+      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}
+      ${hint("Speed override applies to the whole show. Native effects determine how the background is used.")}`) : "";
+    const selection = animated
+      ? this.field("Native zone", group.zone, (id) => this.act("zone", id), "select", {
+          items: native.map(([key, z]) => [key, z.name]),
+        })
+      : `${runs.length ? actions(...runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
+        ${this.patternControls(group, runs)}
+        ${this.field("Bulbs, for example 1–5, 8, 12", group.bulbs.join(", "), (v) => {
+          group.bulbs = numbers(v, count);
+        }, "text", { length: 400000 })}`;
+    const targets = this.fold("bulbs", "Zones &amp; bulbs",
+      picker + hint(`${count} bulbs · ${native.length} native zone${native.length === 1 ? "" : "s"}`) + selection + remove);
+    return colours + animation + settings + targets;
+  }
+
+  editor() {
+    const show = this.item, group = show.groups[this.selected];
+    this.expanded ??= new Set(group?.bulbs.length ? [] : ["bulbs"]);
+    const groups = show.groups.map((g, i) =>
+      button(g.name || `Group ${i + 1}`, "select", i, "", i === this.selected)).join("");
+    return `<h1 class="designer-title">Show designer</h1>
+      <div id="preview" role="region" aria-label="Show preview"></div>
+      <div class="form">${this.bind(show, "name", "Show name")}
+      ${group ? this.bind(group, "name", "Group name") : ""}</div>
+      <div class="group-bar"><div class="choice" role="group" aria-label="Groups">${groups}</div>
+      ${button("+ Group", "addGroup")}</div>
+      ${group ? this.groupControls(show, group) : hint("Add a group to choose a controller and bulbs.")}
+      ${actions(button("Save draft", "save", "drafts"), button("Share show", "save", "shows", "primary"),
+        button("Cancel", "nav", "Shows"))}`;
   }
 
   leave() {
@@ -697,6 +794,11 @@ export class StudioEditor {
 
   go(page) {
     this.page = page;
+    this.root.host.style.removeProperty("--preview-space");
+    this.previewToken = null;
+    this.edited = 0;
+    this.camera = { full: false, angle: 32, zoom: 1 };
+    this.expanded = null;
     this.dirty = false;
     this.selected = 0;
     this.item = null;
@@ -709,8 +811,15 @@ export class StudioEditor {
   async command(payload) {
     this.busy = true;
     this.main.inert = true;
+    const dock = this.main.querySelector("#preview");
+    const pending = { stop: "Restoring playback…", preview: "Applying whole show…" }[payload.op];
+    if (dock && pending) {
+      dock.setAttribute("aria-busy", "true");
+      dock.dataset.pending = pending;
+    }
     try {
       const result = await this.request(payload);
+      if (payload.op === "preview") this.previewToken = result.session?.token;
       if (["save", "delete", "load"].includes(payload.op)) this.data = result;
       else {
         this.data.session = result.session;
@@ -729,6 +838,8 @@ export class StudioEditor {
       }
       throw error;
     } finally {
+      dock?.removeAttribute("aria-busy");
+      dock?.removeAttribute("data-pending");
       this.main.inert = false;
       this.busy = false;
     }
@@ -739,10 +850,11 @@ export class StudioEditor {
     const session = this.data?.session;
     const group = this.item?.groups?.[this.selected];
     const run = this.layout?.runs[this.selected];
-    const other = ["stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun"];
+    const other = ["stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "view", "camera"];
     if (!other.includes(action)) {
       const invalid = this.main.querySelector(":invalid");
       if (invalid) {
+        for (let el = invalid.closest("details"); el; el = el.parentElement.closest("details")) el.open = true;
         invalid.reportValidity();
         return;
       }
@@ -750,6 +862,15 @@ export class StudioEditor {
     if (action !== "sync") this.message();
     try {
       switch (action) {
+        case "view":
+          this.camera.full = arg === "full";
+          this.renderDock(session);
+          return;
+        case "camera":
+          if (arg === "left" || arg === "right") this.camera.angle += arg === "left" ? -15 : 15;
+          else this.camera.zoom = Math.min(4, Math.max(.5, this.camera.zoom * (arg === "in" ? 1.25 : .8)));
+          this.paintDock();
+          return;
         case "playCurrent":
         case "play": {
           if (session) throw Error("Stop the current session first.");
@@ -890,7 +1011,7 @@ export class StudioEditor {
         case "removeGroup":
           (action === "removeRun" ? this.layout.runs : this.item.groups).splice(this.selected, 1);
           this.selected = 0;
-          this.dirty = true;
+          this.markEdited();
           break;
         case "order":
           if (arg === "random" && new Set(this.item.shows).size !== this.item.shows.length) {
@@ -921,13 +1042,13 @@ export class StudioEditor {
           const key = Object.keys(this.data.controllers)[0];
           if (!key) throw Error("Add a controller before creating a group.");
           this.selected = this.item.groups.push(this.newGroup(key)) - 1;
-          this.dirty = true;
+          this.markEdited();
           break;
         }
         case "pattern": {
           const { picks } = this.accentSelection();
           group.bulbs = arg === "add" ? [...new Set([...group.bulbs, ...picks])] : picks;
-          this.dirty = true;
+          this.markEdited();
           break;
         }
         case "fromRun": {
@@ -935,7 +1056,7 @@ export class StudioEditor {
           group.bulbs = bulbs(source);
           this.pattern.source = `run/${arg}`;
           group.name = source.name;
-          this.dirty = true;
+          this.markEdited();
           break;
         }
         case "groupDevice":
@@ -946,11 +1067,12 @@ export class StudioEditor {
           });
           delete group.zone;
           delete group.animation;
-          this.dirty = true;
+          this.markEdited();
           break;
         case "mode":
         case "zone": {
           const native = this.data.controllers[group.controller].native;
+          if (action === "mode" && (arg === "animated") === !!group.animation) return;
           if (action === "mode" && arg === "static") {
             delete group.zone;
             delete group.animation;
@@ -960,20 +1082,22 @@ export class StudioEditor {
             group.bulbs = [...native[group.zone].bulbs];
             group.animation ||= "wave";
           }
-          this.dirty = true;
+          this.markEdited();
           break;
         }
         case "addColor":
           group.colors.push(0xffffff);
-          this.dirty = true;
+          this.markEdited();
           break;
         case "removeColor":
           group.colors.splice(Number(arg), 1);
-          this.dirty = true;
+          this.markEdited();
           break;
         case "identify":
         case "preview": {
-          if (session && (!session.mine || session.kind !== action || session.restoring))
+          if (action === "preview" && !this.item.name.trim()) throw Error("Name the show before previewing live.");
+          if (session && (!session.mine || session.kind !== action || session.restoring ||
+              (action === "preview" && session.token !== this.previewToken)))
             throw Error("Stop the current session first.");
           const value =
             action === "preview"

@@ -112,7 +112,8 @@ async function installPanel(page) {
     if (url.origin !== "https://studio.invalid") return route.abort();
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
-    if (!["/studio.js", "/editor.js", "/geometry.js"].includes(url.pathname)) return route.abort();
+    if (!["/studio.js", "/editor.js", "/geometry.js", "/preview.js"].includes(url.pathname))
+      return route.abort();
     return route.fulfill({
       path: path.join(__dirname, "../custom_components/gemstone_lights", url.pathname),
       contentType: "application/javascript",
@@ -227,14 +228,15 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Gable");
   await click("+ Group");
   await page.getByRole("combobox", { name: "Controller" }).selectOption({ label: "Secondary" });
+  await page.locator('[data-fold="animation"] > summary').click();
   await click("Animated");
   await click("Save draft");
   await page.getByText("Private draft saved.").waitFor();
   await check("designer");
-  await click("Apply & restart");
+  await click("Preview live");
   await page.getByText(/Preview ending/).waitFor();
   await click("Extend");
-  await click("Stop");
+  await click("Stop live preview");
   await click("Share show");
   await page.getByText("Shared show saved.").waitFor();
   await click("Play");
@@ -360,6 +362,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   await page.getByLabel("Pattern origin").selectOption("reflect");
   assert.equal(await page.evaluate(() => document.querySelector("gemstone-roofline-studio").scrollWidth <= 320), true);
   await click("Use pattern");
+  await page.locator('[data-fold="colours"] > summary').click();
   await page.getByLabel("Mirror colours from both ends").check();
   await click("Share show");
   await page.getByText("Shared show saved.").waitFor();
@@ -368,6 +371,251 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   assert.deepEqual(group.bulbs, [12, 8]);
   assert.equal(group.mirror_colors, true);
   assert.deepEqual(await page.evaluate(() => window.ops), ["load", "save", "save"]);
+});
+
+async function designer(t, options = {}) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 780 } });
+  page.setDefaultTimeout(4500);
+  if (options.clock) await page.clock.install();
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  t.after(() => assert.deepEqual(errors, []));
+  await installPanel(page);
+  await page.evaluate(({ unmapped, busy, clock }) => {
+    document.body.style.cssText = "margin:0;height:100dvh";
+    const panel = document.createElement("gemstone-roofline-studio");
+    document.body.append(panel);
+    const a = "a".repeat(32), b = "b".repeat(32);
+    const base = { counts: [12], firmware: "1.1.5", available: true, native: {}, zones: 0 };
+    const run = { name: "Run", direction: 2, height: 1, finish: 1, peak: 5, x: 0, y: 0,
+      start: 1, end: 12, skip: [] };
+    const group = { counts: [12], level: 255, reverse: false, speed: 128, bulbs: [1, 2, 3, 4, 5] };
+    const show = {
+      name: "Demo", brightness: 255, allow_speed: false, allow_brightness: false,
+      groups: [
+        { ...group, name: "Outline", controller: a, colors: [255] },
+        { ...group, name: "Motion", controller: b, colors: [65280], zone: "edge", animation: "wave" },
+      ],
+    };
+    window.workspace = {
+      controllers: {
+        [a]: { ...base, name: "First" },
+        [b]: { ...base, name: "Second", native: { edge: { name: "Edge", bulbs: group.bulbs } }, zones: 1 },
+      },
+      maps: unmapped ? {} : {
+        [a]: { counts: [12], runs: [run] },
+        [b]: { counts: [12], runs: [{ ...run, x: 12, skip: [3] }] },
+      },
+      shows: { ["e".repeat(32)]: show }, drafts: {}, schedules: {}, revision: 1, effects: ["wave", "chase"],
+      session: busy ? { kind: "preview", mine: false, token: "f".repeat(32), due: Date.now() / 1000 + 300 } : null,
+    };
+    window.commands = [];
+    panel.hass = { states: {}, async callWS(msg) {
+      const { op } = msg;
+      window.commands.push(structuredClone(msg));
+      if (op === "preview") {
+        window.workspace.session = {
+          kind: op, mine: true, token: "c".repeat(32), due: Date.now() / 1000 + (clock ? 900 : 90),
+        };
+      }
+      if (op === "extend") window.workspace.session.due = Date.now() / 1000 + 900;
+      if (op === "stop") {
+        if (window.failRestore) {
+          window.workspace.session.restoring = true;
+          throw Error("Controller unavailable");
+        }
+        window.workspace.session = null;
+      }
+      return structuredClone(window.workspace);
+    } };
+  }, options);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const click = (name) => button(name).click();
+  const fold = (key) => page.locator(`[data-fold="${key}"] > summary`);
+  const capture = async (name) => {
+    if (process.env.STUDIO_SCREENSHOTS)
+      await page.screenshot({ path: path.join(process.env.STUDIO_SCREENSHOTS, name + ".png") });
+  };
+  await click("Open");
+  return { page, button, click, fold, capture };
+}
+
+// Read the real canvas to catch collisions between identical controller-local addresses.
+function litColours(canvas) {
+  const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+  const channels = new Set();
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 250) continue;
+    if (pixels[i] > 220 && pixels[i + 1] < 10) channels.add("red");
+    if (pixels[i + 1] > 220 && pixels[i] < 10) channels.add("green");
+  }
+  return [...channels].sort();
+}
+
+test("Editing works without maps and folds retain current values", async (t) => {
+  // Given a narrow screen and no saved geometry.
+  const { page, button, click, fold, capture } = await designer(t, { unmapped: true });
+  const canvas = page.locator("#preview canvas");
+  assert.deepEqual(await canvas.evaluate(litColours), ["red"]);
+  await click("Full 3D");
+  await page.getByText(/Save a map in Mapping/).waitFor();
+  await click("Editing");
+  // When the selected group changes and its palette, level and native settings are edited.
+  await click("Motion");
+  assert.deepEqual(await canvas.evaluate(litColours), ["green"]);
+  await fold("colours").click();
+  await page.getByLabel("Relative brightness", { exact: false }).fill("128");
+  await click("+ Colour");
+  await fold("colours").click();
+  await fold("animation").click();
+  await page.getByLabel("Effect").selectOption("chase");
+  await fold("animation").click();
+  await fold("settings").click();
+  await page.getByLabel("Speed", { exact: true }).fill("64");
+  await page.getByLabel("Reverse direction").check();
+  await page.getByLabel("Background white").fill("20");
+  await fold("settings").click();
+  await capture("folds");
+  // Then the summaries and drawing follow the edits with no playback command.
+  assert.equal(await fold("colours").locator("i").count(), 2);
+  assert.match(await fold("colours").innerText(), /50% group/);
+  assert.match(await fold("animation").innerText(), /chase/);
+  assert.match(await fold("settings").innerText(), /64 · Reverse/);
+  assert.match(await fold("bulbs").innerText(), /Second · Edge · 5 bulbs/);
+  assert.deepEqual(await canvas.evaluate(litColours), []);
+  assert.equal(await button("Editing").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
+
+test("Full 3D keeps wire addresses distinct and stays visible while scrolling", async (t) => {
+  // Given two controller maps sharing bulb numbers and one hidden bulb.
+  const { page, click, fold, capture } = await designer(t);
+  const dock = page.locator("#preview"), canvas = dock.locator("canvas");
+  const image = () => canvas.evaluate((node) => node.toDataURL());
+  // When the user rotates, zooms and scrolls down through the controls.
+  await click("Full 3D");
+  const start = await image();
+  await click("Rotate left");
+  assert.ok(await image() !== start);
+  const rotated = await image();
+  await click("Zoom in");
+  assert.ok(await image() !== rotated);
+  await click("Zoom out");
+  await click("Rotate right");
+  await fold("colours").click();
+  await fold("bulbs").click();
+  await page.locator("gemstone-roofline-studio").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await capture("sticky");
+  // Then the scene stays pinned and shows both palettes, with incomplete coverage called out.
+  assert.equal((await dock.boundingBox()).y, 0);
+  assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
+  assert.match(await dock.innerText(), /1 selected but unmapped/);
+  for (const [width, height] of [[320, 640], [740, 360], [1200, 850]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const host = document.querySelector("gemstone-roofline-studio");
+      const view = host.shadowRoot.querySelector("#preview canvas");
+      return view.width === view.clientWidth * 2 && host.scrollWidth <= host.clientWidth;
+    });
+    assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
+    await capture("preview-" + width);
+  }
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
+
+test("Preview here waits for recovery and edits only reach live playback on Apply", async (t) => {
+  // Given the whole show is previewed from one animated group.
+  const { page, button, click, fold, capture } = await designer(t);
+  await click("Motion");
+  await click("Full 3D");
+  assert.match(await button("Preview live").innerText(), /Whole show · 2 controllers/);
+  await click("Preview live");
+  await page.getByText(/Preview ending in/).waitFor();
+  assert.equal(await page.locator("canvas").count(), 0);
+  // When editing during live playback and explicitly applying, then returning to Preview here.
+  await fold("settings").click();
+  await page.getByLabel("Speed", { exact: true }).fill("77");
+  await page.getByLabel("Background white").fill("90");
+  await capture("live");
+  const previews = () => page.evaluate(() => window.commands.filter((msg) => msg.op === "preview"));
+  assert.equal((await previews()).length, 1);
+  await click("Apply & restart");
+  const [initial, restart] = await previews();
+  assert.equal(initial.token, undefined);
+  assert.equal(initial.value.groups.length, 2);
+  assert.equal(initial.value.groups[1].speed, 128);
+  assert.equal(restart.value.groups[1].speed, 77);
+  assert.equal(restart.value.groups[1].background, 90 * 16777216);
+  assert.equal(restart.token, "c".repeat(32));
+  await page.evaluate(() => { window.failRestore = true; });
+  await click("Preview here");
+  // Then failed restoration leaves a retry control in place of the drawing.
+  await button("Retry").waitFor();
+  assert.equal(await page.locator("canvas").count(), 0);
+  assert.equal(await button("Preview live").isDisabled(), true);
+  await page.evaluate(() => { window.failRestore = false; });
+  await click("Retry");
+  await page.locator("#preview canvas").waitFor();
+  assert.equal(await button("Full 3D").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByLabel("Speed", { exact: true }).inputValue(), "77");
+  const stops = await page.evaluate(() => window.commands.filter((msg) => msg.op === "stop"));
+  assert.deepEqual(stops.map((msg) => msg.token), [restart.token, restart.token]);
+});
+
+test("changes renew the live timer and expiry returns to the drawing", async (t) => {
+  // Given an active preview, a change to the palette renews the timer without applying it.
+  const { page, click, fold } = await designer(t, { clock: true });
+  await click("Preview live");
+  await fold("colours").click();
+  await click("+ Colour");
+  await page.clock.fastForward(25000);
+  await page.waitForFunction(() => window.commands.some(({ op }) => op === "extend"));
+  // When the user only watches the show and the simulated server restores it at expiry.
+  await page.clock.fastForward(800000);
+  await page.getByText(/Preview ending in/).waitFor();
+  await page.evaluate(() => { window.workspace.session = null; });
+  await page.clock.fastForward(105000);
+  // Then the local edit is still available without a restart or an extra Stop.
+  await page.locator("#preview canvas").waitFor();
+  assert.equal(await fold("colours").locator("i").count(), 2);
+  const writes = await page.evaluate(() =>
+    window.commands.map(({ op }) => op).filter((op) => !["load", "status"].includes(op)));
+  assert.deepEqual(writes, ["preview", "extend"]);
+});
+
+test("invalid collapsed settings block playback without blocking Stop", async (t) => {
+  // Given a live preview with a closed section containing an invalid setting.
+  const { page, click, fold } = await designer(t);
+  await click("Motion");
+  await click("Preview live");
+  await fold("settings").click();
+  const speed = page.getByLabel("Speed", { exact: true });
+  await speed.fill("300");
+  await fold("settings").click();
+  // When the user attempts to apply it, the offending field is revealed.
+  await click("Apply & restart");
+  assert.equal(await speed.isVisible(), true);
+  assert.equal(await speed.evaluate((el) => el.validity.rangeOverflow), true);
+  await click("Stop live preview");
+  // Then the user can still stop and restore without restarting the show.
+  await page.locator("#preview canvas").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load", "preview", "stop"]);
+});
+
+test("another admin's preview cannot be replaced from the editor", async (t) => {
+  // Given an existing live session started elsewhere.
+  const { page, button, click } = await designer(t, { busy: true });
+  // When the confirmation to stop the other session is declined.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await click("Preview here");
+  // Then there is no write or takeover.
+  assert.equal(await button("Preview live").isDisabled(), true);
+  assert.equal(await button("Apply & restart").count(), 0);
+  assert.equal(await button("Extend").count(), 0);
+  assert.equal(await button("Stop live preview").isVisible(), true);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 });
 
 test("switching HA accounts clears unsaved mapping work", async (t) => {

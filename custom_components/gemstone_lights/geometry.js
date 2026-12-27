@@ -106,20 +106,13 @@ export function pack(hex, white) {
 
 // Rotate real run coordinates around the vertical axis, then pitch into view.
 // Each light keeps its wire address even when the camera moves.
-export function draw(canvas, runs, yaw, plan, selected, groups = [], master = 255) {
+export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 1) {
   const ctx = canvas.getContext("2d");
   const { width, height } = canvas;
   ctx.clearRect(0, 0, width, height);
   const theta = (yaw * Math.PI) / 180,
     c = Math.cos(theta),
     s = Math.sin(theta);
-  const palette = new Map();
-  for (const group of groups) {
-    group.bulbs.forEach((n, i) => {
-      const index = group.mirror_colors && !group.animation ? Math.min(i, group.bulbs.length - 1 - i) : i;
-      palette.set(n, rgb(group.colors[index % group.colors.length], (master * group.level) / 65025));
-    });
-  }
   let left = Infinity,
     top = Infinity,
     right = -Infinity,
@@ -136,9 +129,9 @@ export function draw(canvas, runs, yaw, plan, selected, groups = [], master = 25
       return { u, v, depth, n };
     }),
   );
-  const scale = Math.min(
-    (width - 92) / Math.max(1, right - left),
-    (height - 80) / Math.max(1, bottom - top),
+  const scale = zoom * Math.min(
+    (width - (palettes ? 40 : 92)) / Math.max(1, right - left),
+    (height - (palettes ? 36 : 80)) / Math.max(1, bottom - top),
   );
   const dots = [];
   paths.forEach((points, i) => {
@@ -156,9 +149,10 @@ export function draw(canvas, runs, yaw, plan, selected, groups = [], master = 25
   for (const point of dots.sort((a, b) => b.depth - a.depth)) {
     ctx.beginPath();
     ctx.arc(point.x, point.y, Math.max(2, Math.min(8, scale * 0.29)), 0, Math.PI * 2);
-    ctx.fillStyle =
-      palette.get(point.n) ??
-      (groups.length ? "#385565" : point.line === selected ? "#ffda86" : "#76ebd4");
+    const color = palettes?.get(runs[point.line].controller)?.get(point.n);
+    ctx.fillStyle = color ?? (palettes ? "#496479" : point.line === selected ? "#ffda86" : "#76ebd4");
+    ctx.shadowBlur = color && dots.length < 1200 ? 12 : 0;
+    if (color) ctx.shadowColor = color;
     ctx.fill();
   }
   if (paths[selected]) {

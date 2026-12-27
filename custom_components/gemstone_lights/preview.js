@@ -1,0 +1,196 @@
+import { bulbs, draw, rgb } from "./geometry.js";
+
+export const designerStyles = `
+  :host {scroll-padding-top:var(--preview-space,0px)}
+  .designer-title {font-size:1.35rem;margin:0 0 12px}
+  .glyph {display:inline-block;width:19px;height:19px;margin:0;flex:none;vertical-align:middle}
+  #preview {position:sticky;top:0;z-index:3;padding:6px;background:#10243b;color:#fff;
+    border-radius:17px;box-shadow:0 6px 18px #06183128;margin:0 0 14px}
+  #preview button {color:#dbebf5;min-width:0;font-size:.88rem;gap:6px;padding:4px 8px}
+  #preview button[aria-pressed=true] {background:#c7f6eb;color:#103e40}
+  #preview button[aria-pressed=true]:disabled {opacity:1}
+  #preview[data-pending]::after {content:attr(data-pending);position:absolute;inset:0;border-radius:inherit;
+    display:grid;place-items:center;background:#10243bea;color:white;font-weight:600}
+  #preview button:focus-visible {outline:2px solid #ffda8f;outline-offset:-2px}
+  .destinations,.camera,.views,.live-actions,.session-state {display:flex;align-items:center;gap:4px}
+  .destinations {background:#213b53;border-radius:12px;padding:3px}
+  .destinations button {flex:1 1 0}
+  .destinations small {display:block;font-size:.73rem;margin-top:1px;font-weight:400}
+  .views {margin:4px 0}
+  #preview .views button[aria-pressed=true] {background:#2b5068;color:white}
+  .camera {margin-left:auto;gap:0}
+  #preview .camera button {width:40px}
+  #preview .scene {background:radial-gradient(ellipse at 50% 110%,#1a4153,#071627 95%);border-radius:11px;
+    height:clamp(90px,16dvh,170px);display:grid;place-items:center;position:relative}
+  .scene canvas {width:100%;height:100%;background:none;position:absolute;inset:0}
+  .scene span {padding:12px;text-align:center;color:#c6dbea;font-size:.9rem}
+  #preview .caption {color:#c6dbea;font-size:.8rem;text-align:center;line-height:1.35;margin:5px 4px 1px;
+    white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+  .session-state {justify-content:center;flex-wrap:wrap;font-size:.91rem;gap:8px;padding:6px}
+  .session-state strong {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #preview .urgent {color:#ffda8f;font-weight:600}
+  #preview .stop {width:100%;background:#aa3543;color:white;font-size:1.02rem}
+  #preview .live-actions button {flex:auto;border:1px solid #ffffff52;margin-top:8px}
+  .group-bar {display:flex;gap:6px;align-items:center;margin:6px 0 12px}
+  .group-bar .choice {gap:6px;flex:1;min-width:0;flex-wrap:nowrap;overflow:auto;margin:0}
+  .group-bar .choice button {flex:none;max-width:85%}
+  .group-bar > button {flex:none}
+  .fold {border-radius:14px;background:var(--card-background-color,#fff);border:1px solid var(--line);
+    margin:0 0 9px;padding:0 14px}
+  .fold > summary {list-style:none;display:flex;align-items:center;gap:12px;min-height:64px;
+    font-size:.97rem;font-weight:600;line-height:1.35}
+  .fold > summary::-webkit-details-marker {display:none}
+  .fold > summary > .glyph:first-child {color:var(--primary-color,#00697b);width:23px;height:23px}
+  .fold > summary > span {flex:1;min-width:0}
+  .fold [data-summary] {display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:var(--muted);
+    font-size:.84rem;font-weight:450;margin-top:3px}
+  .fold [data-summary] i {width:15px;height:15px;border-radius:50%;border:1px solid #7899b3}
+  .fold [data-summary] .glyph {width:16px;height:16px;margin-left:4px}
+  .fold[open] {padding-bottom:12px}
+  .fold[open] > summary {border-bottom:1px solid var(--line);margin-bottom:8px}
+  .fold[open] > summary > .glyph:last-child {transform:rotate(180deg)}
+  @media (max-width:420px) {
+    #preview button {font-size:.82rem;padding:4px 6px;gap:4px}
+    #preview .camera button {width:34px}
+    .destinations .glyph {display:none}
+    .destinations small {font-size:.7rem}
+    .fold {padding-inline:11px}
+    .fold > summary {gap:9px}
+  }
+  @media (max-height:540px) {
+    #preview .scene {height:15dvh}
+    #preview button {min-height:34px}
+    #preview .views {margin:0}
+    #preview .caption {font-size:.76rem;margin:2px}
+    .session-state {padding:2px}
+  }
+  @media (min-width:560px) and (max-height:540px) {
+    #preview:has(.scene) {display:grid;grid-template-columns: minmax(290px,42%) 1fr;
+      grid-template-rows:auto auto 1fr;gap:3px 8px}
+    #preview .scene {grid-area:1/2/4/3;height:auto;min-height:100px}
+    #preview .caption {grid-column:2}
+    #preview .destinations,.views,.session-state {grid-column:1}
+    #preview:has(.scene) .destinations .glyph {display:none}
+    #preview .camera button {width:34px}
+  }
+`;
+
+const symbols = {
+  here: "M3 4h18v13H3z M8 21h8 M12 17v4",
+  live: "M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0 M10 9l5 3-5 3z",
+  colours: "M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c6 0 3-12-6-12Z M7 12h.5M10 8h.5M15 8h.5M17 11h.5",
+  brightness: "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1",
+  animation: "M2 12h4l3-8 5 16 3-8h5",
+  settings: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8M7 4h4v4H7zM13 10h4v4h-4zM9 16h4v4H9z",
+  bulbs: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 21h4",
+  chevron: "M6 9l6 6 6-6",
+  left: "M4 10a8 8 0 1 1 1 7M4 4v6h6",
+  right: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
+  in: "M4 12h16M12 4v16",
+  out: "M4 12h16",
+};
+
+export function icon(key) {
+  return `<svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="${symbols[key]}"/></svg>`;
+}
+
+export function cameraControls() {
+  const controls = [["left", "Rotate left"], ["right", "Rotate right"], ["out", "Zoom out"], ["in", "Zoom in"]];
+  return `<div class="camera">${controls.map(([key, label]) =>
+    `<button type="button" data-action="camera" data-arg="${key}" aria-label="${label}" title="${label}">${icon(key)}</button>`
+  ).join("")}</div>`;
+}
+
+function addPalette(palette, group, master) {
+  const intensity = (master * group.level) / 65025;
+  group.bulbs.forEach((n, i) => {
+    const index = group.mirror_colors && !group.animation ? Math.min(i, group.bulbs.length - 1 - i) : i;
+    palette.set(n, rgb(group.colors[index % group.colors.length], intensity));
+  });
+}
+
+// Number the actual selection, even when the output has no saved map or app zones.
+function drawSelection(canvas, group, master) {
+  const palette = new Map();
+  addPalette(palette, group, master);
+  const ctx = canvas.getContext("2d");
+  const count = palette.size;
+  const { width, height } = canvas;
+  const rows = Math.max(1, Math.min(Math.floor(height / 62), Math.ceil(count * 60 / width)));
+  const columns = Math.ceil(count / rows);
+  const dx = Math.min(96, (width - 20) / columns);
+  const dy = height / rows;
+  const digits = String(group.counts.reduce((sum, size) => sum + size, 0)).length;
+  const labels = dx >= 17 * digits + 12 && dy >= 60;
+  const radius = Math.max(1, Math.min(16, dx * .3, dy * .21));
+  ctx.font = "23px system-ui";
+  ctx.textAlign = "center";
+  group.bulbs.forEach((n, i) => {
+    const row = Math.floor(i / columns);
+    const size = Math.min(columns, count - row * columns);
+    const x = width / 2 + (i % columns - (size - 1) / 2) * dx;
+    const y = dy * (row + .5) - (labels ? 14 : 0);
+    const color = palette.get(n);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = ctx.shadowColor = color;
+    ctx.shadowBlur = dx > 8 ? radius * 1.6 : 0;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    if (dx >= 12) {
+      ctx.strokeStyle = "#c3d9e954";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    if (labels) {
+      ctx.fillStyle = "#ccdeef";
+      ctx.fillText(n, x, y + radius + 29);
+    }
+  });
+}
+
+function drawInstallation(canvas, data, show, camera) {
+  const palettes = new Map();
+  let missing = 0;
+  for (const group of show.groups) {
+    missing += group.bulbs.length;
+    if (JSON.stringify(group.counts) !== JSON.stringify(data.controllers[group.controller]?.counts)) continue;
+    if (!palettes.has(group.controller)) palettes.set(group.controller, new Map());
+    addPalette(palettes.get(group.controller), group, show.brightness);
+  }
+  const runs = [];
+  for (const [controller, map] of Object.entries(data.maps)) {
+    if (JSON.stringify(map.counts) !== JSON.stringify(data.controllers[controller]?.counts)) continue;
+    const palette = palettes.get(controller);
+    for (const run of map.runs) {
+      runs.push({ ...run, controller });
+      if (palette) for (const n of bulbs(run)) if (palette.has(n)) missing--;
+    }
+  }
+  if (!runs.length) return { empty: "Save a map in Mapping to see the full layout." };
+  draw(canvas, runs, camera.angle, false, -1, palettes, camera.zoom);
+  return { caption: missing ? `${missing} selected but unmapped` : "All mapped runs" };
+}
+
+export function paintPreview(dock, data, show, group, camera) {
+  const canvas = dock.querySelector("canvas");
+  if (!canvas || !canvas.clientWidth) return;
+  canvas.width = canvas.clientWidth * 2;
+  canvas.height = canvas.clientHeight * 2;
+  let empty, caption;
+  if (camera.full) {
+    ({ empty, caption } = drawInstallation(canvas, data, show, camera));
+  } else if (group?.bulbs.length) {
+    drawSelection(canvas, group, show.brightness);
+    const count = group.bulbs.length;
+    caption = `${group.name || "Selection"} · ${count} bulb${count === 1 ? "" : "s"}`;
+  } else {
+    empty = group ? "Choose bulbs or a native zone to start." : "Add a group to start.";
+  }
+  const animated = camera.full ? show.groups.some((g) => g.animation) : group?.animation;
+  dock.querySelector(".scene span").textContent = empty || "";
+  dock.querySelector(".caption").textContent = caption
+    ? caption + (animated ? " · Palette only" : "") : "";
+  canvas.setAttribute("aria-label", empty || caption);
+}

@@ -29,7 +29,7 @@ async def async_setup_studio(hass: HomeAssistant, _component: str) -> None:
             StaticPathConfig(
                 f"/{DOMAIN}/{name}", str(Path(__file__).with_name(name)), False
             )
-            for name in ("studio.js", "editor.js", "geometry.js")
+            for name in ("studio.js", "editor.js", "geometry.js", "preview.js")
         ]
     )
     websocket_api.async_register_command(hass, websocket_controllers)
