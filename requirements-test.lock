@@ -173,6 +173,8 @@ hass-nabucasa==2.7.0
     # via homeassistant
 home-assistant-bluetooth==2.0.0
     # via homeassistant
+home-assistant-frontend==20260826.6
+    # via -r requirements-test.txt
 homeassistant==2026.9.1
     # via
     #   -r requirements-test.txt

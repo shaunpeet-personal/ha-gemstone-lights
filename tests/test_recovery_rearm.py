@@ -6,11 +6,13 @@ import re
 import threading
 from copy import deepcopy
 from datetime import timedelta
+from functools import partial
 
 import pytest
 from homeassistant.core import Context, CoreState
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import json as json_helper
+from homeassistant.helpers import storage
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
@@ -25,6 +27,28 @@ from .test_recovery import failed_probe, reboots
 # final write with an in-memory fixture. Failure tests must exercise Store's
 # normal error handler, which otherwise hides these failures from callers.
 _REAL_STORE_WRITE = Store._async_write_data
+
+
+def intercept_store_write(patcher, subject, destination, on_write):
+    """Run HA's real serializer and executor, intercepting only this file's I/O."""
+    fixture_write = Store._async_write_data
+
+    async def real_subject_write(store, data):
+        if store is subject:
+            await _REAL_STORE_WRITE(store, data)
+        else:
+            await fixture_write(store, data)
+
+    # HA 2026.12 moved file I/O out of Store. Both versions call these writers.
+    def write_file(writer, path, json_data, private, *, mode):
+        if path != subject.path:
+            return writer(path, json_data, private, mode=mode)
+        commit = partial(writer, str(destination), json_data, private, mode=mode)
+        return on_write(json_data, commit)
+
+    patcher.setattr(Store, "_async_write_data", real_subject_write)
+    for name in ("write_utf8_file", "write_utf8_file_atomic"):
+        patcher.setattr(storage, name, partial(write_file, getattr(storage, name)))
 
 
 async def rearm(hass):
@@ -335,29 +359,21 @@ async def test_real_store_failure_cannot_report_success_or_send_reboot(
     hass_storage,
     action,
     failure,
+    tmp_path,
 ):
+    # Given a persisted recovery lockout and a new failed probe.
     await loaded_entry.async_soft_reboot("hub")
     await failed_probe(loaded_entry, vendor, freezer, 420)
     before_history = deepcopy(loaded_entry.recovery.history)
     before_failures = deepcopy(loaded_entry.recovery.failures)
     storage_key = f"gemstone_lights.{entry.entry_id}"
     before_stored = deepcopy(hass_storage[storage_key])
-    fixture_write = Store._async_write_data
     original_prepare = json_helper.prepare_save_json
-    original_write_prepared = Store._write_prepared_data
     failures_seen = []
 
-    async def real_subject_write(store, data):
-        if store is loaded_entry._store:
-            await _REAL_STORE_WRITE(store, data)
-        else:
-            await fixture_write(store, data)
-
-    def failed_write_prepared(store, mode, json_data):
-        if store is loaded_entry._store:
-            failures_seen.append("write")
-            raise WriteError("Disk full")
-        original_write_prepared(store, mode, json_data)
+    def failed_write(_data, _commit):
+        failures_seen.append("write")
+        raise WriteError("Disk full")
 
     def failed_prepare(data, **kwargs):
         if isinstance(data, dict) and data.get("key") == storage_key:
@@ -371,18 +387,20 @@ async def test_real_store_failure_cannot_report_success_or_send_reboot(
         else:
             await loaded_entry.async_soft_reboot("hub")
 
+    # When HA fails to serialize or commit the recovery action.
     vendor.writes.clear()
     with monkeypatch.context() as patcher:
-        patcher.setattr(Store, "_async_write_data", real_subject_write)
-        if failure == "write":
-            patcher.setattr(Store, "_write_prepared_data", failed_write_prepared)
-        else:
+        intercept_store_write(
+            patcher, loaded_entry._store, tmp_path / "state.json", failed_write
+        )
+        if failure == "serialization":
             patcher.setattr(json_helper, "prepare_save_json", failed_prepare)
         message = "recovery limits unchanged" if action == "rearm" else "no reboot sent"
         with pytest.raises(HomeAssistantError, match=message):
             await perform_action()
 
-    assert failure in failures_seen
+    # Then the failure prevents a reboot and leaves the original limits intact.
+    assert failures_seen == [failure]
     assert not vendor.writes
     assert loaded_entry.recovery.history == before_history
     assert loaded_entry.recovery.failures == before_failures
@@ -443,32 +461,23 @@ async def test_pinned_working_host_reports_local_despite_stale_cloud_setting(
 async def test_cancelled_rearm_waits_for_executor_commit_without_rolling_back(
     hass, loaded_entry, vendor, freezer, monkeypatch, tmp_path
 ):
+    # Given a write that is already running in the executor.
     await loaded_entry.async_soft_reboot("hub")
     await failed_probe(loaded_entry, vendor, freezer, 420)
     last_attempt = loaded_entry.recovery.history["hub"]["last_attempt"]
     started = asyncio.Event()
     release = threading.Event()
     storage_path = tmp_path / "gemstone-storage.json"
-    fixture_write = Store._async_write_data
-    original_write_prepared = Store._write_prepared_data
 
-    async def real_subject_write(store, data):
-        if store is loaded_entry._store:
-            await _REAL_STORE_WRITE(store, data)
-        else:
-            await fixture_write(store, data)
+    def delayed_write(_data, commit):
+        hass.loop.call_soon_threadsafe(started.set)
+        if not release.wait(timeout=5):
+            raise AssertionError("Test did not release the filesystem write")
+        commit()
 
-    def delayed_write_prepared(store, mode, json_data):
-        if store is loaded_entry._store:
-            hass.loop.call_soon_threadsafe(started.set)
-            if not release.wait(timeout=5):
-                raise AssertionError("Test did not release the filesystem write")
-        original_write_prepared(store, mode, json_data)
-
+    # When the caller cancels while the file write is blocked.
     with monkeypatch.context() as patcher:
-        patcher.setattr(loaded_entry._store, "path", str(storage_path))
-        patcher.setattr(Store, "_async_write_data", real_subject_write)
-        patcher.setattr(Store, "_write_prepared_data", delayed_write_prepared)
+        intercept_store_write(patcher, loaded_entry._store, storage_path, delayed_write)
         action_task = asyncio.create_task(loaded_entry.async_rearm_recovery("hub"))
         try:
             await asyncio.wait_for(started.wait(), timeout=5)
@@ -480,8 +489,7 @@ async def test_cancelled_rearm_waits_for_executor_commit_without_rolling_back(
             with pytest.raises(asyncio.CancelledError):
                 await action_task
 
-    # The cancelled caller cannot roll RAM back after its executor commits the
-    # explicit re-arm, which would disagree with what HA loads next time.
+    # Then the committed re-arm agrees with what HA loads next time.
     persisted = json.loads(await hass.async_add_executor_job(storage_path.read_bytes))
     assert persisted["data"]["recovery"]["hub"] == {
         "last_attempt": last_attempt,
@@ -494,21 +502,14 @@ async def test_cancelled_rearm_waits_for_executor_commit_without_rolling_back(
 async def test_concurrent_saves_report_each_snapshots_own_write_result(
     hass, hass_storage, monkeypatch, tmp_path
 ):
+    # Given three competing saves and a disk failure for the second.
     store = GemstoneStore(hass, 1, "gemstone_lights.concurrency", atomic_writes=True)
     storage_path = tmp_path / "gemstone-concurrent.json"
     started = asyncio.Event()
     release = threading.Event()
     committed = []
-    fixture_write = Store._async_write_data
-    original_write_prepared = Store._write_prepared_data
 
-    async def real_subject_write(target, data):
-        if target is store:
-            await _REAL_STORE_WRITE(target, data)
-        else:
-            await fixture_write(target, data)
-
-    def controlled_write(target, mode, json_data):
+    def controlled_write(json_data, commit):
         marker = json.loads(json_data)["data"]["marker"]
         if marker == "A":
             hass.loop.call_soon_threadsafe(started.set)
@@ -516,13 +517,12 @@ async def test_concurrent_saves_report_each_snapshots_own_write_result(
                 raise AssertionError("Test did not release the first write")
         elif marker == "B":
             raise WriteError("Disk full for B")
-        original_write_prepared(target, mode, json_data)
+        commit()
         committed.append(marker)
 
+    # When the first write is held until the other saves have started.
     with monkeypatch.context() as patcher:
-        patcher.setattr(store, "path", str(storage_path))
-        patcher.setattr(Store, "_async_write_data", real_subject_write)
-        patcher.setattr(Store, "_write_prepared_data", controlled_write)
+        intercept_store_write(patcher, store, storage_path, controlled_write)
         saves = [asyncio.create_task(store.async_save({"marker": "A"}))]
         try:
             await asyncio.wait_for(started.wait(), timeout=5)
@@ -538,6 +538,7 @@ async def test_concurrent_saves_report_each_snapshots_own_write_result(
             release.set()
             results = await asyncio.gather(*saves, return_exceptions=True)
 
+    # Then only B reports failure and C is the final persisted snapshot.
     assert results[0] is None
     assert isinstance(results[1], OSError)
     assert results[2] is None
@@ -549,6 +550,7 @@ async def test_concurrent_saves_report_each_snapshots_own_write_result(
 async def test_failed_rearm_cannot_leak_into_concurrent_catalog_save(
     hass, loaded_entry, vendor, freezer, monkeypatch, tmp_path
 ):
+    # Given a recovery lockout and a pending catalog change.
     await loaded_entry.async_soft_reboot("hub")
     await failed_probe(loaded_entry, vendor, freezer, 2)
     before_history = deepcopy(loaded_entry.recovery.history)
@@ -556,29 +558,22 @@ async def test_failed_rearm_cannot_leak_into_concurrent_catalog_save(
     storage_path = tmp_path / "gemstone-recovery-and-catalog.json"
     started = asyncio.Event()
     release = threading.Event()
-    fixture_write = Store._async_write_data
-    original_write_prepared = Store._write_prepared_data
     writes = []
 
-    async def real_subject_write(store, data):
-        if store is loaded_entry._store:
-            await _REAL_STORE_WRITE(store, data)
-        else:
-            await fixture_write(store, data)
-
-    def fail_first_write(store, mode, json_data):
+    def fail_first_write(json_data, commit):
         writes.append(json.loads(json_data))
         if len(writes) == 1:
             hass.loop.call_soon_threadsafe(started.set)
             if not release.wait(timeout=5):
                 raise AssertionError("Test did not release the failed re-arm write")
             raise WriteError("Disk full during re-arm")
-        original_write_prepared(store, mode, json_data)
+        commit()
 
+    # When a catalog save overlaps a failed recovery write.
     with monkeypatch.context() as patcher:
-        patcher.setattr(loaded_entry._store, "path", str(storage_path))
-        patcher.setattr(Store, "_async_write_data", real_subject_write)
-        patcher.setattr(Store, "_write_prepared_data", fail_first_write)
+        intercept_store_write(
+            patcher, loaded_entry._store, storage_path, fail_first_write
+        )
         tasks = [asyncio.create_task(loaded_entry.async_rearm_recovery("hub"))]
         try:
             await asyncio.wait_for(started.wait(), timeout=5)
@@ -595,6 +590,7 @@ async def test_failed_rearm_cannot_leak_into_concurrent_catalog_save(
             release.set()
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
+    # Then the catalog persists with the unchanged recovery limits.
     assert isinstance(results[0], HomeAssistantError)
     assert "recovery limits unchanged" in str(results[0])
     assert results[1] is None

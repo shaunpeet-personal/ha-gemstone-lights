@@ -3,8 +3,17 @@
 import json
 import re
 from copy import deepcopy
+from types import SimpleNamespace
 
+from aiohttp import ClientResponse
 from aioresponses import CallbackResult
+
+
+class HTTPResponse(ClientResponse):
+    """Bridge aioresponses 0.7.9 to aiohttp 3.14's new writer argument."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, stream_writer=SimpleNamespace(output_size=0), **kwargs)
 
 
 class Vendor:
@@ -14,6 +23,8 @@ class Vendor:
         self.devices = [{"id": "hub", "name": "House", "online": True}]
         self.states = {"hub": {"onState": True, "color": 255}}
         self.local_states = {}
+        self.settings = {}
+        self.reject_local_writes = set()
         self.zones = {
             "hub": [
                 {"id": "front", "name": "Front", "lights": [10, 11, 12]},
@@ -104,6 +115,8 @@ class Vendor:
         if "data" in kwargs:
             playing = json.loads(kwargs["data"])["state"]["desired"]["currentlyPlaying"]
             self.writes.append(("local", device, url.path, deepcopy(playing)))
+            if device in self.reject_local_writes:
+                return CallbackResult(status=503)
             native_zones = (playing.get("architectural") or {}).get(
                 "zonePatterns"
             ) or []
@@ -125,6 +138,6 @@ class Vendor:
         data = (
             self.local_states.get(device, self.states[device])
             if key == "currentlyPlaying"
-            else {"firmware": "1.1.5"}
+            else self.settings.get(device, {"firmware": "1.1.5"})
         )
         return CallbackResult(payload={"state": {"reported": {key: deepcopy(data)}}})

@@ -3,11 +3,9 @@
 import base64
 import json
 import time
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from aiohttp import ClientResponse
 from aioresponses import aioresponses
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -15,16 +13,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.gemstone_lights.api import GemstoneApi
 from custom_components.gemstone_lights.coordinator import GemstoneCoordinator
 
-from .vendor import Vendor
+from .vendor import HTTPResponse, Vendor
 
 pytest_plugins = ["pytest_homeassistant_custom_component"]
-
-
-class HTTPResponse(ClientResponse):
-    """Bridge aioresponses 0.7.9 to aiohttp 3.14's new writer argument."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, stream_writer=SimpleNamespace(output_size=0), **kwargs)
 
 
 @pytest.fixture

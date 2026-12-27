@@ -1,4 +1,5 @@
 homeassistant==2026.9.1
+home-assistant-frontend==20260826.6
 pytest-homeassistant-custom-component==0.13.364
 aioresponses==0.7.9
 pycognito==2024.5.1
