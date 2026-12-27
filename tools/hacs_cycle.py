@@ -61,7 +61,7 @@ async def repository(hacs, kind):
     manifest = json.loads(files[f"{COMPONENT}/manifest.json"])
     version = manifest["version"]
     release = SimpleNamespace(
-        draft=False, prerelease=False, tag_name=version, assets=[]
+        draft=False, prerelease="-" in version, tag_name=version, assets=[]
     )
 
     async def content(*, repository, path, params):
@@ -90,7 +90,13 @@ async def repository(hacs, kind):
     repo = hacs.repositories.get_by_full_name(name) or HacsIntegrationRepository(
         hacs, name
     )
+    repo.data.show_beta = release.prerelease
     await repo.async_registration()
+    assert repo.display_available_version == version
+    assert version in repo.data.published_tags
+    if release.prerelease:
+        assert repo.data.prerelease == version
+        assert repo.data.last_version is None
     assert repo.validate.success and repo.data.domain == DOMAIN
     assert repo.repository_manifest.name == manifest["name"]
     assert Path(repo.localpath) == COMPONENT.resolve()
@@ -106,10 +112,16 @@ async def switch(hacs, previous, kind):
         assert not previous.data.installed
     assert not COMPONENT.exists()
     archive = Path("..") / f"{kind}.zip"
-    version = repo.data.last_version
+    version = repo.display_available_version
     url = f"https://github.com/{repo.data.full_name}/archive/refs/tags/{version}.zip"
+    metadata = (
+        f"https://raw.githubusercontent.com/{repo.data.full_name}/{version}/hacs.json"
+    )
 
     async def download(requested, **kwargs):
+        if requested == metadata:
+            with ZipFile(archive) as package:
+                return package.read(f"{kind}/hacs.json")
         assert requested == url
         return archive.read_bytes()
 
@@ -262,6 +274,7 @@ async def verify_library(hass, entry, identities):
                     "bulbs": [1, 2, 4],
                     "colors": [255],
                     "level": 170,
+                    "bulb_levels": {"1": 0, "2": 80, "4": 255},
                 }
                 for device in (first, second)
             ],
@@ -274,7 +287,15 @@ async def verify_library(hass, entry, identities):
                 (
                     "schedules",
                     "3" * 32,
-                    {"name": "Rotation", "minutes": 10, "shows": ["2" * 32]},
+                    {
+                        "name": "Rotation",
+                        "minutes": 10,
+                        "shows": ["2" * 32],
+                        "annual": True,
+                        "start": "2025-12-31",
+                        "end": "2026-01-02",
+                        "enabled": False,
+                    },
                 ),
             )
         ):
@@ -283,6 +304,11 @@ async def verify_library(hass, entry, identities):
             )
         assert await hass.config_entries.async_reload(entry.entry_id)
         assert await request(6, op="load") == saved
+        assert saved["schedules"]["3" * 32]["order"] == "random"
+        assert saved["selection"]["eligible"] == []
+        assert saved["shows"]["2" * 32]["groups"] == [
+            {**group, "reverse": False, "speed": 128} for group in show["groups"]
+        ]
         content = (STORAGE / f"{DOMAIN}.studio_library").read_bytes()
         assert json.loads(content)["data"]["revision"] == 4
         Path("saved-library.json").write_bytes(content)
@@ -356,6 +382,9 @@ async def exercise(hass, phase, vendor):
         assert (STORAGE / f"{DOMAIN}.studio_library").read_bytes() == Path(
             "saved-library.json"
         ).read_bytes()
+    if phase == "restored":
+        assert not (STORAGE / f"{DOMAIN}.studio_library").exists()
+        assert not Path("saved-library.json").exists()
     snapshot = {
         "entities": identities,
         "catalog": entry.runtime_data.catalog.export("hub"),
@@ -379,8 +408,8 @@ async def exercise(hass, phase, vendor):
         preferences = await async_user_store(hass, "synthetic")
         assert preferences.data == {"example_preferences": {"compact": True}}
     # Then there is one owner, no lighting writes, and no residue after replacement.
-    if phase in ("upstream", "studio"):
-        await switch(hacs, repo, "studio" if phase == "upstream" else "upstream")
+    if phase in ("replace", "studio"):
+        await switch(hacs, repo, "studio" if phase == "replace" else "upstream")
         assert hass.config_entries.async_loaded_entries(DOMAIN) == [entry]
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert not frontend.async_panel_exists(hass, PANEL)
