@@ -88,6 +88,25 @@ const hint = (message) => `<p class="help">${escape(message)}</p>`;
 const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
 const tabs = ["Shows", "Mapping", "Schedules"];
 const stages = ["Walk", "Plan", "Heights", "3D"];
+// Categories are for browsing only. Saved groups retain the original native effect ID.
+const stationary = new Set([
+  "accent", "eyeball", "fade", "flicker", "glitch", "glitter", "isofade",
+  "multipulse", "pulse", "starry", "sway", "tremor",
+]);
+const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Stationary" : "Moving";
+const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" })[effect]
+  ?? effect.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const percent = (level) => `${Math.round(level * 100 / 255)}%`;
+
+function selectBulbs(group, selection, levels = group.bulb_levels) {
+  group.bulbs = selection;
+  if (!levels) return;
+  const keep = new Set(selection);
+  const retained = Object.entries(levels).filter(([n]) => keep.has(Number(n)));
+  if (retained.length) group.bulb_levels = Object.fromEntries(retained);
+  else delete group.bulb_levels;
+}
+
 const blankShow = () => ({
   name: "",
   brightness: 180,
@@ -255,7 +274,7 @@ export class StudioEditor {
               : input.value;
         if (typeof v === "number" && !(options.decimal ? Number.isFinite(v) : Number.isInteger(v)))
           throw Error("Check this number.");
-        accept(v);
+        accept(v, input);
         if (!options.view) this.markEdited();
       }) - 1;
     const attr = `data-field="${index}"`;
@@ -681,7 +700,7 @@ export class StudioEditor {
 
   fold(key, title, body) {
     return `<details class="fold" data-fold="${key}" ${this.expanded.has(key) ? "open" : ""}>
-      <summary>${icon(key)}<span>${title}<span data-summary="${key}"></span></span>${icon("chevron")}</summary>
+      <summary>${icon(key)}<span><span data-title>${title}</span><span data-summary="${key}"></span></span>${icon("chevron")}</summary>
       ${body}</details>`;
   }
 
@@ -695,16 +714,21 @@ export class StudioEditor {
       const node = this.main.querySelector(`[data-summary="${key}"]`);
       if (node) node.innerHTML = html;
     };
-    const dot = (color) => {
-      const label = `${rgb(color & 0xffffff)} · White ${color >>> 24}`;
+    const dot = (color, name = "") => {
+      const label = `${name}${rgb(color & 0xffffff)} · White ${color >>> 24}`;
       return `<i role="img" aria-label="${label}" title="${label}" style="background:${rgb(color)}"></i>`;
     };
-    const level = (n) => `${Math.round(n * 100 / 255)}%`;
-    summary("colours", g.colors.slice(0, 6).map(dot).join("") +
+    const overrides = Object.keys(g.bulb_levels ?? {}).length;
+    summary("colours", g.colors.slice(0, 6).map((color) => dot(color)).join("") +
       (g.colors.length > 6 ? `+${g.colors.length - 6}` : "") +
-      `${icon("brightness")} ${level(show.brightness)} master · ${level(g.level)} group${g.mirror_colors ? " · Mirrored" : ""}`);
-    summary("animation", g.animation ? escape(g.animation.replaceAll("_", " ")) : "Static");
-    summary("settings", `Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} · Background ${dot(g.background ?? 0)}`);
+      `<span>${icon("brightness")} ${percent(show.brightness)} master · ${percent(g.level)} group</span>` +
+      (overrides ? `<span>${overrides} bulb override${overrides === 1 ? "" : "s"}</span>` : ""));
+    const title = this.main.querySelector('[data-fold="animation"] [data-title]');
+    if (title) title.textContent = `Animation · ${g.animation ? effectName(g.animation) : "Static"}`;
+    summary("animation", g.animation
+      ? `${modeOf(g.animation)} · Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} ${dot(g.background ?? 0, "Background ")}`
+      : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
+    this.updateBulbControls(g);
     const zone = g.animation ? ` · ${d?.native[g.zone]?.name ?? "Missing zone"}` : "";
     const count = g.bulbs.length;
     summary("bulbs", escape(`${d?.name ?? "Missing controller"}${zone} · ${count} bulb${count === 1 ? "" : "s"}`));
@@ -721,6 +745,113 @@ export class StudioEditor {
         color = pack(rgb(color & 0xffffff), v);
         update(color);
       }, "number")}${remove}</div>`;
+  }
+
+  bulbControls(group) {
+    return `<div class="individual">
+      <h3>Individual bulbs</h3>
+      <p class="help">Override the group level for a bulb (0–255).</p>
+      <div class="form">
+        ${this.field("Bulb number", "", (id) => { this.levelBulb = Number(id); },
+          "select", { items: [], view: true })}
+        ${this.field("Bulb brightness", group.level, (value) => {
+          if (value < 0 || value > 255) throw Error("Choose a level between 0 and 255.");
+          group.bulb_levels ??= {};
+          group.bulb_levels[this.levelBulb] = value;
+        }, "number")}
+      </div>
+      <div class="inline"><small></small>${button("Use group level", "resetLevel")}</div>
+    </div>`;
+  }
+
+  updateBulbControls(group) {
+    const controls = this.main.querySelector(".individual");
+    if (!controls) return;
+    const select = controls.querySelector("select");
+    const field = controls.querySelector("input");
+    const ids = group.bulbs;
+    controls.hidden = field.disabled = !ids.length;
+    if (!ids.length) return;
+    const label = (n) => {
+      const level = group.bulb_levels?.[n];
+      return level === undefined ? `Bulb ${n}` : `Bulb ${n} · ${percent(level)}`;
+    };
+    if (this.bulbGroup !== group || !ids.includes(this.levelBulb)) this.levelBulb = ids[0];
+    this.bulbGroup = group;
+    if (this.displayedBulbs !== ids || !select.length) {
+      select.innerHTML = ids.map((n) => `<option value="${n}">${label(n)}</option>`).join("");
+      this.displayedBulbs = ids;
+    }
+    const n = this.levelBulb;
+    const level = group.bulb_levels?.[n];
+    select.value = String(n);
+    select.selectedOptions[0].textContent = label(n);
+    if (field.dataset.bulb !== select.value) {
+      field.dataset.bulb = select.value;
+      field.setCustomValidity("");
+      field.value = level ?? group.level;
+    } else if (field !== this.root.activeElement && field.validity.valid) {
+      field.value = level ?? group.level;
+    }
+    controls.querySelector("small").textContent = level === undefined
+      ? `Group level · ${percent(group.level)}` : `Custom · ${percent(level)}`;
+    controls.querySelector("button").disabled = level === undefined;
+  }
+
+  effectsFor(mode) {
+    return this.data.effects.filter((effect) => modeOf(effect) === mode);
+  }
+
+  animationControls(show, group, available) {
+    const mode = modeOf(group.animation);
+    const choices = ["Static", "Stationary", "Moving"].map((name) =>
+      name === "Static" || (available && this.effectsFor(name).length)
+        ? button(name, "mode", name, "", name === mode)
+        : `<button type="button" disabled>${name}</button>`
+    ).join("");
+    const modes = `<div class="modes" role="group" aria-label="Animation type">${choices}</div>`;
+    const help = available ? "" : hint("Native effects need app zones on Hub2 firmware 1.1.5. Static works without zones.");
+    const settings = group.animation ? `
+      ${this.bind(group, "animation", "Effect", "select", {
+        items: this.effectsFor(mode).map((e) => [e, effectName(e)]),
+      })}
+      ${this.bind(group, "speed", "Speed", "number")}
+      ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
+      ${this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
+      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}
+      ${hint("HA speed applies to the whole show. Background behaviour depends on the effect.")}
+      ${hint("Choose a native zone under Zones & bulbs. Up to four zones per controller can play effects.")}`
+      : hint("Use Zones & bulbs for fixed colours, spacing and symmetry.");
+    return this.fold("animation", "Animation", modes + help + settings);
+  }
+
+  changeMode(group, mode) {
+    const memory = this.modeMemory.get(group) ?? {};
+    this.modeMemory.set(group, memory);
+    if (group.animation) {
+      memory[modeOf(group.animation)] = group.animation;
+      memory.zone = group.zone;
+    }
+    if (mode === "Static") {
+      delete group.zone;
+      delete group.animation;
+      if (memory.static) Object.assign(group, memory.static);
+      return;
+    }
+    const native = this.data.controllers[group.controller].native;
+    if (!group.animation) {
+      memory.static = { bulbs: group.bulbs };
+      if (group.mirror_colors) memory.static.mirror_colors = true;
+      if (group.bulb_levels) memory.static.bulb_levels = group.bulb_levels;
+      delete group.mirror_colors;
+      delete group.bulb_levels;
+      const matching = Object.keys(native).find((id) => same(native[id].bulbs, group.bulbs));
+      group.zone = native[memory.zone] ? memory.zone : matching ?? Object.keys(native)[0];
+      group.bulbs = [...native[group.zone].bulbs];
+    }
+    const effects = this.effectsFor(mode);
+    const preferred = memory[mode] ?? (mode === "Stationary" ? "pulse" : "wave");
+    group.animation = effects.includes(preferred) ? preferred : effects[0];
   }
 
   groupControls(show, group) {
@@ -740,36 +871,31 @@ export class StudioEditor {
         group.colors.length > 1 ? button("Remove", "removeColor", i) : "")
     ).join("");
     const colours = this.fold("colours", "Colours &amp; brightness", `
-      <div class="form">${this.bind(show, "brightness", "Master brightness · 0–255", "number")}
-      ${this.bind(group, "level", "Relative brightness · 0–255", "number")}</div>
+      <div class="form">${this.bind(show, "brightness", "Master brightness", "number")}
+      ${this.bind(group, "level", "Relative brightness", "number")}</div>
       ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
       ${palette}${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}
-      ${animated ? "" : this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox")}`);
-    const animation = this.fold("animation", "Animation", `
-      <div class="choice">${button("Static", "mode", "static", "", !animated)}
-      ${animationOk ? button("Animated", "mode", "animated", "", animated) : ""}</div>
-      ${!animationOk ? hint("Animations need native zones on Hub2 firmware 1.1.5. Static groups work without zones.") : ""}
-      ${animated ? this.bind(group, "animation", "Effect", "select", {
-        items: this.data.effects.map((e) => [e, e.replaceAll("_", " ")]),
-      }) + hint("Use up to four animated native zones per controller. Choose the zone under Zones & bulbs.") : ""}`);
-    const settings = animated ? this.fold("settings", "Animation settings", `
-      ${this.bind(group, "speed", "Speed", "number")}
-      ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
-      ${this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
-      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}
-      ${hint("Speed override applies to the whole show. Native effects determine how the background is used.")}`) : "";
+      ${animated ? hint("Brightness applies to the entire native pattern.") :
+        this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox") + this.bulbControls(group)}`);
+    const animation = this.animationControls(show, group, animationOk);
+    let editingLevels;
     const selection = animated
       ? this.field("Native zone", group.zone, (id) => this.act("zone", id), "select", {
           items: native.map(([key, z]) => [key, z.name]),
         })
       : `${runs.length ? actions(...runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
         ${this.patternControls(group, runs)}
-        ${this.field("Bulbs, for example 1–5, 8, 12", group.bulbs.join(", "), (v) => {
-          group.bulbs = numbers(v, count);
+        ${this.field("Bulbs, for example 1–5, 8, 12", group.bulbs.join(", "), (v, input) => {
+          // Keep levels through intermediate keystrokes while replacing a range.
+          if (!editingLevels && group.bulb_levels) {
+            editingLevels = group.bulb_levels;
+            input.addEventListener("change", () => { editingLevels = null; }, { once: true });
+          }
+          selectBulbs(group, numbers(v, count), editingLevels);
         }, "text", { length: 400000 })}`;
     const targets = this.fold("bulbs", "Zones &amp; bulbs",
       picker + hint(`${count} bulbs · ${native.length} native zone${native.length === 1 ? "" : "s"}`) + selection + remove);
-    return colours + animation + settings + targets;
+    return colours + animation + targets;
   }
 
   editor() {
@@ -799,6 +925,9 @@ export class StudioEditor {
     this.edited = 0;
     this.camera = { full: false, angle: 32, zoom: 1 };
     this.expanded = null;
+    this.modeMemory = new WeakMap();
+    this.bulbGroup = null;
+    this.displayedBulbs = null;
     this.dirty = false;
     this.selected = 0;
     this.item = null;
@@ -1047,13 +1176,13 @@ export class StudioEditor {
         }
         case "pattern": {
           const { picks } = this.accentSelection();
-          group.bulbs = arg === "add" ? [...new Set([...group.bulbs, ...picks])] : picks;
+          selectBulbs(group, arg === "add" ? [...new Set([...group.bulbs, ...picks])] : picks);
           this.markEdited();
           break;
         }
         case "fromRun": {
           const source = this.data.maps[group.controller].runs[Number(arg)];
-          group.bulbs = bulbs(source);
+          selectBulbs(group, bulbs(source));
           this.pattern.source = `run/${arg}`;
           group.name = source.name;
           this.markEdited();
@@ -1067,24 +1196,25 @@ export class StudioEditor {
           });
           delete group.zone;
           delete group.animation;
+          delete group.bulb_levels;
+          this.modeMemory.delete(group);
           this.markEdited();
           break;
         case "mode":
-        case "zone": {
-          const native = this.data.controllers[group.controller].native;
-          if (action === "mode" && (arg === "animated") === !!group.animation) return;
-          if (action === "mode" && arg === "static") {
-            delete group.zone;
-            delete group.animation;
-          } else {
-            group.zone = action === "zone" ? arg : Object.keys(native)[0];
-            delete group.mirror_colors;
-            group.bulbs = [...native[group.zone].bulbs];
-            group.animation ||= "wave";
-          }
+          if (modeOf(group.animation) === arg) return;
+          this.changeMode(group, arg);
           this.markEdited();
           break;
-        }
+        case "zone":
+          group.zone = arg;
+          group.bulbs = [...this.data.controllers[group.controller].native[arg].bulbs];
+          this.markEdited();
+          break;
+        case "resetLevel":
+          delete group.bulb_levels[this.levelBulb];
+          if (!Object.keys(group.bulb_levels).length) delete group.bulb_levels;
+          this.markEdited();
+          break;
         case "addColor":
           group.colors.push(0xffffff);
           this.markEdited();

@@ -49,6 +49,13 @@ export const designerStyles = `
   .fold[open] {padding-bottom:12px}
   .fold[open] > summary {border-bottom:1px solid var(--line);margin-bottom:8px}
   .fold[open] > summary > .glyph:last-child {transform:rotate(180deg)}
+  .modes {display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--primary-background-color,#f4f6fa)}
+  .modes button {flex:1 1 auto;font-size:.87rem;padding:6px 4px}
+  .individual {border-top:1px solid var(--line);margin-top:10px;padding-top:12px}
+  .individual .form {grid-template-columns:1fr 1.15fr;align-items:end}
+  .individual .inline {gap:4px;margin:0}
+  .individual .inline button {font-size:.86rem;padding:5px}
+  .individual small {color:var(--muted)}
   @media (max-width:420px) {
     #preview button {font-size:.82rem;padding:4px 6px;gap:4px}
     #preview .camera button {width:34px}
@@ -81,7 +88,6 @@ const symbols = {
   colours: "M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c6 0 3-12-6-12Z M7 12h.5M10 8h.5M15 8h.5M17 11h.5",
   brightness: "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1",
   animation: "M2 12h4l3-8 5 16 3-8h5",
-  settings: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8M7 4h4v4H7zM13 10h4v4h-4zM9 16h4v4H9z",
   bulbs: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 21h4",
   chevron: "M6 9l6 6 6-6",
   left: "M4 10a8 8 0 1 1 1 7M4 4v6h6",
@@ -103,10 +109,10 @@ export function cameraControls() {
 }
 
 function addPalette(palette, group, master) {
-  const intensity = (master * group.level) / 65025;
   group.bulbs.forEach((n, i) => {
     const index = group.mirror_colors && !group.animation ? Math.min(i, group.bulbs.length - 1 - i) : i;
-    palette.set(n, rgb(group.colors[index % group.colors.length], intensity));
+    const level = group.bulb_levels?.[n] ?? group.level;
+    palette.set(n, rgb(group.colors[index % group.colors.length], master * level / 65025));
   });
 }
 
