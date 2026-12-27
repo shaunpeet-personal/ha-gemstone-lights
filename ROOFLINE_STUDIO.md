@@ -75,7 +75,7 @@ before changing packages or restoring a backup.
    check the result. **Save map** records progress privately, including partial
    maps. Repeat per controller. A map is optional for direct bulb selection.
 5. In **Shows → New show**, name the show and add groups. Each group uses
-   one controller. Choose an existing run or enter numbers such as
+   one controller. Under **Zones & bulbs**, choose a run or enter numbers such as
    `1–4, 7, 10`. Static palettes repeat in selection order. A saved show
    keeps its selected bulbs even when a map changes later. Multiple groups
    can span controllers. A bulb may appear once per controller in a show.
@@ -91,6 +91,29 @@ before changing packages or restoring a backup.
    playback banner restores the previous lighting. No automation is required.
    Drafts can be previewed in the editor before sharing.
 
+## Show designer
+
+**Preview here** stays in view as you scroll. **Editing** shows the selected
+group in selection order, even without a map. Bulb numbers appear when
+there is room. **Full 3D** draws every mapped run and colours the mapped
+bulbs in the whole show. Rotate and zoom to check placement. Set positions
+relative to the same origin in each controller's **Plan** so the runs line
+up. Bulb numbers are independent on each controller. Unmapped selections
+are counted separately. Both views show the palette. Use **Preview live**
+to check actual motion on hardware.
+
+Select a group, then expand the sections you need. Collapsed sections
+summarize the current settings.
+
+- **Colours & brightness** edits the RGBW palette, the group's relative
+  level and the master brightness for the whole show.
+- **Animation** switches between static bulbs and a native effect.
+  **Animation settings** appears for animated groups and controls speed,
+  direction and RGBW background. Background behaviour depends on the effect.
+  The HA override checkboxes for brightness and speed apply to the whole show.
+- **Zones & bulbs** selects a controller and either individual bulbs, a
+  pattern or a native zone. This section opens automatically for a new show.
+
 ## Architectural accents
 
 In **Mapping → Plan**, select the destination run. **Mirror another run**
@@ -99,8 +122,8 @@ in bulb spacings. Select **Wired in reverse** if the destination starts at
 the opposite end. Check the heights and 3D view, then save. This copies the
 placement once. The destination retains its own addresses and skipped bulbs.
 
-In a static group, open **Spacing and symmetry**. Choose a mapped run or
-an output. A run follows its visible wire order, including reversed runs
+In a static group, open **Zones & bulbs → Spacing and symmetry**. Choose
+a mapped run or an output. A run follows its visible wire order, including reversed runs
 and skips. An output includes every address. For example, choose **Both
 ends inward**, spacing 6, group size 2 and offset 1 to leave the first bulb
 at each end dark, then light two bulbs every six positions toward the centre.
@@ -140,13 +163,19 @@ Use the panel or HA for daily decisions such as starting at sunset.
 Saved playback continues after closing the panel and has no preview timeout.
 Only one Studio session can run at once. Stop it before starting another.
 
-Use **Apply & restart** for an explicit live preview. Edits do not send new
-designs until the next apply. The panel warns in the last two minutes of the
-15-minute preview. Input edits renew the timer while editing. **Extend**
-renews it explicitly. Watching the display leaves the deadline alone.
-**Stop** restores the original playback, including the initial power state.
-Stop before changing the target controllers. A disconnected browser cannot
-keep a preview alive.
+**Preview live** replaces playback on every controller in the show, even
+when **Editing** displays a single group. Check the controller count before
+starting. A countdown and **Stop live preview** replace the drawing. Edits
+stay local until **Apply & restart**. Stop before changing controllers.
+
+The panel warns in the last two minutes of a 15-minute preview. Editing
+renews the timer, and **Extend** renews it explicitly. Viewing, rotating
+and zooming do not extend a session. A disconnected browser cannot keep
+a preview alive. **Stop live preview** and switching back to **Preview here**
+both request restoration of the original playback and power state. If
+restoration is pending, check the controller connection and choose **Retry**.
+The drawing returns once the session ends. Studio skips restoration when
+it detects that another writer has changed playback.
 
 Expand **Automation ID** under a shared item to copy its ID into HA's
 action editor. The following actions require admin access.
@@ -314,13 +343,14 @@ independently of the HA pytest plugin. It saves synthetic maps, drafts,
 shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
-Both HA test runs passed 242 repository tests. The isolated package check
-passed 239 tests on the locked environment. The four browser tests covered
-reconnects, controller renames, zero-zone mapping, mirrored placement and
-accents, draft and show editing, manual preview, extension, preset ordering,
-Play and Stop, and switching HA users with unsaved mapping edits. Browser
-data and device responses were simulated. Studio still requires hardware
-testing.
+Both HA test runs passed 243 repository tests. The isolated package check
+passed 240 tests on the locked environment. The ten browser tests covered
+reconnects, controller renames, zero-zone mapping, mirrored placement,
+accents, draft and show editing, preset ordering, Play and Stop, and switching
+HA users with unsaved edits. They also covered sticky previews, multiple
+controller maps, collapsed settings, live updates, ownership, timeout and
+restoration retry. Browser data and device responses were simulated.
+Studio still requires hardware testing.
 
 For the 2026.12.3 rehearsal, use a separate Python 3.14 environment with
 `homeassistant==2026.12.3`, `home-assistant-frontend==20261125.7`,

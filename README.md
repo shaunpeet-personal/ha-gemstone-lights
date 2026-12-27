@@ -13,10 +13,13 @@ in Studio. Schedule presets shuffle shows by default or follow a chosen
 order, with one interval for the whole preset. Dates select a season.
 People or HA automations decide when to start and stop the lights.
 
-Opening the panel, editing and saving leave the lights alone. **Identify
-endpoints**, **Apply & restart**, **Play**, **Stop** and playback actions
-control real hardware when connected. Studio playback requires a working
-LAN route and is still awaiting hardware verification.
+Use **Preview here** to inspect a group in **Editing** or the whole mapped
+show in **Full 3D**. Opening the panel, editing and saving leave the lights
+alone. **Preview live** replaces playback on every controller in the show.
+Use **Apply & restart** to send edits and **Stop live preview** to restore
+playback. **Identify endpoints**, **Play**, **Stop** and playback actions
+also control real hardware when connected. Studio playback requires a
+working LAN route and is still awaiting hardware verification.
 
 This branch builds on [Gemstone Lights for Home Assistant](https://github.com/xagon0/ha-gemstone-lights)
 by Ethan Frances (@xagon0) and the upstream contributors. It retains the

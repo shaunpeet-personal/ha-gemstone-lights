@@ -9,6 +9,9 @@ Both packages use `gemstone_lights`. Keep one HACS owner. Read the
 
 - Open Shows from the admin sidebar. Map runs without app zones, review
   heights in 3D and design static or native animated groups across controllers.
+- Keep the selected bulbs or the full 3D layout in view while editing.
+  Expand sections for colours, brightness, animation, native settings and
+  bulb selection. Preview the whole show live and explicitly apply changes.
 - Mirror run geometry, space static accents and reflect selected bulbs and
   palette colours. Maps and drafts are private to each admin.
 - Play and stop saved shows and presets from the panel. Set one duration
