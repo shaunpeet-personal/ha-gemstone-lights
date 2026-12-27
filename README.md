@@ -1,25 +1,31 @@
-# Roofline Studio development
+# Roofline Studio for Gemstone Lights
+
+**Development preview. Use an isolated Home Assistant instance only.** The
+Studio fork and upstream Gemstone Lights share `custom_components/gemstone_lights`.
+Installing, updating or removing either package can overwrite or delete the
+other. No Studio release is available in HACS.
+
+The bundled **Roofline Studio** sidebar opens **Shows** for administrators.
+Start with an empty library, discover the configured controllers and map
+individual bulbs without app zones. Compose shared shows, keep private drafts
+and let HA automations start and stop rotations. Opening the panel, editing and
+saving leave the lights alone. **Identify endpoints**, **Apply & restart** and
+the playback actions operate real controllers when connected. Studio playback
+requires a working LAN route and is still awaiting hardware verification.
 
 This branch builds on [Gemstone Lights for Home Assistant](https://github.com/xagon0/ha-gemstone-lights)
 by Ethan Frances (@xagon0) and the upstream contributors. It retains the
 upstream history and [MIT licence](LICENSE). The original project provides the
 controller integration, protocol research, documentation and test framework.
 
-See [Roofline Studio development notes](ROOFLINE_STUDIO.md) for the current
-features and packaging plan. The badges and installation instructions below
-belong to the upstream release. This branch still uses its integration domain
-and would replace that integration if installed alongside it.
+Read the [installation and rollback rehearsal](ROOFLINE_STUDIO.md) before
+testing. The controller features below are inherited from upstream.
 
 ---
 
 <img src="custom_components/gemstone_lights/brand/icon.png" width="96" align="right" alt="">
 
-# Gemstone Lights for Home Assistant
-
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5)](https://my.home-assistant.io/redirect/hacs_repository/?owner=xagon0&repository=ha-gemstone-lights&category=integration)
-[![Latest release](https://img.shields.io/github/v/release/xagon0/ha-gemstone-lights)](https://github.com/xagon0/ha-gemstone-lights/releases/latest)
-[![Validate](https://github.com/xagon0/ha-gemstone-lights/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/xagon0/ha-gemstone-lights/actions/workflows/validate.yml)
-[![License](https://img.shields.io/github/license/xagon0/ha-gemstone-lights)](LICENSE)
+## Gemstone Lights controller features
 
 **Local control** for [Gemstone Lights](https://www.gemstonelights.com/)
 **Hub2** in Home Assistant.
@@ -30,14 +36,7 @@ Bluetooth, with optional Gemstone account import and cloud fallback.
 requests.** See [Local operation](LOCAL_OPERATION.md) for offline setup, content
 editing, playlists, schedules and supported features.
 
-## Quick install
-
-[![Open Gemstone Lights in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=xagon0&repository=ha-gemstone-lights&category=integration)
-
-Requires HACS to be installed. Open the link, select **Download**, restart Home
-Assistant, then follow [Setup](#setup).
-
-## Features
+### Features
 
 - **Light entity** - on/off, RGB colour, brightness, and all 29 built-in
   animations exposed as Home Assistant effects.
@@ -70,31 +69,15 @@ pattern in the Gemstone app.
 
 Requires **Home Assistant 2026.9.1 or later**.
 
-### HACS (recommended)
-
-Gemstone Lights is included in the default HACS catalog.
-
-1. Open **HACS** in Home Assistant and search for **Gemstone Lights**.
-2. Open **Gemstone Lights** and select **Download**.
-3. Restart Home Assistant, then follow [Setup](#setup) below.
-
-#### Custom repository fallback
-
-If Gemstone Lights does not appear in search, add it as a custom repository:
-
-1. In HACS, open the three-dot menu → **Custom repositories**.
-2. Enter `https://github.com/xagon0/ha-gemstone-lights`, select type
-   **Integration**, and choose **Add**.
-3. Follow the search, download, and restart steps above.
-
-### Manual
-
-Copy `custom_components/gemstone_lights` into your Home Assistant
-`custom_components` directory and restart.
+For a fresh development instance, stage only the
+`custom_components/gemstone_lights` directory from this checkout and restart.
+Never overlay an existing installation. See the
+[HACS rehearsal](ROOFLINE_STUDIO.md) to test a replacement or rollback.
 
 ## Setup
 
-**Settings → Devices & Services → Add Integration → Gemstone Lights** offers:
+In **Settings → Devices & Services → Add Integration**, choose **Roofline
+Studio for Gemstone Lights**. Choose one setup method per controller.
 
 - **Local controller**: enter a provisioned Hub2's address. Local commands must
   already be enabled. No Gemstone credentials are requested.

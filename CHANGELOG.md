@@ -1,5 +1,24 @@
 # Changelog
 
+## Roofline Studio 1.9.0-dev.1 — unreleased
+
+Development build for isolated testing. Based on Gemstone Lights 1.8.2 by
+Ethan Frances and contributors, with the original MIT licence and history.
+Both packages use `gemstone_lights`. Keep one HACS owner. Read the
+[switch and rollback procedure](ROOFLINE_STUDIO.md) before testing.
+
+- Open Shows from the admin sidebar. Map runs without app zones, review
+  heights in 3D and design static or native animated groups across controllers.
+- Keep drafts and maps private. Share shows and rotations, then let HA actions
+  decide when to start and stop them. Review compatible legacy copies explicitly.
+- Identify endpoints and preview over LAN. Stop or let the timer expire to
+  restore playback on controllers that Studio still owns.
+- Verify playback after a LAN write timeout before cloud fallback and allow
+  an early retry for a previously healthy controller. See [recovery limits](RECOVERY.md).
+
+Hardware behavior, published HACS updates and a full backup restore still
+require verification. No production upgrade is recommended.
+
 ## 1.8.2 — 2026-11-26
 
 - Show the active pattern in an ordered native playlist on the Now playing
