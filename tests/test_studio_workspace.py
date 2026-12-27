@@ -1,0 +1,586 @@
+"""Studio library, LAN safety and HA arbitration through public interfaces."""
+
+import asyncio
+import json
+import logging
+from datetime import timedelta
+
+import pytest
+from homeassistant.components import websocket_api
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.gemstone_lights.const import DOMAIN
+from custom_components.gemstone_lights.studio_player import PLAYER
+
+from .test_recovery_rearm import intercept_store_write
+
+SHOW = "1" * 32
+SECOND = "2" * 32
+SCHEDULE = "3" * 32
+
+
+@pytest.fixture
+async def workspace(hass, loaded_entry, vendor, hass_admin_user):
+    vendor.settings["hub"] = {"firmware": "1.1.5", "pixelCount": [12, 8]}
+    await loaded_entry.async_refresh()
+    await async_setup_component(hass, "frontend", {})
+    await hass.async_block_till_done()
+
+    async def send(op="load", *, user=hass_admin_user, error=None, **data):
+        results = []
+        done = asyncio.Event()
+
+        def receive(message):
+            results.append(message)
+            done.set()
+
+        connection = websocket_api.ActiveConnection(
+            logging.getLogger(__name__), hass, receive, user, None, None
+        )
+        try:
+            connection.async_handle(
+                {"id": 1, "type": f"{DOMAIN}/studio/workspace", "op": op, **data}
+            )
+            await asyncio.wait_for(done.wait(), timeout=10)
+            await hass.async_block_till_done()
+            response = (
+                results[0] if isinstance(results[0], dict) else json.loads(results[0])
+            )
+            if error:
+                assert response["error"]["code"] == error, response
+                return response["error"]["message"]
+            assert response["success"], response
+            return response["result"]
+        finally:
+            connection.async_handle_close()
+
+    return send
+
+
+def design(key, color=255, **fields):
+    return {
+        "name": "Sample",
+        "brightness": 180,
+        "allow_brightness": True,
+        "allow_speed": False,
+        "groups": [
+            {
+                "name": "Trim",
+                "controller": key,
+                "counts": [12, 8],
+                "bulbs": [1, 3, 4],
+                "colors": [color],
+                "level": 128,
+                **fields,
+            }
+        ],
+    }
+
+
+async def action(hass, name, **args):
+    await hass.services.async_call(DOMAIN, name, args, blocking=True)
+
+
+async def elapse(hass, freezer, seconds):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+
+async def test_private_workspace_and_revision(
+    workspace, vendor, hass_read_only_user, hass_admin_user, hass
+):
+    # Given a user mapping a run on one output.
+    initial = await workspace()
+    (key,) = initial["controllers"]
+    assert initial["controllers"][key]["native"]["front"]["bulbs"] == [11, 12, 13]
+    layout = {
+        "counts": [12, 8],
+        "runs": [
+            {
+                "name": "Run",
+                "start": 1,
+                "end": 10,
+                "skip": [2],
+                "x": 0,
+                "y": 0,
+                "direction": 0,
+                "height": 4,
+                "finish": 4,
+                "peak": 2,
+            }
+        ],
+    }
+    # When they save a map, private draft and shared show, another tab sends a stale edit.
+    await workspace("save", section="maps", key=key, value=layout, revision=0)
+    await workspace("save", section="drafts", key=SHOW, value=design(key), revision=1)
+    saved = await workspace(
+        "save", section="shows", key=SHOW, value=design(key), revision=2
+    )
+    assert "Refresh" in await workspace(
+        "delete", section="shows", key=SHOW, revision=2, error="studio_error"
+    )
+    # Then only the owner sees private data and no controller is changed.
+    assert saved["maps"][key] == layout and saved["drafts"][SHOW]["name"] == "Sample"
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+    view = await workspace(user=other)
+    assert not view["maps"] and not view["drafts"] and view["shows"] == saved["shows"]
+    await workspace(user=hass_read_only_user, error="unauthorized")
+    await workspace(host="example.invalid", error="invalid_format")
+    assert not vendor.writes
+
+
+async def test_invalid_layouts_fail_before_play(workspace, vendor):
+    # Given valid controller metadata.
+    (key,) = (await workspace())["controllers"]
+    # When an edit spoofs another zone, overlaps bulbs, changes outputs or injects a host.
+    for invalid in (
+        {"counts": [20]},
+        {"bulbs": [1, 1]},
+        {"bulbs": [21]},
+        {"animation": "wave", "zone": "ha:virtual"},
+        {"animation": "wave", "zone": "front", "bulbs": [11, 13, 12]},
+    ):
+        await workspace("preview", value=design(key, **invalid), error="studio_error")
+    await workspace(
+        "preview", value=design(key, host="example.invalid"), error="invalid_format"
+    )
+    # Then all requests leave the device and session alone.
+    assert not vendor.writes and not (await workspace())["session"]
+
+
+async def test_preview_restart_expiry_and_restore(workspace, vendor, hass, freezer):
+    # Given a static group with a relative level.
+    (key,) = (await workspace())["controllers"]
+    preview = await workspace("preview", value=design(key))
+    token = preview["session"]["token"]
+    first = vendor.writes[0][3]["architectural"]
+    assert first["staticColors"] == [{"color": 128, "lights": [0, 2, 3]}]
+    # When the user extends the warning and explicitly restarts.
+    await elapse(hass, freezer, 800)
+    await workspace("extend", token=token)
+    await elapse(hass, freezer, 105)
+    assert len(vendor.writes) == 1
+    await workspace("preview", value=design(key, 65280), token=token)
+    assert vendor.writes[-1][3]["architectural"]["id"] != first["id"]
+    await elapse(hass, freezer, 901)
+    # Then timeout restores the first snapshot, never the intermediate frame.
+    assert len(vendor.writes) == 3
+    assert vendor.writes[-1][3]["colorB"] == {"value": 255, "brightness": 255}
+    assert not (await workspace())["session"]
+
+
+async def test_identification_respects_new_owner(workspace, vendor, hass, freezer):
+    # Given a live endpoint check and an automation attempting to start a show.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    await workspace(
+        "identify", value={"controller": key, "start": 1, "end": 7, "counts": [12, 8]}
+    )
+    with pytest.raises(HomeAssistantError, match="busy"):
+        await action(hass, "start_show", show_id=SHOW)
+    # When another automation takes control before the identification timeout.
+    vendor.states["hub"] = {"onState": True, "color": 42}
+    await elapse(hass, freezer, 91)
+    # Then the newer state survives with no restore write.
+    assert len(vendor.writes) == 1 and vendor.states["hub"]["color"] == 42
+    assert "outside Studio" in (await workspace())["notice"]
+
+
+async def test_outage_during_stop_and_reload(workspace, vendor, hass, entry, freezer):
+    # Given a preview started from off.
+    vendor.states["hub"] = {"onState": False, "colorB": {"value": 42, "brightness": 70}}
+    (key,) = (await workspace())["controllers"]
+    active = await workspace("preview", value=design(key))
+    # When LAN fails at Stop and HA reloads the entry.
+    vendor.failures["/device-state/currently-playing"] = 503
+    result = await workspace("stop", token=active["session"]["token"])
+    assert result["session"]["restoring"] and len(vendor.writes) == 1
+    vendor.failures.clear()
+    freezer.tick(timedelta(seconds=5))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    # Then the retained original is restored via the existing coordinator.
+    assert not (await workspace())["session"]
+    assert vendor.writes[-1][0] == "local" and vendor.writes[-1][3]["onState"] is False
+    assert vendor.writes[-1][3]["colorB"]["brightness"] == 70
+
+
+async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, freezer):
+    # Given an ordered rotation with static and animated members.
+    (key,) = (await workspace())["controllers"]
+    animated = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    animated["allow_brightness"] = False
+    animated["allow_speed"] = True
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    await workspace("save", section="shows", key=SECOND, value=animated, revision=1)
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        value={"name": "Cycle", "minutes": 1, "shows": [SHOW, SECOND]},
+        revision=2,
+    )
+    await workspace(
+        "delete", section="shows", key=SHOW, revision=3, error="studio_error"
+    )
+    assert not vendor.writes
+    # When HA starts the schedule and a separate automation tries to stop a different show.
+    await action(
+        hass, "start_schedule", schedule_id=SCHEDULE, brightness_pct=40, speed=58
+    )
+    assert vendor.writes[-1][3]["architectural"]["brightness"] == 102
+    with pytest.raises(HomeAssistantError, match="does not own"):
+        await action(hass, "stop_show", show_id=SHOW)
+    await elapse(hass, freezer, 61)
+    # Then the next member opts into speed alone, and the matching Stop restores playback.
+    frame = vendor.writes[-1][3]["architectural"]
+    assert frame["brightness"] == 180
+    pattern = frame["zonePatterns"][0]["pattern"]
+    assert pattern["speed"] == 58 and pattern["id"] and pattern["brightness"] == 128
+    freezer.tick(timedelta(seconds=3))
+    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    await elapse(hass, freezer, 90)
+    assert len(vendor.writes) == 3 and vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
+async def test_partial_write_compensates_first_controller(
+    workspace, vendor, loaded_entry, hass
+):
+    # Given two controllers, one without any native zones.
+    vendor.devices.append(
+        {
+            "id": "aux",
+            "online": True,
+            "name": "Second",
+            "hub": {"localIp": "192.0.2.11", "tcpEnabled": True},
+        }
+    )
+    vendor.settings["aux"] = vendor.settings["hub"]
+    vendor.states["aux"] = {"onState": False}
+    loaded_entry._discovery_next = None
+    await loaded_entry.async_refresh()
+    await hass.async_block_till_done()
+    one, two = (await workspace())["controllers"]
+    value = design(one)
+    # An edit must not invalidate an existing multi-show rotation.
+    for revision, show_id in enumerate((SHOW, SECOND)):
+        await workspace(
+            "save", section="shows", key=show_id, value=value, revision=revision
+        )
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        value={"name": "Test", "minutes": 2, "shows": [SHOW, SECOND]},
+        revision=2,
+    )
+    value["groups"] += design(two)["groups"]
+    assert "same controllers" in await workspace(
+        "save", section="shows", key=SHOW, value=value, revision=3, error="studio_error"
+    )
+    assert len((await workspace())["shows"][SHOW]["groups"]) == 1
+    # When the second controller rejects its LAN command.
+    vendor.reject_local_writes.add("aux")
+    await workspace("preview", value=value, error="studio_error")
+    # Then the first is restored, without any cloud fallback or orphaned session.
+    assert [(w[0], w[1]) for w in vendor.writes] == [
+        ("local", "hub"),
+        ("local", "aux"),
+        ("local", "hub"),
+    ]
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+    assert not (await workspace())["session"]
+
+
+async def test_legacy_review_requires_explicit_matching_and_save(
+    workspace, hass, hass_storage, hass_admin_user, vendor
+):
+    # Given a previous private map, draft, shared show and annual membership.
+    (key,) = (await workspace())["controllers"]
+    old = {
+        "id": "sample",
+        "name": "Legacy",
+        "brightness": 160,
+        "effects": [],
+        "staticGroups": [
+            {"controller": "unit", "counts": [12, 8], "bulbs": [1, 2, 3], "color": 255}
+        ],
+    }
+    shared = {
+        "shows": [old],
+        "rotation_minutes": 8,
+        "seasons": [
+            {
+                "id": "annual",
+                "start": "2024-12-01",
+                "end": "2025-01-01",
+                "name": "Winter",
+                "annual": True,
+                "enabled": True,
+                "show_ids": ["sample"],
+            }
+        ],
+    }
+    run = {
+        "id": "a",
+        "shape": "straight",
+        "name": "Edge",
+        "x": 0,
+        "y": 0,
+        "height": 4,
+        "pitch": 15,
+        "dir": 2,
+        "a": 1,
+        "b": 4,
+        "skip": [],
+    }
+    prefs = {
+        "roofline_studio_physical_v1_unit": {
+            "version": 1,
+            "spacing": 12,
+            "outputs": [
+                {"number": 1, "a": 1, "b": 12},
+                {"number": 2, "a": 13, "b": 20},
+            ],
+            "runs": [
+                run,
+                {
+                    **run,
+                    "id": "b",
+                    "a": 5,
+                    "b": 9,
+                    "dir": 0,
+                    "join": {"id": "a", "at": "a", "to": "b"},
+                },
+            ],
+        },
+        "roofline_studio_drafts_v1": {
+            "version": 1,
+            "entries": [{"id": "unfinished", "show": old}],
+        },
+        "roofline_studio_walk_v1_unit": {"revision": "unfinished"},
+    }
+    for store, data in (
+        ("gem_show_schedule", shared),
+        (f"frontend.user_data_{hass_admin_user.id}", prefs),
+    ):
+        hass_storage[store] = {
+            "version": 1,
+            "minor_version": 1,
+            "key": store,
+            "data": data,
+        }
+    # When the admin reviews and explicitly selects a controller, nothing saves automatically.
+    report = await workspace("review")
+    assert report["aliases"] == ["unit"] and all("reason" in r for r in report["items"])
+    matched = await workspace("review", value={"unit": key})
+    layout, draft, show, schedule = matched["items"]
+    assert layout["value"]["runs"][1]["x"] == 4 and matched["walks"] == 1
+    assert draft["value"] == show["value"] and "reason" in schedule
+    assert (await workspace())["revision"] == 0
+    await workspace(
+        "save", section="shows", key=show["key"], value=show["value"], revision=0
+    )
+    updated = await workspace("review", value={"unit": key})
+    copied = updated["items"][-1]["value"]
+    # Then dates and stable membership survive. Other users cannot see the private records.
+    assert (
+        copied["annual"] and copied["minutes"] == 8 and copied["shows"] == [show["key"]]
+    )
+    assert updated["items"][2]["reason"].startswith("Already")
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+    assert [r["section"] for r in (await workspace("review", user=other))["items"]] == [
+        "shows",
+        "schedules",
+    ]
+    assert not vendor.writes
+    assert hass_storage["gem_show_schedule"]["data"] == shared
+
+
+async def test_disk_failure_prevents_playback(
+    workspace, hass, vendor, monkeypatch, tmp_path
+):
+    # Given a full disk for the journal only, using HA's real serialization path.
+    def fail_write(data, commit):
+        raise WriteError("No space")
+
+    (key,) = (await workspace())["controllers"]
+    with monkeypatch.context() as patcher:
+        intercept_store_write(
+            patcher, hass.data[PLAYER].journal, tmp_path / "journal", fail_write
+        )
+        # When the preview tries to record the snapshot.
+        error = await workspace("preview", value=design(key), error="studio_error")
+    # Then not a single write is sent and there is no active session.
+    assert (
+        "storage" in error and not vendor.writes and not (await workspace())["session"]
+    )
+
+
+async def test_native_limits_and_layout_drift(workspace, vendor, loaded_entry, hass):
+    # Given five distinct firmware zones and one group per zone.
+    vendor.zones["hub"] = [
+        {"id": f"native{i}", "name": f"Zone {i}", "lights": [i]} for i in range(5)
+    ]
+    loaded_entry._discovery_next = None
+    loaded_entry._catalog_refreshed = None
+    await loaded_entry.async_refresh()
+    await hass.async_block_till_done()
+    (key,) = (await workspace())["controllers"]
+    value = design(key)
+    value["groups"] = [
+        design(key, animation="wave", zone=f"native{i}", bulbs=[i + 1])["groups"][0]
+        for i in range(5)
+    ]
+    # When an admin saves five, then four, and the controller output split changes.
+    assert "four" in await workspace(
+        "save", section="shows", key=SHOW, revision=0, value=value, error="studio_error"
+    )
+    value["groups"].pop()
+    await workspace("save", section="shows", key=SHOW, revision=0, value=value)
+    vendor.settings["hub"]["pixelCount"] = [10, 10]
+    await loaded_entry.async_refresh()
+    # Then the saved animation is blocked at play time despite an unchanged total.
+    with pytest.raises(HomeAssistantError, match="outputs changed"):
+        await action(hass, "start_show", show_id=SHOW)
+    assert not vendor.writes
+
+
+async def test_refuse_unknown_snapshot_and_legacy_owner(workspace, vendor, hass):
+    # Given a valid show while a timer is active.
+    (key,) = (await workspace())["controllers"]
+    vendor.states["hub"] = {"onState": True, "timerId": "timer", "color": 123}
+    # When a preview is requested during the timer or alongside a separate scheduler.
+    assert "timer" in await workspace(
+        "preview", value=design(key), error="studio_error"
+    )
+    vendor.states["hub"] = {"onState": True, "color": 0}
+    hass.config.components.add("gem_show_schedule")
+    try:
+        assert "scheduler" in await workspace(
+            "preview", value=design(key), error="studio_error"
+        )
+    finally:
+        hass.config.components.remove("gem_show_schedule")
+    # Then Studio never takes over.
+    assert not vendor.writes
+
+
+async def test_schedule_eligibility_and_stop(workspace, vendor, hass, freezer):
+    # Given an annual schedule across the new year.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        revision=1,
+        value={
+            "name": "Winter",
+            "start": "2024-12-01",
+            "end": "2025-01-10",
+            "annual": True,
+            "shows": [SHOW],
+            "minutes": 10,
+        },
+    )
+    # When the automation tries outside the season, then starts and stops inside it.
+    freezer.move_to("2027-07-14 12:00:00")
+    with pytest.raises(HomeAssistantError, match="date range"):
+        await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    assert not vendor.writes
+    freezer.move_to("2028-01-05 12:00:00")
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    # Then the eligible action ran once and Stop restored the original.
+    assert len(vendor.writes) == 2 and vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
+@pytest.mark.parametrize("taken_over", [False, True])
+async def test_recover_persisted_claim_after_restart(
+    hass,
+    hass_storage,
+    vendor,
+    entry,
+    enable_custom_integrations,
+    cognito_external,
+    freezer,
+    taken_over,
+):
+    # Given a prior process interrupted between persisting and confirming a frame.
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "hub")}
+    )
+    vendor.devices[0]["hub"] = {"localIp": "192.0.2.10", "tcpEnabled": True}
+    vendor.settings["hub"] = {"pixelCount": [12, 8], "firmware": "1.1.5"}
+    sent = {
+        "onState": True,
+        "architectural": {
+            "id": "trial",
+            "name": "Test",
+            "brightness": 140,
+            "staticColors": [{"lights": [0], "color": 255}],
+        },
+    }
+    vendor.states["hub"] = {"onState": True, "color": 14} if taken_over else sent
+    key = f"{DOMAIN}.studio_session"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {
+            "kind": "preview",
+            "user": "test",
+            "index": 0,
+            "token": SHOW,
+            "restoring": False,
+            "claims": {
+                device.id: {
+                    "original": {"onState": False},
+                    "counts": [12, 8],
+                    "sent": sent,
+                }
+            },
+        },
+    }
+    # When HA restarts, recovery checks direct playback once the entry loads.
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await elapse(hass, freezer, 31)
+    # Then only an unchanged Studio frame is restored. Neither case restarts a show.
+    assert len(vendor.writes) == (0 if taken_over else 1)
+    assert vendor.states["hub"]["onState"] is taken_over
+    assert not hass_storage[key]["data"]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_hub_settings_changed_between_polls(workspace, vendor):
+    # Given a previously discovered controller whose wiring just changed.
+    (key,) = (await workspace())["controllers"]
+    vendor.settings["hub"]["pixelCount"] = [10, 10]
+    # When starting a show before the next coordinator refresh.
+    message = await workspace("preview", value=design(key), error="studio_error")
+    # Then fresh settings block even the initial write.
+    assert "outputs" in message and not vendor.writes
+
+
+async def test_incomplete_group_stays_private(workspace, vendor):
+    # Given a named show with an unfinished group.
+    (key,) = (await workspace())["controllers"]
+    draft = design(key, bulbs=[])
+    # When the user saves a draft and then tries sharing and previewing.
+    await workspace("save", section="drafts", key=SHOW, revision=0, value=draft)
+    await workspace(
+        "save", section="shows", key=SHOW, revision=1, value=draft, error="studio_error"
+    )
+    await workspace("preview", value=draft, error="studio_error")
+    # Then only the private draft persists, with no light writes.
+    saved = await workspace()
+    assert not saved["shows"] and not vendor.writes
+    assert saved["drafts"][SHOW]["groups"][0]["bulbs"] == []
