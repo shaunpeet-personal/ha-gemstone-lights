@@ -118,6 +118,20 @@ before changing packages or restoring a backup.
    playback banner restores the previous lighting. No automation is required.
    Drafts can be previewed in the editor before sharing.
 
+### Slopes and gables
+
+Measure heights in bulb spacings. For a straight slope, enter the first
+and last bulb heights and leave **Centre rise** at zero. For a gable in one
+run, set **Centre rise** to the height of the ridge above the average of
+the two end heights. A ridge can fall between bulbs.
+
+Plan, 3D and the show preview calculate horizontal distances from the
+visible bulb count and heights. Existing maps use this correction as soon
+as the updated panel loads. There is no need to edit or save them again.
+If the rise exceeds the available wire length or both sides of a gable
+would overlap vertically, Studio keeps the original plan width. Check
+the heights and skipped bulbs in that case.
+
 ## Show designer
 
 New shows, drafts and saved shows open on **Full show**. This view shows
@@ -411,7 +425,8 @@ pre-switch test configuration in a new directory. This tests config recovery
 only. Published releases, remote update notifications, physical hardware and
 a full HA backup restore require separate checks.
 
-For the optional panel test, make Playwright and Chromium available to Node,
+Run the standalone geometry checks with `node --test tests/geometry.test.mjs`
+on Node 24. For the optional panel test, make Playwright and Chromium available to Node,
 then run `node --test tests/studio.test.cjs`. Set `CHROMIUM_PATH` for an existing
 Chromium executable. Only synthetic HA messages are used.
 

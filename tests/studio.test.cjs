@@ -470,6 +470,31 @@ function litColours(canvas) {
   return [...channels].sort();
 }
 
+test("Join previous end retains the exact projected position of a slope", async (t) => {
+  // Given a run with nine spacings and a rise of four.
+  const { page, click } = await designer(t);
+  const field = (name) => page.getByLabel(name, { exact: true });
+  await click("Cancel");
+  await click("Mapping");
+  await field("Last bulb").fill("10");
+  await click("Heights");
+  await field("End height").fill("5");
+  await field("Centre rise").fill("0");
+
+  // When the next run starts at its projected endpoint.
+  await click("Walk");
+  await click("+ Add run");
+  await click("Plan");
+  await click("Join previous end");
+
+  // Then the fractional distance and elevation survive without writing a map.
+  assert.ok(Math.abs(Number(await field("Start X").inputValue()) - Math.sqrt(65)) < 1e-9);
+  assert.equal(await field("Start Y").inputValue(), "0");
+  await click("Heights");
+  assert.equal(await field("Start height").inputValue(), "5");
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
+
 test("Full show separates master and HA settings from per-group controls", async (t) => {
   // Given a saved show with one static group and one native group.
   const { page, click, fold, capture } = await designer(t, { overview: true });
