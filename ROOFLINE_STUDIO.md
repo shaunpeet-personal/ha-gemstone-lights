@@ -1,13 +1,40 @@
-# Roofline Studio development
+# Roofline Studio 1.9.0-rc.1
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
 the upstream contributors. See the [original MIT licence](LICENSE).
 
-The development build uses the existing `gemstone_lights` domain. The intended
+The candidate uses the existing `gemstone_lights` domain. The intended
 HACS identity is **Roofline Studio for Gemstone Lights**, a custom integration
-repository at `shaunpeet-personal/ha-gemstone-lights`. The development version
-is local. No Studio release has been published. Use an isolated test instance.
+repository at `shaunpeet-personal/ha-gemstone-lights`. RC1 is a private build.
+No Studio release has been published. The fork's default branch still contains
+the upstream integration. Use the verified RC1 package for this rehearsal.
+
+## Private ZIP installation
+
+1. Check the ZIP's SHA-256 against the supplied checksum. Extract it outside
+   Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
+   reports `1.9.0-rc.1` and that the directory contains `studio.js`, `editor.js`,
+   `geometry.js` and `preview.js`. Keep `LICENSE` and the guides with the ZIP.
+2. Start with a disposable HA instance and no other Gemstone installation.
+   Copy the complete `gemstone_lights` directory into HA's `custom_components`
+   directory. Restart. Follow [First use](#first-use) only after confirming
+   exclusive controller access. Do not add a controller to a second running
+   instance while another instance can still send commands.
+3. On an existing installation, follow the backup and identity checks below
+   first. If upstream is managed by HACS, remove only that download. For
+   a manual installation, move the old directory outside `custom_components`.
+   Verify the target is absent before copying the candidate. Keep the HA
+   config entry. Restart only after the whole replacement is in place.
+   HACS does not manage this manual copy. Keep automatic updates off during
+   the test and check the logs and installed version before any playback.
+4. To reverse a manual switch, stop all Studio sessions and confirm the
+   physical state of each controller. Resolve any pending restore first.
+   Move the entire RC1 directory outside `custom_components`. Restore the
+   original package through its original installation method, then restart.
+   Follow the identity checks below. Keep the backup until handback succeeds.
+   For a fresh disposable instance, disconnect it from the controllers after
+   restoration and retire the instance.
 
 ## Installation and rollback rehearsal
 
@@ -311,7 +338,7 @@ should defer the preview until a safe snapshot is available.
 
 The [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/)
 puts all runtime files in the single integration directory. Keep this build
-marked as development until the remaining checks pass.
+in controlled testing until the remaining checks pass.
 
 - [x] Enable Issues on the fork and add relevant GitHub topics.
 - [ ] Run the HACS action and hassfest against the exact release commit. Ensure the
@@ -364,7 +391,13 @@ The runner verifies its digest and creates all test directories itself.
 
 ```sh
 python tools/check_hacs.py /path/to/hacs.zip
+python tools/check_hacs.py /path/to/hacs.zip /path/to/candidate.zip
 ```
+
+The optional second argument verifies that the candidate's HACS metadata and
+runtime files match the checkout byte for byte. The runner uses those bytes
+with a simulated GitHub archive prefix. It opts into prereleases for RC1
+and checks the version offered and installed by HACS.
 
 The test runs HACS registration, extraction, removal and storage against
 local archives. It simulates GitHub responses, radio and network I/O, account
@@ -373,14 +406,16 @@ upstream → Studio → upstream cycle. Each stage starts a new Python process
 with real HA registries. The test compares installed files, the HACS owner,
 config and registry IDs, a renamed automation target, native zones, a saved
 local pattern, frontend preferences, Studio library, panel lifecycle and
-controller write history. Published releases, remote update notifications,
-physical hardware and a full backup restore require separate checks.
+controller write history. It also starts HA from a ZIP of the stopped
+pre-switch test configuration in a new directory. This tests config recovery
+only. Published releases, remote update notifications, physical hardware and
+a full HA backup restore require separate checks.
 
 For the optional panel test, make Playwright and Chromium available to Node,
 then run `node --test tests/studio.test.cjs`. Set `CHROMIUM_PATH` for an existing
 Chromium executable. Only synthetic HA messages are used.
 
-### Local verification
+### Pre-candidate verification
 
 HACS 2.0.5 completed the offline rehearsal on both HA 2026.9.1 and 2026.12.3.
 The switch preserved all 16 entities across two simulated controllers, with
@@ -419,8 +454,9 @@ imported dependency. The offline HACS rehearsal required no such adjustment.
 
 All ten HACS integration checks passed locally on 2026-12-27. The HACS
 Action validation manager used the local Studio files and public GitHub
-metadata from the fork, including Issues and topics. A hosted workflow run
-and a download of the release candidate remain separate release checks.
+metadata from the fork, including Issues and topics. The feature branch
+passed the hosted workflow at `6192c9f`. Repeat that workflow on the final
+candidate and verify the actual download before distribution.
 
 ## Installation data stays local
 

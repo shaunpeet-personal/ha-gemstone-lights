@@ -1,8 +1,8 @@
 # Changelog
 
-## Roofline Studio 1.9.0-dev.1 — unreleased
+## Roofline Studio 1.9.0-rc.1 (unreleased)
 
-Development build for isolated testing. Based on Gemstone Lights 1.8.2 by
+First candidate for isolated testing. Based on Gemstone Lights 1.8.2 by
 Ethan Frances and contributors, with the original MIT licence and history.
 Both packages use `gemstone_lights`. Keep one HACS owner. Read the
 [switch and rollback procedure](ROOFLINE_STUDIO.md) before testing.
@@ -30,8 +30,19 @@ Both packages use `gemstone_lights`. Keep one HACS owner. Read the
 - Verify playback after a LAN write timeout before cloud fallback and allow
   an early retry for a previously healthy controller. See [recovery limits](RECOVERY.md).
 
-Hardware behavior, published HACS updates and a full backup restore still
-require verification. No production upgrade is recommended.
+### Limits for this candidate
+
+- Studio starts with an empty library. Keep existing Gemstone controller
+  entries when switching. Pause other writers, including external timers.
+- Playback requires LAN access and a restorable starting state. Static
+  groups can use individual bulbs without any native zones. Animation
+  requires matching native zones and Hub2 firmware 1.1.5, with a maximum
+  of four animated zones per controller. Each show in a preset must use
+  the same controllers. Apply and Stop operate on the whole show.
+- Real controller behaviour, published HACS downloads and updates, and
+  full HA backup recovery remain unverified. Keep RC1 off unattended
+  installations. A matching read after a timeout cannot prove that an
+  identical animation restarted. The cause of LAN timeouts is unresolved.
 
 ## 1.8.2 — 2026-11-26
 

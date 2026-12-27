@@ -1,7 +1,9 @@
 # Roofline Studio for Gemstone Lights
 
-**Development preview. Use an isolated Home Assistant instance only.** The
-Studio fork and upstream Gemstone Lights share `custom_components/gemstone_lights`.
+**1.9.0-rc.1 · Private test candidate.** Use a disposable Home Assistant
+instance first. Read the [installation and rollback guide](ROOFLINE_STUDIO.md)
+before connecting any controller. Studio and upstream Gemstone Lights
+share `custom_components/gemstone_lights`.
 Installing, updating or removing either package can overwrite or delete the
 other. No Studio release is available in HACS.
 
@@ -82,10 +84,11 @@ pattern in the Gemstone app.
 
 Requires **Home Assistant 2026.9.1 or later**.
 
-For a fresh development instance, stage only the
-`custom_components/gemstone_lights` directory from this checkout and restart.
-Never overlay an existing installation. See the
-[HACS rehearsal](ROOFLINE_STUDIO.md) to test a replacement or rollback.
+On a fresh test instance, extract the verified RC1 ZIP outside HA. Copy only
+`custom_components/gemstone_lights` into the matching location under your HA
+configuration directory. Restart HA and confirm the installed version.
+An existing Gemstone installation needs a [controlled switch](ROOFLINE_STUDIO.md).
+Never overlay the folders or delete the HA config entry.
 
 ## Setup
 
