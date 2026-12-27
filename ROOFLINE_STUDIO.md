@@ -74,7 +74,7 @@ before changing packages or restoring a backup.
    sets the start and end heights and optional centre rise. Rotate **3D** to
    check the result. **Save map** records progress privately, including partial
    maps. Repeat per controller. A map is optional for direct bulb selection.
-5. In **Shows → New show**, name the show and add groups. Each group uses
+5. In **Shows → New show**, name the show and tap **+ Group**. Each group uses
    one controller. Under **Zones & bulbs**, choose a run or enter numbers such as
    `1–4, 7, 10`. Static palettes repeat in selection order. A saved show
    keeps its selected bulbs even when a map changes later. Multiple groups
@@ -93,9 +93,22 @@ before changing packages or restoring a backup.
 
 ## Show designer
 
-The preview stays in view as you scroll. Use the lower-right switch to
-choose a view. **Editing** shows the selected
-group in selection order, even without a map. Bulb numbers appear when
+New shows, drafts and saved shows open on **Full show**. This view shows
+the entire mapped layout in 3D. Set the show name, master brightness and
+permissions for Home Assistant to override brightness or speed here.
+The group list shows each group's colours, controller, bulb count and
+native zone when applicable. Tap a row to edit **Zones & bulbs**, or
+choose **+ Group** to start an empty group.
+
+The arrows above the preview cycle through **Full show** and each group.
+Tap the name between the arrows to jump directly to one. Groups use
+numbered labels such as **Group 1** until you name them. Switching keeps
+your edits and leaves playback alone. **Save draft**, **Share show** and
+**Preview live** always apply to the whole show.
+
+The preview stays in view as you scroll. While editing a group, use the
+lower-right switch to choose a view. **Editing** shows the group's bulbs
+in selection order, even without a map. Bulb numbers appear when
 there is room. **Full 3D** draws every mapped run and colours the mapped
 bulbs in the whole show. Rotate and zoom to check placement. Set positions
 relative to the same origin in each controller's **Plan** so the runs line
@@ -108,14 +121,16 @@ Select a group, then expand the sections you need. Collapsed sections
 summarize the current settings.
 
 - **Colours & brightness** edits the RGBW palette, the group's relative
-  level and the master brightness for the whole show.
+  level and any individual static bulb levels.
 - **Animation** offers **Static** for fixed colours, **Stationary** for
   effects such as Pulse and Fade, and **Moving** for effects such as Wave
   and Chase. Selecting a native effect reveals its speed, direction and
   RGBW background in this section. Each effect determines how it uses them.
-  The HA override checkboxes for brightness and speed apply to the whole show.
 - **Zones & bulbs** selects a controller and either individual bulbs, a
-  pattern or a native zone. This section opens automatically for a new show.
+  pattern or a native zone. This section opens automatically for a new group.
+  For static lighting, **Copy bulbs from zone** takes a one-time copy of a
+  native zone's bulb numbers. Edit the selection freely. The native zone
+  stays unchanged.
 
 ### Individual brightness
 
@@ -375,10 +390,11 @@ shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
 Both HA test runs passed 245 repository tests. The isolated package check
-passed 242 tests on the locked environment. The 15 browser tests covered
+passed 242 tests on the locked environment. The 18 browser tests covered
 reconnects, controller renames, zero-zone mapping, mirrored placement,
 accents, draft and show editing, preset ordering, Play and Stop, and switching
-HA users with unsaved edits. They also covered the three animation modes,
+HA users with unsaved edits. They also covered Full show and group
+navigation, static copies of zone bulbs, the three animation modes,
 individual bulb overrides, sticky previews, multiple controller maps,
 collapsed settings, preview actions, background renewal, ownership,
 timeout and restoration retry.

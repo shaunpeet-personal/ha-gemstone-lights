@@ -9,6 +9,9 @@ Both packages use `gemstone_lights`. Keep one HACS owner. Read the
 
 - Open Shows from the admin sidebar. Map runs without app zones, review
   heights in 3D and design static or native animated groups across controllers.
+- Set master brightness and HA overrides in Full show. Switch groups above
+  the preview to edit colours, effects and bulbs. Copy a native zone's bulbs
+  into a static group and adjust the selection.
 - Keep the selected bulbs or the full 3D layout in view while editing.
   Switch to live preview, then stop or apply changes from one row.
   Editing renews the idle limit. Extend appears only near expiry.
