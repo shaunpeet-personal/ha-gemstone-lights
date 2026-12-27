@@ -7,11 +7,16 @@ other. No Studio release is available in HACS.
 
 The bundled **Roofline Studio** sidebar opens **Shows** for administrators.
 Start with an empty library, discover the configured controllers and map
-individual bulbs without app zones. Compose shared shows, keep private drafts
-and let HA automations start and stop rotations. Opening the panel, editing and
-saving leave the lights alone. **Identify endpoints**, **Apply & restart** and
-the playback actions operate real controllers when connected. Studio playback
-requires a working LAN route and is still awaiting hardware verification.
+individual bulbs without app zones. Mirror a roofline, space accent lights
+and save private drafts or shared shows. Use **Play** and **Stop** directly
+in Studio. Schedule presets shuffle shows by default or follow a chosen
+order, with one interval for the whole preset. Dates select a season.
+People or HA automations decide when to start and stop the lights.
+
+Opening the panel, editing and saving leave the lights alone. **Identify
+endpoints**, **Apply & restart**, **Play**, **Stop** and playback actions
+control real hardware when connected. Studio playback requires a working
+LAN route and is still awaiting hardware verification.
 
 This branch builds on [Gemstone Lights for Home Assistant](https://github.com/xagon0/ha-gemstone-lights)
 by Ethan Frances (@xagon0) and the upstream contributors. It retains the

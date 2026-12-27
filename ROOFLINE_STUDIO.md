@@ -87,12 +87,58 @@ before changing packages or restoring a backup.
 7. **Save draft** keeps work private to your HA account. **Share show** saves a
    library item for all Studio admins. Saving never starts playback. Another
    tab's changes invalidate stale saves. Refresh before editing again.
-8. Under **Schedules**, choose a name, interval in minutes and ordered shows
-   using the same controllers. Optional inclusive dates can repeat annually
-   across New Year. The enabled flag and dates govern eligibility when HA
-   starts a rotation. Nothing starts automatically at a date boundary.
+8. Use **Play** on a saved show or schedule. **Stop** on its card or in the
+   playback banner restores the previous lighting. No automation is required.
+   Drafts can be previewed in the editor before sharing.
+
+## Architectural accents
+
+In **Mapping → Plan**, select the destination run. **Mirror another run**
+copies a run with the same visible bulb count across an X or Y coordinate
+in bulb spacings. Select **Wired in reverse** if the destination starts at
+the opposite end. Check the heights and 3D view, then save. This copies the
+placement once. The destination retains its own addresses and skipped bulbs.
+
+In a static group, open **Spacing and symmetry**. Choose a mapped run or
+an output. A run follows its visible wire order, including reversed runs
+and skips. An output includes every address. For example, choose **Both
+ends inward**, spacing 6, group size 2 and offset 1 to leave the first bulb
+at each end dark, then light two bulbs every six positions toward the centre.
+**Centre outward** starts with the middle bulb or middle pair. **Mirror
+selected bulbs** reflects existing picks within the chosen area.
+
+Inspect the proposed bulb numbers. **Use pattern** replaces this group's
+selection and **Add to selection** appends new picks. Adjust individual
+numbers as needed. **Mirror colours from both ends** repeats the palette
+from the two ends of the selection toward its middle. Saving the show
+keeps these exact addresses even if the map subsequently changes.
+
+## Schedule presets
+
+Under **Schedules → New schedule**, add shows using the same controllers.
+Set **Minutes per show** once for the preset. **Random** is the default.
+It plays every member once per shuffle and avoids repeating a show across
+the shuffle boundary when there is more than one member. **In order** uses
+the list from top to bottom, with **Move up** and **Move down** controls.
+Both modes repeat until stopped.
+
+Use an optional inclusive date range, with annual recurrence if desired.
+For a season across New Year, enter the end date in the following year.
+Studio uses HA's local date. A single eligible dated preset takes priority
+over undated presets. With no dated match, a single eligible undated preset
+can serve as the everyday choice. A tie at the same priority requires a
+specific selection. **Play current** on Shows starts the unique match.
+You can play a manual-only or out-of-season preset from its card with
+confirmation. It stays excluded from automatic selection and HA starts.
+
+**Current** identifies the preset for today. **Playing** identifies the
+active session. Changing dates never starts, stops or switches the lights.
+Use the panel or HA for daily decisions such as starting at sunset.
 
 ## Playback and automation
+
+Saved playback continues after closing the panel and has no preview timeout.
+Only one Studio session can run at once. Stop it before starting another.
 
 Use **Apply & restart** for an explicit live preview. Edits do not send new
 designs until the next apply. The panel warns in the last two minutes of the
@@ -102,23 +148,55 @@ renews it explicitly. Watching the display leaves the deadline alone.
 Stop before changing the target controllers. A disconnected browser cannot
 keep a preview alive.
 
-Use the IDs displayed under saved items in HA's action editor.
+Expand **Automation ID** under a shared item to copy its ID into HA's
+action editor. The following actions require admin access.
 
 | Action | Required input | Purpose |
 | --- | --- | --- |
 | `gemstone_lights.start_show` | `show_id` | Play a shared show |
 | `gemstone_lights.stop_show` | Same `show_id` | Restore that session |
-| `gemstone_lights.start_schedule` | `schedule_id` | Play the first member, then rotate in order |
+| `gemstone_lights.start_schedule` | `schedule_id` | Start an eligible preset in its configured order |
 | `gemstone_lights.stop_schedule` | Same `schedule_id` | End rotation and restore that session |
+| `gemstone_lights.start_current_schedule` | None | Start today's unique match |
+| `gemstone_lights.stop_current_schedule` | None | Stop only if today's unique match owns playback |
+| `gemstone_lights.get_studio` | Response variable | Read the shared library, eligibility and playback |
 
-Both start actions accept integer `brightness_pct` (0–100) and `speed` (0–255).
+All start actions accept integer `brightness_pct` (0–100) and `speed` (0–255).
 A show uses only the overrides it explicitly permits. Pair each start with
 a stop in your own HA automations. HA decides the trigger and stop time. An
 active rotation continues across a date boundary until stopped. Repeating a
 start during playback is rejected. Stop for a different item cannot take
 ownership. A Studio admin can stop a session from the panel.
 
-Studio permits one session at a time. It refuses starts when a controller
+To discover the library without a controller read, use this step in an HA
+script or automation.
+
+```yaml
+- action: gemstone_lights.get_studio
+  response_variable: studio
+```
+
+`studio.shows` and `studio.schedules` are dictionaries keyed by ID. Shows
+include brightness, override permissions and group summaries. Presets
+include ordered show IDs, minutes, order, date range, annual recurrence,
+enabled state and eligibility. Private drafts, maps, session tokens and
+restoration data are excluded. Inspect `studio.current_schedule_id` or
+`studio.candidate_schedule_ids` before using a current action. The shortcut
+reports an error if there is no unique match. For playback across midnight,
+retain the starting ID and pass it to `stop_schedule` even if the season
+has changed.
+
+`studio.playback` reports the Studio session state and, where applicable,
+the show and schedule IDs and names, one-based list position and next
+deadline in Unix seconds. Each controller's **Now playing** sensor exposes
+`studio_playback`, `studio_show_id`, `studio_show_name`, `studio_schedule_id`
+and `studio_schedule_name` for that controller. `studio_current_schedule_id`
+and `studio_current_schedule_name` describe today's selection across Studio.
+Sensor attributes refresh with controller updates and Studio changes.
+Use `get_studio` for a fresh date check. The controller's actual playback
+can change outside Studio, so check physical state before intervening.
+
+Studio refuses starts when a controller
 reports an active timer, playlist or unsupported mode. Before writing, Studio
 checks all targets, the LAN payload size, current settings and restorable
 snapshots. It saves a private recovery journal first. Commands use LAN only
@@ -236,12 +314,13 @@ independently of the HA pytest plugin. It saves synthetic maps, drafts,
 shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
-Both HA test runs passed 235 repository tests. The isolated package check
-passed 232 tests on the locked environment. The three browser tests
-covered reconnects, controller renames, zero-zone mapping, draft and show
-editing, manual preview, extension, rotation setup and switching HA users
-with unsaved mapping edits. Browser data and device responses were simulated.
-Studio still requires hardware testing.
+Both HA test runs passed 242 repository tests. The isolated package check
+passed 239 tests on the locked environment. The four browser tests covered
+reconnects, controller renames, zero-zone mapping, mirrored placement and
+accents, draft and show editing, manual preview, extension, preset ordering,
+Play and Stop, and switching HA users with unsaved mapping edits. Browser
+data and device responses were simulated. Studio still requires hardware
+testing.
 
 For the 2026.12.3 rehearsal, use a separate Python 3.14 environment with
 `homeassistant==2026.12.3`, `home-assistant-frontend==20261125.7`,

@@ -9,9 +9,13 @@ Both packages use `gemstone_lights`. Keep one HACS owner. Read the
 
 - Open Shows from the admin sidebar. Map runs without app zones, review
   heights in 3D and design static or native animated groups across controllers.
-- Start with an empty library alongside existing controllers and zones. Keep
-  drafts and maps private. Share shows and rotations and use HA actions to
-  start and stop them.
+- Mirror run geometry, space static accents and reflect selected bulbs and
+  palette colours. Maps and drafts are private to each admin.
+- Play and stop saved shows and presets from the panel. Set one duration
+  per preset and use random playback or an explicit order. Date ranges
+  identify the current season without triggering any lighting changes.
+- Discover shared items with `get_studio`, use HA actions to control playback
+  and inspect current and playing items on the Now playing sensor.
 - Identify endpoints and preview over LAN. Stop or let the timer expire to
   restore playback on controllers that Studio still owns.
 - Verify playback after a LAN write timeout before cloud fallback and allow
