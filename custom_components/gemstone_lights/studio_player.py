@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import random
 from contextlib import AsyncExitStack
 from copy import deepcopy
 from uuid import uuid4
@@ -16,7 +17,7 @@ from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback
 from .storage import GemstoneStore
 from .studio_library import StudioLibrary, descriptions, plan, targets
-from .studio_model import eligible
+from .studio_model import eligible, schedule_selection
 
 _LOGGER = logging.getLogger(__name__)
 PREVIEW_SECONDS = {"identify": 90, "preview": 900}
@@ -55,6 +56,21 @@ def preflight(command):
         raise HomeAssistantError(
             "This design or its restore exceeds the 15 KiB LAN limit."
         ) from err
+
+
+def next_member(schedule, previous):
+    """Draw a complete shuffle before reshuffling, avoiding repeats at the seam."""
+    count = len(schedule["shows"])
+    last = previous["index"] if previous else -1
+    if schedule.get("order", "ordered") == "ordered":
+        return (last + 1) % count, []
+    remaining = list(previous["remaining"]) if previous else []
+    if not remaining:
+        remaining = list(range(count))
+        random.shuffle(remaining)
+        if count > 1 and remaining[-1] == last:
+            remaining[0], remaining[-1] = remaining[-1], remaining[0]
+    return remaining.pop(), remaining
 
 
 class StudioPlayer:
@@ -189,14 +205,18 @@ class StudioPlayer:
             {**session, "due": timestamp() + PREVIEW_SECONDS[session["kind"]]}
         )
 
+    def selection(self):
+        return schedule_selection(self.library.data["schedules"], dt_util.now().date())
+
     async def play_saved(
-        self, kind, key, options, resolved, *, user=None, advance=False
+        self, kind, key, options, resolved, *, user=None, advance=False, manual=False
     ):
         data = await self.library.load()
         frames = plan(data, kind, key, descriptions(resolved), **options)
         if (
             kind == "schedule"
             and not advance
+            and not (user and manual)
             and not eligible(data["schedules"][key], dt_util.now().date())
         ):
             raise HomeAssistantError(
@@ -205,8 +225,11 @@ class StudioPlayer:
         for frame in frames:
             for command in frame.values():
                 preflight(command)
-        index = (self.session["index"] + 1) % len(frames) if advance else 0
-        seconds = data["schedules"][key]["minutes"] * 60 if kind == "schedule" else None
+        index, remaining, seconds = 0, [], None
+        if kind == "schedule":
+            schedule = data["schedules"][key]
+            index, remaining = next_member(schedule, self.session if advance else None)
+            seconds = schedule["minutes"] * 60
         await self.apply(
             kind,
             frames[index],
@@ -215,6 +238,7 @@ class StudioPlayer:
             key=key,
             options=options,
             index=index,
+            remaining=remaining,
             seconds=seconds,
             continuing=advance,
         )
@@ -230,6 +254,7 @@ class StudioPlayer:
         key=None,
         options=None,
         index=0,
+        remaining=None,
         seconds=None,
         continuing=False,
     ):
@@ -268,6 +293,7 @@ class StudioPlayer:
             show_id = item["shows"][index] if kind == "schedule" else key
             session.update(
                 name=item["name"],
+                remaining=remaining,
                 show_id=show_id,
                 show_name=self.library.data["shows"][show_id]["name"],
             )

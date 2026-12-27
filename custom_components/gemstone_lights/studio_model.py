@@ -87,6 +87,8 @@ SHOW = vol.Schema(
 
 
 def check_dates(item):
+    if item["order"] == "random" and len(set(item["shows"])) != len(item["shows"]):
+        raise vol.Invalid("Use each show only once in a random rotation")
     if not item.get("start") and not item.get("end"):
         return item
     try:
@@ -113,11 +115,23 @@ def eligible(item, today):
     return a <= now <= b if a <= b else now >= a or now <= b
 
 
+def schedule_selection(schedules, today):
+    """Prefer dated seasons. Equal matches require an explicit choice."""
+    matches = [key for key, item in schedules.items() if eligible(item, today)]
+    candidates = [key for key in matches if schedules[key].get("start")] or matches
+    return {
+        "eligible": matches,
+        "candidates": candidates,
+        "current": candidates[0] if len(candidates) == 1 else None,
+    }
+
+
 SCHEDULE = vol.All(
     vol.Schema(
         {
             "name": NAME,
             "minutes": integer(1, 1440),
+            vol.Optional("order", default="random"): vol.In(("random", "ordered")),
             "shows": vol.All([KEY], vol.Length(min=1, max=128)),
             vol.Optional("start"): str,
             vol.Optional("end"): str,

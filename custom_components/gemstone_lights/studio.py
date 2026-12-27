@@ -93,6 +93,7 @@ def websocket_controllers(hass, connection, msg):
                 "save",
                 "delete",
                 "play",
+                "play_current",
                 "identify",
                 "preview",
                 "extend",
@@ -104,6 +105,7 @@ def websocket_controllers(hass, connection, msg):
         vol.Optional("key"): KEY,
         vol.Optional("revision"): integer(0, 2**53 - 1),
         vol.Optional("token"): KEY,
+        vol.Optional("confirm_manual"): bool,
         vol.Optional("value"): dict,
     }
 )
@@ -115,24 +117,41 @@ async def websocket_workspace(hass, connection, msg):
     user = connection.user.id
     op = msg["op"]
     async with player.lock:
+        await player.library.load()
         if op == "status":
             connection.send_result(
-                msg["id"], {"session": player.status(user), "notice": player.notice}
+                msg["id"],
+                {
+                    "session": player.status(user),
+                    "notice": player.notice,
+                    "selection": player.selection(),
+                    "revision": player.library.data["revision"],
+                },
             )
             return
         resolved = targets(hass)
         devices = descriptions(resolved)
-        await player.library.load()
         try:
             if op in ("save", "delete"):
                 await player.library.change(user, msg, devices, player.session)
-            elif op == "play":
+            elif op in ("play", "play_current"):
                 if msg["revision"] != player.library.data["revision"]:
                     raise HomeAssistantError(
                         "The library changed. Refresh before playing."
                     )
                 kind = {"shows": "show", "schedules": "schedule"}[msg["section"]]
-                await player.play_saved(kind, msg["key"], {}, resolved, user=user)
+                if op == "play_current" and (
+                    kind != "schedule" or player.selection()["current"] != msg["key"]
+                ):
+                    raise HomeAssistantError("Current schedule changed. Refresh first.")
+                await player.play_saved(
+                    kind,
+                    msg["key"],
+                    {},
+                    resolved,
+                    user=user,
+                    manual=op == "play" and msg.get("confirm_manual", False),
+                )
             elif op in ("preview", "identify"):
                 builder = compile_show if op == "preview" else identification
                 await player.apply(
@@ -161,6 +180,7 @@ async def websocket_workspace(hass, connection, msg):
             msg["id"],
             {
                 **player.library.view(user),
+                "selection": player.selection(),
                 "controllers": devices,
                 "effects": EFFECTS,
                 "session": player.status(user),

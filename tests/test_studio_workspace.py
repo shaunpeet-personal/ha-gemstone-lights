@@ -281,7 +281,12 @@ async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, free
         "save",
         section="schedules",
         key=SCHEDULE,
-        value={"name": "Cycle", "minutes": 1, "shows": [SHOW, SECOND]},
+        value={
+            "name": "Cycle",
+            "minutes": 1,
+            "order": "ordered",
+            "shows": [SHOW, SECOND],
+        },
         revision=2,
     )
     await workspace(
@@ -431,6 +436,76 @@ async def test_preview_respects_controller_playback(workspace, vendor, active):
     # Then Studio refuses the preview without taking ownership or writing.
     assert "timer or playlist" in error
     assert not vendor.writes and (await workspace())["session"] is None
+
+
+async def test_shuffle_uses_one_interval_and_no_repeat_at_boundary(
+    workspace, vendor, hass, freezer
+):
+    # Given three shows and one preset interval, without an explicit order.
+    (key,) = (await workspace())["controllers"]
+    ids = [SHOW, SECOND, "4" * 32]
+    for rev, item in enumerate(ids):
+        value = {**design(key), "name": f"Show {rev}"}
+        await workspace("save", section="shows", key=item, revision=rev, value=value)
+    preset = {"name": "Mix", "minutes": 2, "shows": ids}
+    saved = await workspace(
+        "save", section="schedules", key=SCHEDULE, revision=3, value=preset
+    )
+    assert saved["schedules"][SCHEDULE]["order"] == "random"
+    assert saved["selection"]["current"] == SCHEDULE and not vendor.writes
+    # When the current preset plays two full cycles.
+    await workspace("play_current", section="schedules", key=SCHEDULE, revision=4)
+    await elapse(hass, freezer, 119)
+    assert len(vendor.writes) == 1
+    await elapse(hass, freezer, 2)
+    for _ in range(4):
+        await elapse(hass, freezer, 121)
+    # Then each pass covers every member once and consecutive members differ.
+    names = [write[3]["architectural"]["name"] for write in vendor.writes]
+    assert sorted(names[:3]) == sorted(names[3:]) == ["Show 0", "Show 1", "Show 2"]
+    assert names[2] != names[3]
+    freezer.tick(timedelta(seconds=3))
+    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+
+
+async def test_current_preset_resolves_dates_without_starting(
+    workspace, vendor, freezer
+):
+    # Given an undated fallback and two overlapping seasonal presets.
+    freezer.move_to("2027-01-03 12:00:00")
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    preset = {"name": "Base", "minutes": 3, "shows": [SHOW]}
+    seasonal = {**preset, "start": "2026-12-28", "end": "2027-01-03", "annual": True}
+    for rev, item in enumerate([preset, seasonal, seasonal], 1):
+        result = await workspace(
+            "save", section="schedules", key=str(rev) * 32, revision=rev, value=item
+        )
+        if rev == 2:
+            assert result["selection"]["current"] == SECOND
+    # When both seasonal presets are eligible, no arbitrary selection can play.
+    assert result["selection"]["current"] is None
+    assert result["selection"]["candidates"] == [SECOND, SCHEDULE]
+    await workspace(
+        "play_current",
+        section="schedules",
+        key=SECOND,
+        revision=4,
+        error="studio_error",
+    )
+    freezer.move_to("2027-01-04 12:00:00")
+    # Then only the undated preset is current. No playback occurs at a date change.
+    assert (await workspace("status"))["selection"]["current"] == SHOW
+    assert not vendor.writes
+    await workspace(
+        "play", section="schedules", key=SECOND, revision=4, error="studio_error"
+    )
+    result = await workspace(
+        "play", section="schedules", key=SECOND, revision=4, confirm_manual=True
+    )
+    assert result["session"]["key"] == SECOND and len(vendor.writes) == 1
+    freezer.tick(timedelta(seconds=3))
+    await workspace("stop", token=result["session"]["token"])
 
 
 async def test_schedule_eligibility_and_stop(workspace, vendor, hass, freezer):

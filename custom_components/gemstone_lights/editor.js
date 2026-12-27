@@ -33,6 +33,12 @@ export const styles = `
   .strip i.on {background:#ffe399;box-shadow:0 0 6px #ffc04f85}
   .tile[data-playing] {border-color:#098575;box-shadow:inset 0 3px #098575}
   .tile .actions {margin-bottom:0}
+  .season {border-left:4px solid #098575}
+  .season .inline {margin:0}
+  .season strong {display:block;font-size:1.1rem}
+  .season small {color:var(--muted)}
+  .member {border-top:1px solid var(--line);padding:10px 0}
+  .member .actions {margin:6px 0 0}
   .inline {justify-content:space-between;margin-bottom:10px}
   .inline h1 {margin:0}
   .form {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:10px}
@@ -194,6 +200,8 @@ export class StudioEditor {
 
   updateBanner() {
     const session = this.data.session;
+    const current = this.main.querySelector('[data-action="playCurrent"]');
+    if (current) current.disabled = !!session;
     for (const control of this.main.querySelectorAll("[data-play]")) {
       const active = session && control.dataset.play === `${session.kind}s/${session.key}`;
       control.closest(".tile").toggleAttribute("data-playing", !!active);
@@ -287,6 +295,28 @@ export class StudioEditor {
     this.paint();
   }
 
+  currentPreset() {
+    const { current, candidates } = this.data.selection ?? {};
+    const item = this.data.schedules[current];
+    if (item)
+      return `<div class="paper season"><div class="inline"><div><small>Current schedule</small>
+        <strong>${escape(item.name)}</strong></div>
+        ${button("Play current", "playCurrent", current, "primary")}</div></div>`;
+    if (candidates?.length > 1)
+      return `<div class="paper season">${hint("Multiple schedules match today. Choose which one to play.")}
+        ${button("Choose schedule", "nav", "Schedules")}</div>`;
+    return "";
+  }
+
+  scheduleSummary(key, item) {
+    const { current, candidates = [], eligible = [] } = this.data.selection ?? {};
+    const state = key === current ? "Current" : candidates.includes(key) ? "Matches today"
+      : eligible.includes(key) ? "Available" : item.enabled === false ? "Manual only" : "Outside dates";
+    const dates = item.start ? `${item.start} – ${item.end}${item.annual ? " · Annual" : ""}` : "Any date";
+    return hint(`${state} · ${dates}`) +
+      hint(`${item.shows.length} ${item.shows.length === 1 ? "show" : "shows"} · ${item.order === "random" ? "Random" : "In order"} · ${item.minutes} min each`);
+  }
+
   library() {
     const schedules = this.page === "Schedules";
     const card = (section, key, item) => `<div class="tile">
@@ -300,11 +330,8 @@ export class StudioEditor {
                 .join("")}</div>`
         }
         <h3>${escape(item.name)}</h3>
-        ${hint(
-          section === "schedules"
-            ? `${item.shows.length} shows · every ${item.minutes} min`
-            : `${item.groups.length} groups · ${new Set(item.groups.map((g) => g.controller)).size} controllers`,
-        )}
+        ${section === "schedules" ? this.scheduleSummary(key, item)
+          : hint(`${item.groups.length} groups · ${new Set(item.groups.map((g) => g.controller)).size} controllers`)}
         ${section === "drafts" ? "" : `<details><summary>Automation ID</summary><div class="number">${escape(key)}</div></details>`}
         ${actions(
           section === "drafts" ? "" : `<button type="button" class="primary" data-play="${section}/${escape(key)}">Play</button>`,
@@ -321,7 +348,7 @@ export class StudioEditor {
           ? hint(
               "Play a rotation here or start it from Home Assistant. Stop restores the previous lights.",
             ) + tiles("schedules")
-          : (Object.keys(this.data.shows).length
+          : this.currentPreset() + (Object.keys(this.data.shows).length
               ? hint("Play a saved show until you stop it. Stop restores the previous lights.")
               : "") +
             tiles("shows") +
@@ -333,28 +360,42 @@ export class StudioEditor {
 
   rotation() {
     const item = this.item;
+    item.order ??= "ordered";
+    const random = item.order === "random";
     item.enabled ??= true;
     item.annual ??= false;
     item.start ??= "";
     item.end ??= "";
     return `<h1>Schedule</h1><div class="paper">
       ${this.bind(item, "name", "Schedule name")}
-      ${this.bind(item, "minutes", "Minutes per show", "number", { min: 1, max: 1440 })}
-      ${this.bind(item, "enabled", "Allow HA to start this schedule", "checkbox")}
-      ${hint("Optional dates limit when HA may start a rotation. HA still decides when to stop.")}
+      <div class="form">
+      ${this.field("Playback order", item.order, (v) => this.act("order", v), "select", {
+        items: [["random", "Random"], ["ordered", "In order"]],
+      })}
+      ${this.bind(item, "minutes", "Minutes per show", "number", { min: 1, max: 1440 })}</div>
+      ${hint("One duration applies to all shows. Dates never turn the lights on or off.")}
+      ${this.bind(item, "enabled", "Include in current schedules and allow HA starts", "checkbox")}
       <div class="form">${this.bind(item, "start", "Start date", "date")}${this.bind(item, "end", "End date", "date")}</div>
       ${this.bind(item, "annual", "Repeat date range annually", "checkbox")}
-      ${hint("Shows repeat until you stop the schedule. Choose shows using the same controllers.")}
+      <h2>Shows in this preset</h2>
+      ${hint(random ? "Play every show once before shuffling again." : "Play from top to bottom and repeat until stopped.")}
       ${item.shows
         .map(
           (
             key,
             i,
-          ) => `<div class="inline"><b>${i + 1}. ${escape(this.data.shows[key]?.name ?? "Missing show")}</b>
-        ${button("Remove", "removeMember", i)}</div>`,
+          ) => `<div class="member"><b>${random ? "" : `${i + 1}. `}${escape(this.data.shows[key]?.name ?? "Missing show")}</b>
+        ${actions(
+          !random && i ? button("Move up", "up", i) : "",
+          !random && i < item.shows.length - 1 ? button("Move down", "down", i) : "",
+          button("Remove", "removeMember", i, "remove"),
+        )}</div>`,
         )
         .join("")}
-      <h2>Add a show</h2>${Object.keys(this.data.shows).length ? actions(...Object.entries(this.data.shows).map(([key, s]) => button("+ " + s.name, "member", key))) : hint("Save a shared show first.")}
+      <h2>Add a show</h2>${hint("Choose shows that use the same controllers.")}
+      ${Object.keys(this.data.shows).length ? actions(...Object.entries(this.data.shows)
+        .filter(([key]) => !random || !item.shows.includes(key))
+        .map(([key, s]) => button("+ " + s.name, "member", key))) : hint("Save a shared show first.")}
       </div>${actions(button("Save schedule", "save", "schedules", "primary"), button("Cancel", "nav", "Schedules"))}`;
   }
 
@@ -709,15 +750,29 @@ export class StudioEditor {
     if (action !== "sync") this.message();
     try {
       switch (action) {
+        case "playCurrent":
         case "play": {
           if (session) throw Error("Stop the current session first.");
-          const [section, key] = arg.split("/");
-          await this.command({ op: "play", section, key, revision: this.data.revision });
+          const current = action === "playCurrent";
+          const [section, key] = current ? ["schedules", arg] : arg.split("/");
+          const manual = !current && section === "schedules" && this.data.selection &&
+            !this.data.selection.eligible.includes(key);
+          if (manual && !window.confirm("This preset is outside its dates or manual only. Play it now?")) return;
+          await this.command({
+            op: current ? "play_current" : "play", section, key, revision: this.data.revision,
+            ...(manual ? { confirm_manual: true } : {}),
+          });
           return;
         }
         case "sync": {
           const latest = await this.request({ op: "status" });
-          if (session !== this.data.session || this.busy || same(latest.session, session)) return;
+          if (session !== this.data?.session || this.busy) return;
+          if (["Shows", "Schedules"].includes(this.page) &&
+              (latest.revision !== this.data.revision || !same(latest.selection, this.data.selection))) {
+            this.accept(await this.request({ op: "load" }));
+            return;
+          }
+          if (same(latest.session, session)) return;
           this.data.session = latest.session;
           this.updateBanner();
           if (session && !latest.session) this.message(latest.notice || "Session ended.");
@@ -740,7 +795,7 @@ export class StudioEditor {
           if (arg) {
             this.saved[action] = arg;
             this.item = structuredClone(this.data[action][arg]);
-          } else if (action === "schedules") this.item = { name: "", minutes: 15, shows: [] };
+          } else if (action === "schedules") this.item = { name: "", minutes: 15, order: "random", shows: [] };
           else {
             this.item = blankShow();
             const key = Object.keys(this.data.controllers)[0];
@@ -837,6 +892,23 @@ export class StudioEditor {
           this.selected = 0;
           this.dirty = true;
           break;
+        case "order":
+          if (arg === "random" && new Set(this.item.shows).size !== this.item.shows.length) {
+            this.render();
+            throw Error("Remove repeated shows before switching to random playback.");
+          }
+          this.item.order = arg;
+          this.dirty = true;
+          break;
+        case "up":
+        case "down": {
+          const i = Number(arg);
+          const j = i + (action === "up" ? -1 : 1);
+          const list = this.item.shows;
+          [list[i], list[j]] = [list[j], list[i]];
+          this.dirty = true;
+          break;
+        }
         case "member":
           this.item.shows.push(arg);
           this.dirty = true;
