@@ -49,6 +49,38 @@ export function track(run) {
   });
 }
 
+// Reflect placement only. The destination retains its physical wire addresses.
+export function reflectedRun(source, target, axis, centre, reverse) {
+  const points = track(source);
+  if (points.length !== bulbs(target).length)
+    throw Error("Choose runs with the same number of visible bulbs.");
+  const { x, y } = reverse ? points.at(-1) : points[0];
+  const direction = (axis === "x" ? 8 : 12) - source.direction + (reverse ? 4 : 0);
+  return {
+    x: axis === "x" ? 2 * centre - x : x,
+    y: axis === "y" ? 2 * centre - y : y,
+    direction: direction % 8,
+    height: reverse ? source.finish : source.height,
+    finish: reverse ? source.height : source.finish,
+    peak: source.peak,
+    stride: source.stride ?? 1,
+  };
+}
+
+export function accents(ids, { anchor, spacing, width, offset }, selected) {
+  if (anchor === "reflect") {
+    const picks = new Set(selected);
+    return ids.filter((n, i) => picks.has(n) || picks.has(ids.at(-1 - i)));
+  }
+  if (width > spacing) throw Error("Group size must fit within the spacing.");
+  const end = ids.length - 1;
+  return ids.filter((_, i) => {
+    const distance = anchor === "centre" ? Math.floor(Math.abs(i - end / 2))
+      : anchor === "ends" ? Math.min(i, end - i) : i;
+    return distance >= offset && (distance - offset) % spacing < width;
+  });
+}
+
 export function rgb(value, intensity = 1) {
   const white = value >>> 24;
   return (
@@ -83,9 +115,10 @@ export function draw(canvas, runs, yaw, plan, selected, groups = [], master = 25
     s = Math.sin(theta);
   const palette = new Map();
   for (const group of groups) {
-    group.bulbs.forEach((n, i) =>
-      palette.set(n, rgb(group.colors[i % group.colors.length], (master * group.level) / 65025)),
-    );
+    group.bulbs.forEach((n, i) => {
+      const index = group.mirror_colors && !group.animation ? Math.min(i, group.bulbs.length - 1 - i) : i;
+      palette.set(n, rgb(group.colors[index % group.colors.length], (master * group.level) / 65025));
+    });
   }
   let left = Infinity,
     top = Infinity,

@@ -175,6 +175,22 @@ async def test_preview_restart_expiry_and_restore(workspace, vendor, hass, freez
     assert not (await workspace())["session"]
 
 
+async def test_mirrored_palette_uses_selected_wire_order(workspace, vendor):
+    # Given a reversed run with gaps and a mirrored three-colour pattern.
+    (key,) = (await workspace())["controllers"]
+    value = design(key, bulbs=[10, 9, 6, 4, 1], mirror_colors=True)
+    value["groups"][0].update(colors=[255, 65280, 16711680], level=255)
+    # When the designer explicitly applies a preview.
+    result = await workspace("preview", value=value)
+    # Then the paired ends share a colour and the centre appears exactly once.
+    assert vendor.writes[-1][3]["architectural"]["staticColors"] == [
+        {"color": 255, "lights": [9, 0]},
+        {"color": 65280, "lights": [8, 3]},
+        {"color": 16711680, "lights": [5]},
+    ]
+    await workspace("stop", token=result["session"]["token"])
+
+
 async def test_panel_play_is_persistent_and_guarded(workspace, vendor, hass, freezer):
     # Given a saved show and a rotation using it.
     (key,) = (await workspace())["controllers"]

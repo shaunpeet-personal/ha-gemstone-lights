@@ -275,6 +275,78 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   assert.deepEqual(errors, []);
 });
 
+test("mirrored placement and spaced accents keep real bulb addresses", async (t) => {
+  // Given two equal visible runs, one reversed with a skipped bulb.
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 760 } });
+  page.setDefaultTimeout(4500);
+  await installPanel(page);
+  await page.evaluate(() => {
+    const panel = document.createElement("gemstone-roofline-studio");
+    document.body.append(panel);
+    const key = "a".repeat(32);
+    const run = { direction: 2, height: 1, finish: 4, peak: 3, x: 1, y: 0, skip: [] };
+    const layout = { counts: [13], runs: [
+      { ...run, name: "First", start: 1, end: 6 },
+      { ...run, name: "Second", start: 13, end: 7, skip: [11] },
+    ] };
+    window.ops = [];
+    window.library = {
+      controllers: { [key]: { name: "Unit", counts: [13], native: {}, zones: 0, available: true } },
+      maps: { [key]: layout }, shows: {}, schedules: {}, drafts: {}, revision: 0,
+    };
+    panel.hass = { states: {}, async callWS({ op, section, key, value }) {
+      window.ops.push(op);
+      if (op === "save") window.library[section][key] = value;
+      return structuredClone(window.library);
+    } };
+  });
+  const click = (name) => page.getByRole("button", { name, exact: true }).click();
+  // When the second run is mirrored across X = 7 and wired in reverse.
+  await click("Mapping");
+  await click("Second");
+  await click("Next · Plan");
+  await page.getByText("Mirror another run").click();
+  await page.getByLabel("Centre line").fill("7");
+  await page.getByLabel("Wired in reverse").check();
+  await click("Mirror placement");
+  await click("Save map");
+  await page.getByText("Map saved.").waitFor();
+  const run = await page.evaluate(() => Object.values(window.library.maps)[0].runs[1]);
+  assert.deepEqual([run.start, run.end, run.skip, run.x, run.direction, run.height, run.finish],
+    [13, 7, [11], 8, 2, 4, 1]);
+  await click("Shows");
+  await click("New show");
+  await page.getByLabel("Show name").fill("Example");
+  await click("Second");
+  const guide = page.getByText("Spacing and symmetry");
+  const selection = page.getByLabel(/Bulbs, for example/);
+  await guide.click();
+  await page.getByLabel("Spacing", { exact: true }).fill("3");
+  await page.getByLabel("Group size").fill("2");
+  await click("Use pattern");
+  assert.equal(await selection.inputValue(), "13, 12, 8, 7");
+  await guide.click();
+  await page.getByLabel("Pattern origin").selectOption("centre");
+  await page.getByLabel("Group size").fill("1");
+  await click("Use pattern");
+  assert.equal(await selection.inputValue(), "10, 9");
+  await selection.fill("12");
+  await guide.click();
+  await page.getByLabel("Pattern origin").selectOption("reflect");
+  assert.equal(await page.evaluate(() => document.querySelector("gemstone-roofline-studio").scrollWidth <= 320), true);
+  await click("Use pattern");
+  await page.getByLabel("Mirror colours from both ends").check();
+  await click("Share show");
+  await page.getByText("Shared show saved.").waitFor();
+  // Then symmetry uses visible positions, without any command to the controller.
+  const group = await page.evaluate(() => Object.values(window.library.shows)[0].groups[0]);
+  assert.deepEqual(group.bulbs, [12, 8]);
+  assert.equal(group.mirror_colors, true);
+  assert.deepEqual(await page.evaluate(() => window.ops), ["load", "save", "save"]);
+});
+
 test("switching HA accounts clears unsaved mapping work", async (t) => {
   // Given an empty library and one controller with no native zones.
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });

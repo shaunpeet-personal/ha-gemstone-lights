@@ -1,4 +1,4 @@
-import { bulbs, draw, numbers, outputs, pack, rgb, track } from "./geometry.js";
+import { accents, bulbs, draw, numbers, outputs, pack, reflectedRun, rgb, track } from "./geometry.js";
 
 export const styles = `
   [hidden] {display:none!important}
@@ -24,6 +24,13 @@ export const styles = `
   .number {font: .83rem ui-monospace,monospace;user-select:all}
   .tile details {font-size:.86rem;color:var(--muted)}
   summary {cursor:pointer;padding:6px 0}
+  .guide {border:1px solid var(--line);background:var(--primary-background-color,#f4f6fa);
+    border-radius:12px;margin:12px 0;padding:8px 12px}
+  .guide summary {font-weight:600}
+  .guide output {display:block;font-size:.9rem;overflow-wrap:anywhere;margin:8px 0}
+  .guide .strip {display:flex;gap:2px;background:#10243b;border-radius:8px;padding:12px 6px}
+  .strip i {height:10px;border-radius:3px;background:#456277;flex:1}
+  .strip i.on {background:#ffe399;box-shadow:0 0 6px #ffc04f85}
   .tile[data-playing] {border-color:#098575;box-shadow:inset 0 3px #098575}
   .tile .actions {margin-bottom:0}
   .inline {justify-content:space-between;margin-bottom:10px}
@@ -370,6 +377,19 @@ export class StudioEditor {
   }
 
   paint() {
+    const preview = this.main.querySelector("[data-pattern]");
+    if (preview) {
+      try {
+        const { ids, picks } = this.accentSelection();
+        const lit = new Set(picks);
+        const strip = ids.length <= 80
+          ? `<div class="strip">${ids.map((n) => `<i class="${lit.has(n) ? "on" : ""}"></i>`).join("")}</div>`
+          : "";
+        preview.innerHTML = strip + hint(`${picks.length} of ${ids.length} bulbs · ${picks.slice(0, 16).join(", ")}${picks.length > 16 ? "…" : ""}`);
+      } catch (err) {
+        preview.textContent = err.message;
+      }
+    }
     const canvas = this.main.querySelector("canvas");
     if (!canvas || !this.drawing) return;
     const { runs, plan, index, groups } = this.drawing;
@@ -389,6 +409,27 @@ export class StudioEditor {
     this.layout = structuredClone(this.data.maps[key] || { counts: d?.counts || [], runs: [] });
     this.stage = 0;
     this.selected = 0;
+  }
+
+  mirrorControls(runs, run) {
+    const ids = bulbs(run);
+    const middle = ids.slice(Math.floor((ids.length - 1) / 2), Math.floor(ids.length / 2) + 1);
+    const guide = hint(`Centre · ${middle.join(" and ")}  /  ${ids.length} visible bulbs`);
+    const matches = runs.flatMap((r, i) =>
+      r !== run && bulbs(r).length === ids.length ? [[i, r.name]] : [],
+    );
+    if (!matches.length) return guide + hint("Map two runs of equal visible length to mirror their placement.");
+    const m = this.mirror = { source: matches[0][0], axis: "x", centre: 0, reverse: false };
+    const field = (name, key, type, options = {}) =>
+      this.field(name, m[key], (v) => { m[key] = v; }, type, { ...options, view: true });
+    return guide + `<details class="guide"><summary>Mirror another run</summary>
+      ${hint("Copy placement and heights across a centre line. This run keeps its wiring and skipped bulbs.")}
+      ${field("Copy from", "source", "select", { items: matches })}
+      <div class="form">
+      ${field("Reflect across", "axis", "select", { items: [["x", "X coordinate"], ["y", "Y coordinate"]] })}
+      ${field("Centre line", "centre", "number", { min: -65536, max: 65536, decimal: true })}</div>
+      ${field("Wired in reverse", "reverse", "checkbox")}
+      ${actions(button("Mirror placement", "mirrorRun", "", "primary"))}</details>`;
   }
 
   mapper() {
@@ -451,7 +492,8 @@ export class StudioEditor {
         run && step === 1
           ? `<div class="form">${geometry("x", "Start X", -65536)}${geometry("y", "Start Y", -65536)}</div>
         ${this.bind(run, "direction", "Direction", "select", { items: ["North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"].map((n, i) => [i, n]) })}
-        ${this.selected ? button("Join previous end", "join") : ""}`
+        ${this.selected ? button("Join previous end", "join") : ""}
+        ${this.mirrorControls(runs, run)}`
           : ""
       }
       ${run && step === 2 ? `<div class="form">${geometry("height", "Start height")}${geometry("finish", "End height")}${geometry("peak", "Centre rise")}</div>` : ""}
@@ -471,6 +513,47 @@ export class StudioEditor {
       speed: 128,
       reverse: false,
     };
+  }
+
+  accentSelection() {
+    const group = this.item.groups[this.selected];
+    const { source } = this.pattern;
+    const ids = source.startsWith("run/")
+      ? bulbs(this.data.maps[group.controller].runs[Number(source.slice(4))])
+      : bulbs(outputs(group.counts).find((r) => r.index === Number(source)));
+    const picks = accents(ids, this.pattern, group.bulbs);
+    if (!picks.length) throw Error("No bulbs match. Check the selection and offset.");
+    const occupied = new Set(this.item.groups
+      .filter((g) => g !== group && g.controller === group.controller).flatMap((g) => g.bulbs));
+    const conflict = picks.find((n) => occupied.has(n));
+    if (conflict) throw Error(`Bulb ${conflict} is already in another group.`);
+    return { ids, picks };
+  }
+
+  patternControls(group, runs) {
+    const items = [
+      ...runs.map((r, i) => [`run/${i}`, r.name]),
+      ...outputs(group.counts).map((r) => [String(r.index), `Output ${r.index} · ${r.start}–${r.end}`]),
+    ];
+    if (this.pattern?.group !== group || this.pattern.controller !== group.controller)
+      this.pattern = { group, controller: group.controller, source: items[0][0], anchor: "ends", spacing: 4, width: 1, offset: 0 };
+    const p = this.pattern;
+    const field = (title, key, type, options) =>
+      this.field(title, p[key], (v) => { p[key] = v; }, type, { ...options, view: true });
+    return `<details class="guide"><summary>Spacing and symmetry</summary>
+      ${field("Pattern area", "source", "select", { items })}
+      ${field("Pattern origin", "anchor", "select", { items: [
+        ["ends", "Both ends inward"], ["centre", "Centre outward"],
+        ["start", "From the first bulb"], ["reflect", "Mirror selected bulbs"],
+      ] })}
+      ${hint("Spacing counts from one group start to the next. Mirror uses your existing picks instead. Mapped runs skip hidden bulbs.")}
+      <div class="form">
+      ${field("Spacing", "spacing", "number", { min: 1, max: 65536 })}
+      ${field("Group size", "width", "number", { min: 1, max: 65536 })}
+      ${field("Offset", "offset", "number", { max: 65536 })}</div>
+      <output data-pattern aria-live="polite"></output>
+      ${actions(button("Use pattern", "pattern", "replace", "primary"), button("Add to selection", "pattern", "add"))}
+      </details>`;
   }
 
   editor() {
@@ -544,6 +627,7 @@ export class StudioEditor {
           ${this.bind(group, "speed", "Speed", "number")}${this.bind(group, "reverse", "Reverse direction", "checkbox")}`
             : `${!animationOk ? hint("Animations need native zones on Hub2 firmware 1.1.5. Static groups work without zones.") : ""}
           ${mapped ? actions(...map.runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
+          ${this.patternControls(group, mapped ? map.runs : [])}
           ${this.field(
             "Bulbs, for example 1–5, 8, 12",
             group.bulbs.join(", "),
@@ -552,7 +636,8 @@ export class StudioEditor {
             },
             "text",
             { length: 400000 },
-          )}`
+          )}
+          ${this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox")}`
         }
         ${this.bind(group, "level", "Relative brightness · 0–255", "number")}${palette}
         ${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}`
@@ -575,6 +660,7 @@ export class StudioEditor {
     this.selected = 0;
     this.item = null;
     this.saved = {};
+    this.pattern = this.mirror = null;
     if (page === "Mapping") this.openMap(Object.keys(this.data.controllers)[0]);
     this.root.host.scrollTop = 0;
   }
@@ -731,6 +817,12 @@ export class StudioEditor {
           this.dirty = true;
           break;
         }
+        case "mirrorRun": {
+          const { source, axis, centre, reverse } = this.mirror;
+          Object.assign(run, reflectedRun(this.layout.runs[source], run, axis, centre, reverse));
+          this.dirty = true;
+          break;
+        }
         case "join": {
           const end = track(this.layout.runs[this.selected - 1]).at(-1);
           run.x = Math.round(end.x);
@@ -760,9 +852,16 @@ export class StudioEditor {
           this.dirty = true;
           break;
         }
+        case "pattern": {
+          const { picks } = this.accentSelection();
+          group.bulbs = arg === "add" ? [...new Set([...group.bulbs, ...picks])] : picks;
+          this.dirty = true;
+          break;
+        }
         case "fromRun": {
           const source = this.data.maps[group.controller].runs[Number(arg)];
           group.bulbs = bulbs(source);
+          this.pattern.source = `run/${arg}`;
           group.name = source.name;
           this.dirty = true;
           break;
@@ -785,6 +884,7 @@ export class StudioEditor {
             delete group.animation;
           } else {
             group.zone = action === "zone" ? arg : Object.keys(native)[0];
+            delete group.mirror_colors;
             group.bulbs = [...native[group.zone].bulbs];
             group.animation ||= "wave";
           }

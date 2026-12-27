@@ -66,6 +66,7 @@ GROUP = vol.Schema(
         "bulbs": vol.All([BULB], vol.Length(max=MAX_PIXELS)),
         "colors": PALETTE,
         "level": LEVEL,
+        vol.Optional("mirror_colors"): bool,
         vol.Optional("zone"): NAME,
         vol.Optional("animation"): vol.In(EFFECTS),
         vol.Optional("reverse", default=False): bool,
@@ -260,7 +261,8 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
             colors = group["colors"]
             by_color = {}
             for i, pixel in enumerate(pixels):
-                color = scale_color(colors[i % len(colors)], group["level"])
+                index = min(i, len(pixels) - 1 - i) if group.get("mirror_colors") else i
+                color = scale_color(colors[index % len(colors)], group["level"])
                 by_color.setdefault(color, []).append(pixel)
             design["staticColors"].extend(
                 {"color": color, "lights": lights} for color, lights in by_color.items()
