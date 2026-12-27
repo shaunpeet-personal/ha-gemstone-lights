@@ -32,8 +32,11 @@ from .const import (
 )
 from .coordinator import GemstoneCoordinator
 from .services import register_services
+from .studio_player import PLAYER, StudioPlayer
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS: list[Platform] = [
     Platform.LIGHT,
@@ -47,6 +50,8 @@ type GemstoneConfigEntry = ConfigEntry[GemstoneCoordinator]
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register the library action even when no account is currently loaded."""
+    hass.data[PLAYER] = StudioPlayer(hass)
+    await hass.data[PLAYER].initialize()
     register_services(hass)
     service.async_register_platform_entity_service(
         hass,
@@ -111,13 +116,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: GemstoneConfigEntry) -> 
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    hass.data[PLAYER].attach(entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: GemstoneConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.data[PLAYER].detach(entry)
+    if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return True
+    hass.data[PLAYER].attach(entry)
+    return False
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: GemstoneConfigEntry) -> None:

@@ -11,12 +11,61 @@ from homeassistant.helpers import service
 
 from .catalog import checked_content
 from .const import DOMAIN
+from .studio_library import targets
+from .studio_model import KEY, LEVEL, integer
+from .studio_player import PLAYER
 
 _KIND = vol.In(["pattern", "design", "zone"])
 
 
 def register_services(hass):
     """Expose catalog editing even while a controller is unavailable."""
+
+    async def run_studio(call):
+        action, kind = call.service.split("_")
+        key = call.data[f"{kind}_id"]
+        player = hass.data[PLAYER]
+        async with player.lock:
+            resolved = targets(hass)
+            if action == "start":
+                options = {
+                    k: call.data[k]
+                    for k in ("brightness_pct", "speed")
+                    if k in call.data
+                }
+                await player.play_saved(kind, key, options, resolved)
+                return
+            session = player.session
+            if not session:
+                return
+            if session["kind"] != kind or session["key"] != key:
+                raise HomeAssistantError(
+                    "This action does not own the active Studio session."
+                )
+            await player.restore(resolved)
+            if player.session:
+                raise HomeAssistantError(
+                    "Restore pending. Studio will retry when the controllers respond."
+                )
+
+    for kind in ("show", "schedule"):
+        fields = {vol.Required(f"{kind}_id"): KEY}
+        service.async_register_admin_service(
+            hass, DOMAIN, f"stop_{kind}", run_studio, vol.Schema(fields)
+        )
+        service.async_register_admin_service(
+            hass,
+            DOMAIN,
+            f"start_{kind}",
+            run_studio,
+            vol.Schema(
+                {
+                    **fields,
+                    vol.Optional("brightness_pct"): integer(0, 100),
+                    vol.Optional("speed"): LEVEL,
+                }
+            ),
+        )
 
     def controller(call):
         entity = er.async_get(hass).async_get(call.data["controller"])

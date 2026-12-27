@@ -173,6 +173,62 @@
         }
       }
     },
+    "start_show": {
+      "name": "Start show",
+      "description": "Play a shared show until stopped by Home Assistant.",
+      "fields": {
+        "show_id": {
+          "name": "Show ID",
+          "description": "Use the show ID displayed in Roofline Studio."
+        },
+        "brightness_pct": {
+          "name": "Brightness",
+          "description": "Optional master level for shows that allow a brightness override."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Optional animation speed for shows that allow a speed override."
+        }
+      }
+    },
+    "stop_show": {
+      "name": "Stop show",
+      "description": "End this show and restore controllers still owned by Studio.",
+      "fields": {
+        "show_id": {
+          "name": "Show ID",
+          "description": "Use the show ID displayed in Roofline Studio."
+        }
+      }
+    },
+    "start_schedule": {
+      "name": "Start schedule",
+      "description": "Start a shared rotation until stopped by Home Assistant.",
+      "fields": {
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Use the schedule ID displayed in Roofline Studio."
+        },
+        "brightness_pct": {
+          "name": "Brightness",
+          "description": "Optional master level for shows that allow a brightness override."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Optional animation speed for shows that allow a speed override."
+        }
+      }
+    },
+    "stop_schedule": {
+      "name": "Stop schedule",
+      "description": "End this schedule and restore controllers still owned by Studio.",
+      "fields": {
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Use the schedule ID displayed in Roofline Studio."
+        }
+      }
+    },
     "read_local_playback": {
       "name": "Read local playback",
       "description": "Read current playback directly from the selected controller over LAN.",

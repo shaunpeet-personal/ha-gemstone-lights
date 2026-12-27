@@ -1,3 +1,79 @@
+start_show:
+  name: Start show
+  description: Play a shared show until stopped by Home Assistant.
+  fields:
+    show_id:
+      name: Show ID
+      description: Use the show ID displayed in Roofline Studio.
+      required: true
+      selector:
+        text: null
+    brightness_pct:
+      name: Brightness
+      description: Optional master level for shows that allow a brightness override.
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: box
+    speed:
+      name: Speed
+      description: Optional animation speed for shows that allow a speed override.
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+          mode: box
+stop_show:
+  name: Stop show
+  description: End this show and restore controllers still owned by Studio.
+  fields:
+    show_id:
+      name: Show ID
+      description: Use the show ID displayed in Roofline Studio.
+      required: true
+      selector:
+        text: null
+start_schedule:
+  name: Start schedule
+  description: Start a shared rotation until stopped by Home Assistant.
+  fields:
+    schedule_id:
+      name: Schedule ID
+      description: Use the schedule ID displayed in Roofline Studio.
+      required: true
+      selector:
+        text: null
+    brightness_pct:
+      name: Brightness
+      description: Optional master level for shows that allow a brightness override.
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: box
+    speed:
+      name: Speed
+      description: Optional animation speed for shows that allow a speed override.
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+          mode: box
+stop_schedule:
+  name: Stop schedule
+  description: End this schedule and restore controllers still owned by Studio.
+  fields:
+    schedule_id:
+      name: Schedule ID
+      description: Use the schedule ID displayed in Roofline Studio.
+      required: true
+      selector:
+        text: null
 play_library_pattern:
   name: Play library pattern
   description: Play a pattern from Gemstone's official library by name. The library

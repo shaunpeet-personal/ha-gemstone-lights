@@ -1,0 +1,355 @@
+"""Exclusive Studio sessions with durable, conditional LAN restoration."""
+
+import asyncio
+import logging
+from contextlib import AsyncExitStack
+from copy import deepcopy
+from uuid import uuid4
+
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
+
+from .const import DOMAIN
+from .local_api import GemstoneLocalApi, GemstoneLocalError
+from .state import matches_playback
+from .storage import GemstoneStore
+from .studio_library import StudioLibrary, descriptions, plan, targets
+from .studio_model import eligible
+
+_LOGGER = logging.getLogger(__name__)
+PREVIEW_SECONDS = {"identify": 90, "preview": 900}
+
+
+def timestamp():
+    return dt_util.utcnow().timestamp()
+
+
+def snapshot(state):
+    """Retain one replayable mode plus power. Never replay timers or unknown modes."""
+    if any(state.get(k) for k in ("timerId", "timer", "playlist", "impulse")):
+        raise HomeAssistantError(
+            "Wait for the current timer or playlist to finish first."
+        )
+    modes = [mode for mode in ("architectural", "pattern", "colorB") if state.get(mode)]
+    if len(modes) > 1:
+        raise HomeAssistantError(
+            "Playback has multiple active modes. Cannot restore safely."
+        )
+    result = {"onState": state["onState"]}
+    if modes:
+        mode = modes[0]
+        result[mode] = state[mode]
+    elif state.get("color") is not None:
+        result["colorB"] = {"value": state["color"], "brightness": 255}
+    elif state["onState"]:
+        raise HomeAssistantError("No restorable playback was reported.")
+    return result
+
+
+def preflight(command):
+    try:
+        GemstoneLocalApi.encode_play(command)
+    except GemstoneLocalError as err:
+        raise HomeAssistantError(
+            "This design or its restore exceeds the 15 KiB LAN limit."
+        ) from err
+
+
+class StudioPlayer:
+    """Serialize library changes, HA actions, manual controls and expiration."""
+
+    def __init__(self, hass):
+        self.hass = hass
+        self.lock = asyncio.Lock()
+        self.library = StudioLibrary(hass)
+        self.journal = GemstoneStore(
+            hass, 1, f"{DOMAIN}.studio_session", private=True, atomic_writes=True
+        )
+        self.session = None
+        self.cancel = None
+        self.entries = set()
+        self.notice = None
+        self.retry_delay = 30
+
+    async def initialize(self):
+        """A restart always ends playback. Only conditional restoration may resume."""
+        self.session = await self.journal.async_load() or None
+        if self.session:
+            self.session["restoring"] = True
+
+    def attach(self, entry):
+        self.entries.add(entry.entry_id)
+        self.arm()
+
+    async def detach(self, entry):
+        async with self.lock:
+            self.entries.discard(entry.entry_id)
+            if self.session:
+                resolved = targets(self.hass, entry)
+                if not self.entries or any(
+                    resolved[key].coordinator is entry.runtime_data
+                    for key in self.session["claims"]
+                    if key in resolved
+                ):
+                    await self.restore(resolved)
+            self.arm()
+
+    def status(self, user):
+        if not (session := self.session):
+            return None
+        return {
+            "kind": session["kind"],
+            "token": session["token"],
+            "mine": user == session["user"],
+            "due": session.get("due"),
+            "restoring": session["restoring"],
+            "index": session["index"],
+        }
+
+    async def persist(self, session):
+        try:
+            await self.journal.async_save(session or {})
+        except OSError as err:
+            raise HomeAssistantError(
+                "Could not save Studio playback. Check HA storage."
+            ) from err
+        self.session = session
+        self.arm()
+
+    def arm(self):
+        if self.cancel:
+            self.cancel()
+            self.cancel = None
+        if not self.session or not self.entries:
+            return
+        due = self.session.get("due")
+        if self.session["restoring"]:
+            delay = self.retry_delay
+        elif due:
+            delay = max(0, due - timestamp())
+        else:
+            return
+        self.cancel = async_call_later(self.hass, delay, self.timer)
+
+    async def timer(self, now):
+        async with self.lock:
+            if not (session := self.session):
+                return
+            if session["restoring"]:
+                self.retry_delay = min(900, self.retry_delay * 2)
+                await self.restore(targets(self.hass))
+                return
+            if not session.get("due") or session["due"] > now.timestamp():
+                self.arm()
+                return
+            resolved = targets(self.hass)
+            if session["kind"] != "schedule":
+                await self.restore(resolved)
+                return
+            try:
+                await self.play_saved(
+                    "schedule",
+                    session["key"],
+                    session["options"],
+                    resolved,
+                    advance=True,
+                )
+            except HomeAssistantError:
+                self.notice = (
+                    "Rotation stopped. Check the controller layout and playback."
+                )
+                if self.session and not self.session["restoring"]:
+                    await self.restore(resolved)
+
+    def verify_token(self, token, user=None):
+        session = self.session
+        if (
+            not session
+            or session["token"] != token
+            or (user and user != session["user"])
+        ):
+            raise HomeAssistantError("This session changed. Refresh before continuing.")
+
+    async def extend(self, token, user):
+        self.verify_token(token, user)
+        session = self.session
+        if (
+            session["restoring"]
+            or session["kind"] not in PREVIEW_SECONDS
+            or session["due"] <= timestamp()
+        ):
+            raise HomeAssistantError("This preview can no longer be extended.")
+        await self.persist(
+            {**session, "due": timestamp() + PREVIEW_SECONDS[session["kind"]]}
+        )
+
+    async def play_saved(self, kind, key, options, resolved, *, advance=False):
+        data = await self.library.load()
+        frames = plan(data, kind, key, descriptions(resolved), **options)
+        if (
+            kind == "schedule"
+            and not advance
+            and not eligible(data["schedules"][key], dt_util.now().date())
+        ):
+            raise HomeAssistantError(
+                "This schedule is disabled or outside its date range."
+            )
+        for frame in frames:
+            for command in frame.values():
+                preflight(command)
+        index = (self.session["index"] + 1) % len(frames) if advance else 0
+        seconds = data["schedules"][key]["minutes"] * 60 if kind == "schedule" else None
+        await self.apply(
+            kind,
+            frames[index],
+            resolved,
+            key=key,
+            options=options,
+            index=index,
+            seconds=seconds,
+            continuing=advance,
+        )
+
+    async def apply(
+        self,
+        kind,
+        commands,
+        resolved,
+        *,
+        user=None,
+        token=None,
+        key=None,
+        options=None,
+        index=0,
+        seconds=None,
+        continuing=False,
+    ):
+        """Acquire every snapshot and journal old and new identities before sending."""
+        if "gem_show_schedule" in self.hass.config.components:
+            raise HomeAssistantError(
+                "Disable the separate show scheduler before using Studio playback."
+            )
+        if token is not None:
+            self.verify_token(token, user)
+            continuing = True
+        if self.session and not continuing:
+            raise HomeAssistantError(
+                "Studio is busy. Stop the active session before starting another."
+            )
+        if continuing and (
+            self.session["kind"] != kind
+            or self.session["restoring"]
+            or commands.keys() != self.session["claims"].keys()
+        ):
+            raise HomeAssistantError(
+                "Stop before changing the controllers or playback mode."
+            )
+        if token and self.session["due"] <= timestamp():
+            raise HomeAssistantError("This preview has expired.")
+        seconds = PREVIEW_SECONDS.get(kind, seconds)
+        session = {
+            "kind": kind,
+            "token": self.session["token"] if continuing else uuid4().hex,
+            "user": user,
+            "key": key,
+            "options": options,
+            "index": index,
+            "due": timestamp() + seconds if seconds else None,
+            "restoring": False,
+            "claims": {},
+        }
+        self.notice = None
+        self.retry_delay = 30
+        async with AsyncExitStack() as stack:
+            routes = [t.coordinator.local_host(t.device) for t in resolved.values()]
+            for k in sorted(commands):
+                target = resolved[k]
+                route = target.coordinator.local_host(target.device)
+                if route and routes.count(route) > 1:
+                    raise HomeAssistantError(
+                        "More than one entry points to this controller. Resolve duplicate entries first."
+                    )
+                await stack.enter_async_context(
+                    target.coordinator.studio_lock(target.device)
+                )
+            observed = {}
+            for k, command in commands.items():
+                preflight(command)
+                observed[k] = await resolved[k].read()
+                target = resolved[k]
+                await target.coordinator.async_check_studio_layout(
+                    target.device,
+                    target.details["counts"],
+                    animated=bool(command["architectural"]["zonePatterns"]),
+                )
+                if continuing:
+                    claim = self.session["claims"][k]
+                    if not matches_playback(observed[k], claim["sent"]):
+                        await self.restore(resolved)
+                        raise HomeAssistantError(
+                            "Another writer changed playback. Studio stopped."
+                        )
+                    session["claims"][k] = {
+                        **claim,
+                        "previous": claim["sent"],
+                        "sent": command,
+                    }
+                else:
+                    original = snapshot(observed[k])
+                    preflight(original)
+                    session["claims"][k] = {
+                        "original": original,
+                        "sent": command,
+                        "counts": target.details["counts"],
+                    }
+            await self.persist(session)
+            try:
+                for k, command in commands.items():
+                    await resolved[k].write(observed[k], command)
+            except HomeAssistantError, asyncio.CancelledError:
+                await self.restore(resolved)
+                raise
+
+    async def restore(self, resolved):
+        """Never overwrite a new owner. Keep unreachable targets for a later check."""
+        session = deepcopy(self.session)
+        session["restoring"] = True
+        # Restoration must still run if the disk fills after a successful Apply.
+        # An older journal is always interpreted as recovery on startup.
+        self.session = session
+        self.arm()
+        pending = {}
+        for key, claim in session["claims"].items():
+            if not (target := resolved.get(key)):
+                pending[key] = claim
+                continue
+            try:
+                async with target.coordinator.studio_lock(target.device):
+                    actual = await target.read()
+                    if any(
+                        matches_playback(actual, claim[k])
+                        for k in ("sent", "previous")
+                        if k in claim
+                    ):
+                        await target.coordinator.async_check_studio_layout(
+                            target.device, claim["counts"], animated=False
+                        )
+                        await target.write(actual, claim["original"])
+                    elif not matches_playback(actual, claim["original"]):
+                        self.notice = "Playback changed outside Studio. The newer setting was left in place."
+            except HomeAssistantError:
+                pending[key] = claim
+        if pending and len(pending) != len(session["claims"]):
+            _LOGGER.warning(
+                "Some Studio controllers are still waiting for a safe restore"
+            )
+        try:
+            await self.persist({**session, "claims": pending} if pending else None)
+        except HomeAssistantError:
+            self.notice = "Could not clear the restore record. Check HA storage."
+            self.arm()
+
+
+PLAYER = HassKey[StudioPlayer]("gemstone_lights.studio_player")
