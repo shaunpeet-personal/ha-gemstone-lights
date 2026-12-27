@@ -1,3 +1,17 @@
+# Roofline Studio development
+
+This branch builds on [Gemstone Lights for Home Assistant](https://github.com/xagon0/ha-gemstone-lights)
+by Ethan Frances (@xagon0) and the upstream contributors. It retains the
+upstream history and [MIT licence](LICENSE). The original project provides the
+controller integration, protocol research, documentation and test framework.
+
+See [Roofline Studio development notes](ROOFLINE_STUDIO.md) for the current
+features and packaging plan. The badges and installation instructions below
+belong to the upstream release. This branch still uses its integration domain
+and would replace that integration if installed alongside it.
+
+---
+
 <img src="custom_components/gemstone_lights/brand/icon.png" width="96" align="right" alt="">
 
 # Gemstone Lights for Home Assistant
