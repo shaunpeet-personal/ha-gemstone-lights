@@ -62,7 +62,7 @@ export const styles = `
   #message.problem:not(:empty) {background:#882c31}
   #session:not(:empty) {position:sticky;top:8px;z-index:2;box-shadow:0 6px 14px #0002}
   #session button {color:#fff;border:1px solid #fff6;margin-left:6px}
-  #session .urgent {color:#ffda8f}
+  #session .idle-warning {color:#ffda8f}
   @media (max-width:410px) {
     nav button {flex:auto;padding:6px 4px;font-size:.88rem}
     .paper,.tile {padding:13px}
@@ -86,6 +86,8 @@ const sum = (counts) => counts.reduce((a, b) => a + b, 0);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const hint = (message) => `<p class="help">${escape(message)}</p>`;
 const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
+const idleWarning = () => `<button type="button" class="idle-warning" data-action="extend" hidden
+  title="Preview ending soon. Extend for 15 minutes." aria-label="Extend">${icon("warning")}Extend</button>`;
 const tabs = ["Shows", "Mapping", "Schedules"];
 const stages = ["Walk", "Plan", "Heights", "3D"];
 // Categories are for browsing only. Saved groups retain the original native effect ID.
@@ -128,7 +130,18 @@ export class StudioEditor {
     this.bindings = [];
     root.addEventListener("click", (e) => {
       const target = e.target.closest("button[data-action]");
+      if (target?.dataset.action === "info") {
+        this.showPreviewInfo(target.getAttribute("aria-expanded") !== "true");
+        return;
+      }
       if (target) this.act(target.dataset.action, target.dataset.arg);
+    });
+    root.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.main.querySelector("#preview-info:not([hidden])")) {
+        this.showPreviewInfo(false);
+        this.main.querySelector("#preview .info").focus();
+        e.stopPropagation();
+      }
     });
     this.main.addEventListener("input", (e) => {
       const input = e.target;
@@ -193,12 +206,14 @@ export class StudioEditor {
       session.token === this.previewToken &&
       session.mine &&
       !session.restoring &&
+      !this.renewing &&
+      now < session.due * 1000 &&
       this.edited > (session.due - 900) * 1000 &&
       now - this.edited < 30000 &&
       now > (session.due - 880) * 1000
     ) {
       this.edited = 0;
-      await this.act("extend");
+      await this.renewPreview(session);
       return;
     }
     if (!this.pollAfter) this.pollAfter = now + 10000;
@@ -210,15 +225,40 @@ export class StudioEditor {
     }
   }
 
+  async renewPreview(session) {
+    // A background renewal must leave the active input and Stop usable.
+    this.renewing = true;
+    try {
+      const result = await this.request({ op: "extend", token: session.token });
+      if (session !== this.data?.session || this.busy) return;
+      this.data.session = result.session;
+      if (result.session?.token === session.token && !result.session.restoring) this.countdown();
+      else this.updateBanner();
+    } catch {
+      if (session === this.data?.session && !this.busy) {
+        this.pollAfter = Date.now();
+        this.message("Couldn’t renew live preview. Check the connection.", true);
+      }
+    } finally {
+      this.renewing = false;
+    }
+  }
+
   countdown() {
+    const session = this.data.session;
+    if (!session?.due || session.restoring) return;
+    const left = Math.max(0, Math.ceil(session.due - Date.now() / 1000));
+    if (session.kind === "preview") {
+      const warning = left > 0 && left <= 120;
+      for (const item of this.root.querySelectorAll(".idle-warning, [data-idle]")) {
+        item.hidden = !warning;
+      }
+      return;
+    }
     const node = this.root.querySelector('[role="timer"]');
     if (!node) return;
-    const session = this.data.session;
-    const left = Math.max(0, Math.ceil(session.due - Date.now() / 1000));
-    const warning = session.kind === "preview" && left <= 120;
-    node.classList.toggle("urgent", warning);
     node.textContent = left
-      ? `${warning ? "Preview ending in " : ""}${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+      ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
       : "Checking playback…";
   }
 
@@ -250,11 +290,12 @@ export class StudioEditor {
       show: `Playing · ${session.name}`,
       schedule: `${session.name} · ${session.show_name}`,
     }[session.kind];
-    const manual = ["preview", "identify"].includes(session.kind);
+    const preview = session.kind === "preview";
+    const extend = preview ? idleWarning() : session.kind === "identify" ? button("Extend", "extend") : "";
     this.banner.innerHTML = session.restoring
       ? `Restoration pending. ${button("Retry", "stop")}`
-      : `<strong>${escape(label)}</strong> ${session.due ? '<span role="timer"></span>' : ""}
-      ${manual && session.mine ? button("Extend", "extend") : ""}${button("Stop", "stop")}`;
+      : `<strong>${escape(label)}</strong> ${session.due && !preview ? '<span role="timer"></span>' : ""}
+      ${session.mine ? extend : ""}${button("Stop", "stop")}`;
     this.countdown();
   }
 
@@ -648,49 +689,74 @@ export class StudioEditor {
       </details>`;
   }
 
+  showPreviewInfo(open) {
+    const toggle = this.main.querySelector("#preview .info");
+    if (!toggle) return;
+    toggle.setAttribute("aria-expanded", String(open));
+    this.main.querySelector("#preview-info").hidden = !open;
+  }
+
   renderDock(session) {
     const dock = this.main.querySelector("#preview");
     const live = session?.kind === "preview";
     const own = live && session.mine && session.token === this.previewToken;
     const count = new Set(this.item.groups.map((g) => g.controller)).size;
-    const scope = `Whole show · ${count} controller${count === 1 ? "" : "s"}`;
-    const disabled = session || !count ? "disabled" : "";
-    const modes = `<div class="destinations" role="group" aria-label="Preview destination">
-      <button type="button" ${live ? 'data-action="stop"' : ""} aria-pressed="${!live}">
-        ${icon("here")}Preview here</button>
-      <button type="button" data-action="preview" aria-pressed="${live}" ${disabled}
-        title="Replace playback on every controller in this show"
-        aria-label="Preview live" aria-describedby="scope">${icon("live")}<span>Preview live
-        <small id="scope">${live ? "On controllers" : scope}</small></span></button></div>`;
-    let state = "";
-    if (session) {
-      const label = live ? (own ? "Live" : "Existing preview")
-        : session.kind === "identify" ? "Identifying" : `Playing · ${session.name}`;
-      state = session.restoring
-        ? `<div class="session-state">Restoration pending. ${button("Retry", "stop")}</div>`
-        : `<div class="session-state"><strong>${escape(label)}</strong>
-          ${session.due ? '<span role="timer"></span>' : ""}
-          ${own || (session.kind === "identify" && session.mine) ? button("Extend", "extend") : ""}
-          ${!live ? button("Stop", "stop") : ""}</div>`;
+    const scope = count === 1 ? "the controller" : count === 2 ? "both controllers" : `all ${count} controllers`;
+    const notes = [];
+    let extra = "";
+    if (!live) {
+      notes.push(count ? `Preview live replaces playback on ${scope} in this show.`
+        : "Add a group before previewing live.");
     }
+    if (session?.restoring) {
+      notes.push("Restoration pending. Check the controller connection and retry.");
+      extra = button("Retry", "stop");
+    } else if (own) {
+      notes.push("Apply & restart sends the whole show. Stop or Preview here restores previous playback.",
+        "Edits renew the 15-minute idle limit automatically.");
+      extra = idleWarning();
+    } else if (live) {
+      notes.push("A preview is already running. Stop it before starting another.");
+    } else if (session) {
+      const identifying = session.kind === "identify";
+      notes.push(identifying ? "Identifying bulbs." : `Playing ${session.name}.`,
+        "Stop the current session before previewing live.");
+      extra = (identifying && session.mine ? button("Extend", "extend") : "") +
+        button("Stop", "stop", "", "stop");
+    }
+    const destination = live
+      ? `<button type="button" class="destination" data-action="stop" ${session.restoring ? "disabled" : ""}
+          aria-describedby="preview-info">${icon("here")}Preview here</button>`
+      : `<button type="button" class="destination" data-action="preview" ${session || !count ? "disabled" : ""}
+          aria-describedby="preview-info">${icon("live")}Preview live</button>`;
+    const header = `<div class="preview-bar">
+      <button type="button" class="info" data-action="info" aria-label="Preview information"
+        aria-expanded="false" aria-controls="preview-info">${icon("info")}</button>
+      ${extra}${destination}</div>
+      <div id="preview-info" hidden>
+        ${live ? "" : '<span data-description></span>'}
+        ${notes.map((note) => `<span>${escape(note)}</span>`).join("")}
+        ${own ? '<span data-idle hidden>Preview ending soon. Choose Extend to keep watching.</span>' : ""}
+      </div>`;
     if (live) {
-      dock.innerHTML = modes + state + (session.restoring ? "" :
-        `${button("Stop live preview", "stop", "", "stop")}
-        ${own ? `<div class="live-actions">${button("Apply & restart", "preview")}</div>
-          <p class="caption">Edits stay here until applied · 15 min idle limit</p>`
-          : '<p class="caption">Stop this preview before starting another.</p>'}`);
+      dock.innerHTML = header + (session.restoring ? "" :
+        `<div class="live-actions">
+          <button type="button" class="stop" data-action="stop" aria-label="Stop live preview">${icon("stop")}Stop</button>
+          ${own ? `<button type="button" class="apply" data-action="preview">${icon("right")}Apply &amp; restart</button>` : ""}
+        </div>`);
     } else {
       const full = this.camera.full;
-      dock.innerHTML = modes + state + `<div class="views" role="group" aria-label="On-screen view">
-        ${button("Editing", "view", "editing", "", !full)}
-        ${button("Full 3D", "view", "full", "", full)}
-        ${full ? cameraControls() : ""}</div>
-        <div class="scene"><canvas role="img"></canvas><span></span></div><p class="caption"></p>`;
+      dock.innerHTML = header + `<div class="scene"><canvas role="img"></canvas><span></span></div>
+        <div class="view-bar">${full ? cameraControls() : ""}
+          <div class="views" role="group" aria-label="On-screen view">
+            ${button("Editing", "view", "editing", "", !full)}
+            ${button("Full 3D", "view", "full", "", full)}
+          </div>
+        </div>`;
     }
     this.countdown();
     this.paintDock();
   }
-
   paintDock() {
     const dock = this.main.querySelector("#preview");
     if (!dock) return;

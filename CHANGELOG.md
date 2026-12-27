@@ -10,7 +10,8 @@ Both packages use `gemstone_lights`. Keep one HACS owner. Read the
 - Open Shows from the admin sidebar. Map runs without app zones, review
   heights in 3D and design static or native animated groups across controllers.
 - Keep the selected bulbs or the full 3D layout in view while editing.
-  Preview the whole show live and explicitly apply changes.
+  Switch to live preview, then stop or apply changes from one row.
+  Editing renews the idle limit. Extend appears only near expiry.
 - Choose Static, Stationary or Moving in a single Animation section.
   Override brightness on individual static bulbs while keeping the show
   master and optional Home Assistant brightness control.

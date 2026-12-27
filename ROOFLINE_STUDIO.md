@@ -93,13 +93,15 @@ before changing packages or restoring a backup.
 
 ## Show designer
 
-**Preview here** stays in view as you scroll. **Editing** shows the selected
+The preview stays in view as you scroll. Use the lower-right switch to
+choose a view. **Editing** shows the selected
 group in selection order, even without a map. Bulb numbers appear when
 there is room. **Full 3D** draws every mapped run and colours the mapped
 bulbs in the whole show. Rotate and zoom to check placement. Set positions
 relative to the same origin in each controller's **Plan** so the runs line
-up. Bulb numbers are independent on each controller. Unmapped selections
-are counted separately. Both views show the palette. Use **Preview live**
+up. Bulb numbers are independent on each controller. Tap the info icon
+at the upper left for the selection or unmapped bulb count and the scope
+of live playback. Both views show the palette. Use **Preview live**
 to check actual motion on hardware.
 
 Select a group, then expand the sections you need. Collapsed sections
@@ -188,14 +190,17 @@ Saved playback continues after closing the panel and has no preview timeout.
 Only one Studio session can run at once. Stop it before starting another.
 
 **Preview live** replaces playback on every controller in the show, even
-when **Editing** displays a single group. Check the controller count before
-starting. A countdown and **Stop live preview** replace the drawing. Edits
+when **Editing** displays a single group. Check the info icon before
+starting. **Stop** and **Apply & restart** replace the drawing. Edits
 stay local until **Apply & restart**. Stop before changing controllers.
 
-The panel warns in the last two minutes of a 15-minute preview. Editing
-renews the timer, and **Extend** renews it explicitly. Viewing, rotating
-and zooming do not extend a session. A disconnected browser cannot keep
-a preview alive. **Stop live preview** and switching back to **Preview here**
+Live preview expires after 15 idle minutes. Edits automatically renew the
+session without restarting playback. If you are only watching, an amber
+**Extend** button appears during the final two minutes. Tap it to keep
+watching for another 15 minutes. Opening preview information leaves the
+deadline unchanged. A disconnected browser cannot keep a preview alive.
+
+**Stop** and switching back to **Preview here**
 both request restoration of the original playback and power state. If
 restoration is pending, check the controller connection and choose **Retry**.
 The drawing returns once the session ends. Studio skips restoration when
@@ -370,12 +375,13 @@ shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
 Both HA test runs passed 245 repository tests. The isolated package check
-passed 242 tests on the locked environment. The 13 browser tests covered
+passed 242 tests on the locked environment. The 15 browser tests covered
 reconnects, controller renames, zero-zone mapping, mirrored placement,
 accents, draft and show editing, preset ordering, Play and Stop, and switching
 HA users with unsaved edits. They also covered the three animation modes,
 individual bulb overrides, sticky previews, multiple controller maps,
-collapsed settings, live updates, ownership, timeout and restoration retry.
+collapsed settings, preview actions, background renewal, ownership,
+timeout and restoration retry.
 Browser data and device responses were simulated. Studio still requires
 hardware testing.
 

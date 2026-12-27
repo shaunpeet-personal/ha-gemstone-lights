@@ -234,7 +234,8 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await page.getByText("Private draft saved.").waitFor();
   await check("designer");
   await click("Preview live");
-  await page.getByText(/Preview ending/).waitFor();
+  await click("Preview information");
+  await page.getByText(/Preview ending soon/).waitFor();
   await click("Extend");
   await click("Stop live preview");
   await click("Share show");
@@ -383,7 +384,7 @@ async function designer(t, options = {}) {
   page.on("pageerror", (err) => errors.push(err.message));
   t.after(() => assert.deepEqual(errors, []));
   await installPanel(page);
-  await page.evaluate(({ unmapped, busy, clock }) => {
+  await page.evaluate(({ unmapped, busy }) => {
     document.body.style.cssText = "margin:0;height:100dvh";
     const panel = document.createElement("gemstone-roofline-studio");
     document.body.append(panel);
@@ -421,10 +422,17 @@ async function designer(t, options = {}) {
       window.commands.push(structuredClone(msg));
       if (op === "preview") {
         window.workspace.session = {
-          kind: op, mine: true, token: "c".repeat(32), due: Date.now() / 1000 + (clock ? 900 : 90),
+          kind: op, mine: true, token: "c".repeat(32), due: Date.now() / 1000 + 900,
         };
       }
-      if (op === "extend") window.workspace.session.due = Date.now() / 1000 + 900;
+      if (op === "extend") {
+        window.workspace.session.due = Date.now() / 1000 + 900;
+        if (window.holdRenewal) {
+          const response = structuredClone(window.workspace);
+          await new Promise((resolve) => { window.finishRenewal = resolve; });
+          return response;
+        }
+      }
       if (op === "stop") {
         if (window.failRestore) {
           window.workspace.session.restoring = true;
@@ -643,7 +651,10 @@ test("Full 3D keeps wire addresses distinct and stays visible while scrolling", 
   // Then the scene stays pinned and shows both palettes, with incomplete coverage called out.
   assert.equal((await dock.boundingBox()).y, 0);
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
+  assert.doesNotMatch(await dock.innerText(), /unmapped/);
+  await click("Preview information");
   assert.match(await dock.innerText(), /1 selected but unmapped/);
+  await click("Preview information");
   for (const [width, height] of [[320, 640], [740, 360], [1200, 850]]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(() => {
@@ -657,14 +668,85 @@ test("Full 3D keeps wire addresses distinct and stays visible while scrolling", 
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 });
 
+test("compact preview exposes only the other destination and keeps details on demand", async (t) => {
+  // Given the phone designer and the local Editing view.
+  const { page, button, click, capture } = await designer(t);
+  const dock = page.locator("#preview");
+  const info = button("Preview information");
+  const notes = page.locator("#preview-info");
+  const box = await dock.boundingBox();
+  assert.ok(box.height <= 205);
+  assert.equal(await button("Preview here").count(), 0);
+  assert.equal(await button("Preview live").getAttribute("aria-pressed"), null);
+  assert.equal(await notes.isVisible(), false);
+  assert.doesNotMatch(await dock.innerText(), /controllers|bulbs|Palette only/);
+  const toggle = await button("Full 3D").boundingBox();
+  const icon = await info.boundingBox();
+  assert.ok(box.x + box.width - toggle.x - toggle.width < 16);
+  assert.ok(box.y + box.height - toggle.y - toggle.height < 16);
+  assert.ok(icon.x - box.x < 12 && icon.y - box.y < 12);
+  await capture("compact");
+  await info.click();
+  assert.equal(await info.getAttribute("aria-expanded"), "true");
+  assert.match(await notes.innerText(), /Outline · 5 bulbs/);
+  await page.keyboard.press("Escape");
+  assert.equal(await notes.isVisible(), false);
+  // When the user switches to live preview and reads the idle guidance.
+  await click("Preview live");
+  await button("Preview here").waitFor();
+  assert.equal(await button("Preview live").count(), 0);
+  assert.equal(await dock.locator("canvas, [role=timer]").count(), 0);
+  assert.equal(await button("Extend").count(), 0);
+  assert.doesNotMatch(await dock.innerText(), /idle|restart sends|\d+:\d+/);
+  for (const width of [320, 390, 1024]) {
+    await page.setViewportSize({ width, height: 820 });
+    const stop = await button("Stop live preview").boundingBox();
+    const apply = await button("Apply & restart").boundingBox();
+    assert.equal(stop.y, apply.y);
+    assert.ok(stop.x + stop.width < apply.x);
+    assert.ok((await dock.boundingBox()).height <= 116);
+  }
+  await info.click();
+  assert.match(await notes.innerText(), /15-minute idle limit/);
+  await info.click();
+  await click("Preview here");
+  // Then the destination flips back and opening help never sends a command.
+  await button("Preview live").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load", "preview", "stop"]);
+});
+
+test("background renewal keeps typing and Stop available even when the reply is late", async (t) => {
+  // Given playback and a delayed response to an automatic renewal.
+  const { page, click, button } = await designer(t, { clock: true });
+  await click("Preview live");
+  await page.evaluate(() => { window.holdRenewal = true; });
+  const input = page.getByLabel("Group name");
+  await input.fill("Edited");
+  await page.clock.fastForward(25000);
+  await page.waitForFunction(() => !!window.finishRenewal);
+  // When the editor keeps typing and stops the preview before the old reply arrives.
+  assert.equal(await input.evaluate((node) => node.getRootNode().activeElement === node), true);
+  await page.keyboard.type(" again");
+  await click("Stop live preview");
+  await button("Preview live").waitFor();
+  await page.evaluate(() => window.finishRenewal());
+  // Then the stale response cannot revive the session or overwrite the field.
+  assert.equal(await input.inputValue(), "Edited again");
+  assert.equal(await button("Preview here").count(), 0);
+  assert.equal(await page.locator("#preview canvas").count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load", "preview", "extend", "stop"]);
+});
+
 test("Preview here waits for recovery and edits only reach live playback on Apply", async (t) => {
   // Given the whole show is previewed from one animated group.
   const { page, button, click, fold, capture } = await designer(t);
   await click("Motion");
   await click("Full 3D");
-  assert.match(await button("Preview live").innerText(), /Whole show · 2 controllers/);
+  await click("Preview information");
+  assert.match(await page.locator("#preview-info").innerText(), /both controllers/);
+  await click("Preview information");
   await click("Preview live");
-  await page.getByText(/Preview ending in/).waitFor();
+  await button("Stop live preview").waitFor();
   assert.equal(await page.locator("canvas").count(), 0);
   // When editing during live playback and explicitly applying, then returning to Preview here.
   await fold("animation").click();
@@ -686,7 +768,10 @@ test("Preview here waits for recovery and edits only reach live playback on Appl
   // Then failed restoration leaves a retry control in place of the drawing.
   await button("Retry").waitFor();
   assert.equal(await page.locator("canvas").count(), 0);
-  assert.equal(await button("Preview live").isDisabled(), true);
+  assert.equal(await button("Preview live").count(), 0);
+  assert.equal(await button("Preview here").isDisabled(), true);
+  await click("Preview information");
+  assert.match(await page.locator("#preview-info").innerText(), /Restoration pending/);
   await page.evaluate(() => { window.failRestore = false; });
   await click("Retry");
   await page.locator("#preview canvas").waitFor();
@@ -696,17 +781,22 @@ test("Preview here waits for recovery and edits only reach live playback on Appl
   assert.deepEqual(stops.map((msg) => msg.token), [restart.token, restart.token]);
 });
 
-test("changes renew the live timer and expiry returns to the drawing", async (t) => {
+test("changes renew the idle limit and expiry returns to the drawing", async (t) => {
   // Given an active preview, a change to the palette renews the timer without applying it.
-  const { page, click, fold } = await designer(t, { clock: true });
+  const { page, click, fold, button, capture } = await designer(t, { clock: true });
   await click("Preview live");
+  assert.equal(await button("Extend").count(), 0);
   await fold("colours").click();
   await click("+ Colour");
   await page.clock.fastForward(25000);
   await page.waitForFunction(() => window.commands.some(({ op }) => op === "extend"));
   // When the user only watches the show and the simulated server restores it at expiry.
   await page.clock.fastForward(800000);
-  await page.getByText(/Preview ending in/).waitFor();
+  await button("Extend").waitFor();
+  assert.equal(await page.getByRole("timer").count(), 0);
+  await capture("idle");
+  await click("Preview information");
+  await page.getByText(/Preview ending soon/).waitFor();
   await page.evaluate(() => { window.workspace.session = null; });
   await page.clock.fastForward(105000);
   // Then the local edit is still available without a restart or an extra Stop.
@@ -743,7 +833,7 @@ test("another admin's preview cannot be replaced from the editor", async (t) => 
   page.once("dialog", (dialog) => dialog.dismiss());
   await click("Preview here");
   // Then there is no write or takeover.
-  assert.equal(await button("Preview live").isDisabled(), true);
+  assert.equal(await button("Preview live").count(), 0);
   assert.equal(await button("Apply & restart").count(), 0);
   assert.equal(await button("Extend").count(), 0);
   assert.equal(await button("Stop live preview").isVisible(), true);

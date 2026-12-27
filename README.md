@@ -14,11 +14,12 @@ in Studio. Schedule presets shuffle shows by default or follow a chosen
 order, with one interval for the whole preset. Dates select a season.
 People or HA automations decide when to start and stop the lights.
 
-Use **Preview here** to inspect a group in **Editing** or the whole mapped
-show in **Full 3D**. Opening the panel, editing and saving leave the lights
-alone. **Preview live** replaces playback on every controller in the show.
-Use **Apply & restart** to send edits and **Stop live preview** to restore
-playback. **Identify endpoints**, **Play**, **Stop** and playback actions
+Use **Editing** to inspect a group or **Full 3D** to see the whole mapped
+show. Tap the info icon for preview details. Opening the panel, editing
+and saving leave the lights alone. **Preview live** replaces playback on
+every controller in the show. Use **Apply & restart** to send edits and
+**Stop** or **Preview here** to restore playback.
+**Identify endpoints**, **Play**, **Stop** and playback actions
 also control real hardware when connected. Studio playback requires a
 working LAN route and is still awaiting hardware verification.
 

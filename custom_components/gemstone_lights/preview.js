@@ -6,31 +6,36 @@ export const designerStyles = `
   .glyph {display:inline-block;width:19px;height:19px;margin:0;flex:none;vertical-align:middle}
   #preview {position:sticky;top:0;z-index:3;padding:6px;background:#10243b;color:#fff;
     border-radius:17px;box-shadow:0 6px 18px #06183128;margin:0 0 14px}
-  #preview button {color:#dbebf5;min-width:0;font-size:.88rem;gap:6px;padding:4px 8px}
-  #preview button[aria-pressed=true] {background:#c7f6eb;color:#103e40}
-  #preview button[aria-pressed=true]:disabled {opacity:1}
+  #preview:has(.scene) {background:radial-gradient(ellipse at 50% 100%,#1a4153,#091a30 95%)}
+  #preview button {color:#dbebf5;min-width:0;font-size:.88rem;gap:6px;padding:4px 9px}
   #preview[data-pending]::after {content:attr(data-pending);position:absolute;inset:0;border-radius:inherit;
     display:grid;place-items:center;background:#10243bea;color:white;font-weight:600}
   #preview button:focus-visible {outline:2px solid #ffda8f;outline-offset:-2px}
-  .destinations,.camera,.views,.live-actions,.session-state {display:flex;align-items:center;gap:4px}
-  .destinations {background:#213b53;border-radius:12px;padding:3px}
-  .destinations button {flex:1 1 0}
-  .destinations small {display:block;font-size:.73rem;margin-top:1px;font-weight:400}
-  .views {margin:4px 0}
-  #preview .views button[aria-pressed=true] {background:#2b5068;color:white}
-  .camera {margin-left:auto;gap:0}
-  #preview .camera button {width:40px}
-  #preview .scene {background:radial-gradient(ellipse at 50% 110%,#1a4153,#071627 95%);border-radius:11px;
-    height:clamp(90px,16dvh,170px);display:grid;place-items:center;position:relative}
+  .preview-bar,.view-bar,.camera,.views,.live-actions {display:flex;align-items:center;gap:4px}
+  #preview .preview-bar button {min-height:40px}
+  #preview .info {width:40px;padding:0}
+  #preview .info .glyph {width:22px;height:22px}
+  #preview .info[aria-expanded=true] {color:white;background:#2b5068}
+  #preview .destination {margin-left:auto;background:#c7f6eb;color:#103e40;padding-inline:14px}
+  #preview-info {margin:5px 6px 7px;padding:9px 11px;max-height:25dvh;overflow:auto;
+    border-radius:10px;background:#223f57;color:#e5f5fc;font-size:.85rem}
+  #preview-info span {display:block}
+  #preview-info span:not(:empty) + span {margin-top:4px}
+  #preview .idle-warning {background:#ffda8f;color:#412f12}
+  #preview .preview-bar .stop {background:#aa3543;color:white}
+  #preview .live-actions .stop .glyph {fill:currentColor;stroke:none}
+  #preview .scene {height:clamp(78px,12dvh,162px);display:grid;place-items:center;position:relative}
   .scene canvas {width:100%;height:100%;background:none;position:absolute;inset:0}
-  .scene span {padding:12px;text-align:center;color:#c6dbea;font-size:.9rem}
-  #preview .caption {color:#c6dbea;font-size:.8rem;text-align:center;line-height:1.35;margin:5px 4px 1px;
-    white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-  .session-state {justify-content:center;flex-wrap:wrap;font-size:.91rem;gap:8px;padding:6px}
-  .session-state strong {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #preview .urgent {color:#ffda8f;font-weight:600}
-  #preview .stop {width:100%;background:#aa3543;color:white;font-size:1.02rem}
-  #preview .live-actions button {flex:auto;border:1px solid #ffffff52;margin-top:8px}
+  .scene span {padding:8px;text-align:center;color:#c6dbea;font-size:.9rem}
+  .views {margin-left:auto;gap:2px;background:#07162580;border-radius:12px;padding:2px}
+  #preview .views button {min-height:36px;padding-inline:12px}
+  #preview .views button[aria-pressed=true] {background:#34617a;color:white}
+  .camera {gap:0}
+  #preview .camera button {width:42px;min-height:40px;padding:0}
+  .live-actions {gap:8px;margin-top:6px}
+  #preview .live-actions button {flex:1 1 0;border:1px solid #ffffff52;color:#fff;font-size:.94rem}
+  #preview .live-actions .stop {background:#aa3543;border-color:transparent}
+  #preview .live-actions .apply {flex-grow:1.4;background:#244761}
   .group-bar {display:flex;gap:6px;align-items:center;margin:6px 0 12px}
   .group-bar .choice {gap:6px;flex:1;min-width:0;flex-wrap:nowrap;overflow:auto;margin:0}
   .group-bar .choice button {flex:none;max-width:85%}
@@ -58,31 +63,31 @@ export const designerStyles = `
   .individual small {color:var(--muted)}
   @media (max-width:420px) {
     #preview button {font-size:.82rem;padding:4px 6px;gap:4px}
-    #preview .camera button {width:34px}
-    .destinations .glyph {display:none}
-    .destinations small {font-size:.7rem}
+    #preview .views button {padding-inline:8px}
+    #preview .camera button {width:clamp(30px,10vw,40px)}
+    #preview .live-actions button {font-size:.85rem}
     .fold {padding-inline:11px}
     .fold > summary {gap:9px}
   }
-  @media (max-height:540px) {
-    #preview .scene {height:15dvh}
-    #preview button {min-height:34px}
-    #preview .views {margin:0}
-    #preview .caption {font-size:.76rem;margin:2px}
-    .session-state {padding:2px}
+  @media (max-width:345px) {
+    #preview .views button {padding-inline:5px}
+    #preview .destination {padding-inline:8px}
+    #preview .live-actions .apply .glyph {display:none}
   }
-  @media (min-width:560px) and (max-height:540px) {
-    #preview:has(.scene) {display:grid;grid-template-columns: minmax(290px,42%) 1fr;
-      grid-template-rows:auto auto 1fr;gap:3px 8px}
-    #preview .scene {grid-area:1/2/4/3;height:auto;min-height:100px}
-    #preview .caption {grid-column:2}
-    #preview .destinations,.views,.session-state {grid-column:1}
-    #preview:has(.scene) .destinations .glyph {display:none}
-    #preview .camera button {width:34px}
+  @media (max-height:540px) {
+    #preview .scene {height:clamp(54px,17dvh,86px)}
+    #preview .preview-bar button,#preview .views button,#preview .camera button {min-height:34px}
+  }
+  @media (min-width:620px) and (max-height:540px) {
+    /* Use the free space between corner controls on a landscape phone. */
+    #preview-info[hidden] + .scene {margin:-34px 170px -38px;height:106px}
   }
 `;
 
 const symbols = {
+  info: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 7v.25M11 11h1v6m-1 0h2",
+  stop: "M5 5h14v14H5z",
+  warning: "M12 3 2 21h20L12 3z M12 10v4m0 3v.2",
   here: "M3 4h18v13H3z M8 21h8 M12 17v4",
   live: "M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0 M10 9l5 3-5 3z",
   colours: "M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c6 0 3-12-6-12Z M7 12h.5M10 8h.5M15 8h.5M17 11h.5",
@@ -196,7 +201,7 @@ export function paintPreview(dock, data, show, group, camera) {
   }
   const animated = camera.full ? show.groups.some((g) => g.animation) : group?.animation;
   dock.querySelector(".scene span").textContent = empty || "";
-  dock.querySelector(".caption").textContent = caption
+  dock.querySelector("[data-description]").textContent = caption
     ? caption + (animated ? " · Palette only" : "") : "";
   canvas.setAttribute("aria-label", empty || caption);
 }
