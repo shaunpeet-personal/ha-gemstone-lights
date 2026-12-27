@@ -61,3 +61,24 @@ def _without_metadata(value: Any) -> Any:
 def same_content(observed: dict[str, Any], sent: dict[str, Any]) -> bool:
     """Only retain logical metadata while the physical content still matches."""
     return _content(observed) == _content(sent)
+
+
+def matches_playback(observed: dict[str, Any], sent: dict[str, Any]) -> bool:
+    """Confirm the actual LAN command, including power and show identity."""
+    if observed["onState"] is not sent.get("onState"):
+        return False
+    if sent.keys() == {"onState"}:
+        return True
+    if any(observed.get(key) for key in ("timerId", "timer", "playlist", "impulse")):
+        return False
+    for mode in ("pattern", "architectural"):
+        requested = sent.get(mode)
+        actual = observed.get(mode)
+        if bool(requested) != bool(actual):
+            return False
+        if requested and any(
+            requested.get(key) and requested[key] != actual.get(key)
+            for key in ("id", "name")
+        ):
+            return False
+    return same_content(observed, sent)

@@ -10,7 +10,26 @@ unknown. Reboot recovery does not establish that polling caused or fixed it.
 
 For an account-based entry, uncheck **Disable all Gemstone cloud access** and keep
 **Use local control when available** enabled. HA then uses cloud reads and writes
-when LAN fails. Without automatic recovery, it retries LAN after five minutes.
+when LAN fails.
+
+### Brief HTTP timeouts
+
+After a LAN command times out, the integration spends up to two seconds reading
+current playback directly from that controller. If the requested power, content
+and supplied show identity match, the command succeeds without a cloud replay.
+A power-only command checks the power flag alone. A read cannot establish the
+start time of an already playing identical animation. In that case the matching
+state is accepted to avoid an unnecessary restart. If the read fails or differs,
+normal fallback applies. Explicit HTTP rejections do not take this shortcut.
+
+A previously healthy LAN connection gets one early retry after a timed-out
+state poll or an unconfirmed write timeout. Local polling becomes eligible
+after five seconds. A separate per-controller timer requests a refresh at six
+seconds if a normal refresh has not already handled it. The retry reads state
+without replaying a command. A persistent failure returns to the usual five-minute
+backoff, or one minute with automatic recovery enabled. This does not enable
+automatic recovery or bypass the reboot grace period.
+
 Strict local-only mode deliberately becomes unavailable when its local route
 fails; it never contacts the cloud, even if an automatic-recovery preference was
 previously saved. A controller added without an account has no cloud credentials.

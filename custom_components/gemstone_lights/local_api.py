@@ -18,16 +18,22 @@ from typing import Any
 import aiohttp
 
 from .const import LOCAL_MAX_PAYLOAD, LOCAL_ORIGIN, LOCAL_TIMEOUT
+from .state import matches_playback
 from .validation import validate_state
 
 _LOGGER = logging.getLogger(__name__)
 
 # Only one of these may be active at a time; the rest are sent as null.
 _MODES = ("colorB", "pattern", "architectural", "impulse", "playlist")
+_VERIFY_TIMEOUT = 2
 
 
 class GemstoneLocalError(Exception):
     """Raised when the controller cannot be reached or refuses a request."""
+
+
+class GemstoneLocalTimeout(GemstoneLocalError):
+    """No usable LAN acknowledgement arrived before the deadline."""
 
 
 class GemstoneLocalApi:
@@ -57,8 +63,8 @@ class GemstoneLocalApi:
                 if not isinstance(body, dict):
                     raise GemstoneLocalError(f"GET {path} returned an invalid object")
                 return body
-        except (TimeoutError, asyncio.TimeoutError) as err:
-            raise GemstoneLocalError(f"Timeout on GET {path}") from err
+        except TimeoutError as err:
+            raise GemstoneLocalTimeout(f"Timeout on GET {path}") from err
         except (aiohttp.ClientError, ValueError) as err:
             raise GemstoneLocalError(f"GET {path} failed: {err}") from err
 
@@ -114,14 +120,29 @@ class GemstoneLocalApi:
                 timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
             ) as resp:
                 if resp.status >= 400:
-                    text = await resp.text()
+                    try:
+                        text = await resp.text()
+                    except TimeoutError:
+                        text = "response body unavailable"
                     raise GemstoneLocalError(
                         f"POST /device-control/play returned {resp.status}: {text[:160]}"
                     )
                 # The controller may reply with an empty or non-JSON body.
                 await resp.read()
-        except (TimeoutError, asyncio.TimeoutError) as err:
-            raise GemstoneLocalError("Timeout sending command") from err
+        except TimeoutError as err:
+            # A lost acknowledgement does not mean the animation failed to
+            # start. Read the hardware directly, never the optimistic HA state.
+            try:
+                async with asyncio.timeout(_VERIFY_TIMEOUT):
+                    observed = await self.async_get_state()
+            except GemstoneLocalError, TimeoutError:
+                reason = "playback unavailable"
+            else:
+                if matches_playback(observed, currently_playing):
+                    _LOGGER.info("LAN command timed out but playback was verified")
+                    return
+                reason = "playback did not match"
+            raise GemstoneLocalTimeout(f"Timeout sending command ({reason})") from err
         except aiohttp.ClientError as err:
             raise GemstoneLocalError(f"Error sending command: {err}") from err
 

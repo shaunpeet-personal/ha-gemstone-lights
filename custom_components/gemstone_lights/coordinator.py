@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -48,7 +49,7 @@ from .const import (
     LOCAL_WRITE_GAP,
 )
 from .geometry import decode_lights
-from .local_api import GemstoneLocalApi, GemstoneLocalError
+from .local_api import GemstoneLocalApi, GemstoneLocalError, GemstoneLocalTimeout
 from .playback import timer_has_no_content
 from .recovery import RecoveryPolicy
 from .state import encode_cloud_design, same_content, scale_color
@@ -134,6 +135,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._local_ok: dict[str, bool] = {}
         # Don't retry a controller we can't reach on every single poll.
         self._local_retry_after: dict[str, datetime] = {}
+        self._early_retry: dict[str, Callable[[], None]] = {}
         self._settings: dict[str, dict[str, Any]] = {}
 
     async def _async_setup(self) -> None:
@@ -239,6 +241,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._refresh_cancel:
             self._refresh_cancel()
             self._refresh_cancel = None
+        for cancel in self._early_retry.values():
+            cancel()
+        self._early_retry.clear()
         await super().async_shutdown()
 
     def _publish_command(
@@ -278,6 +283,34 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # refresh would merely republish the requested state, hiding mismatches.
         self._refresh_cancel = async_call_later(
             self.hass, _COMMAND_SETTLE_SECONDS + 0.1, refresh
+        )
+
+    def _local_failed(
+        self, device_id: str, error: GemstoneLocalError, backoff: timedelta
+    ) -> None:
+        """Give a previously healthy LAN route one early retry before backoff."""
+        early = isinstance(error, GemstoneLocalTimeout) and self.is_local(device_id)
+        self._local_ok[device_id] = False
+        if not early:
+            self._local_retry_after[device_id] = dt_util.utcnow() + backoff
+            return
+
+        retry_at = dt_util.utcnow() + timedelta(seconds=_COMMAND_SETTLE_SECONDS)
+        self._local_retry_after[device_id] = retry_at
+        if cancel := self._early_retry.pop(device_id, None):
+            cancel()
+
+        async def retry(_now):
+            self._early_retry.pop(device_id, None)
+            # An ordinary refresh, a reboot or another failure may already
+            # have cleared or replaced this deadline.
+            if self._local_retry_after.get(device_id) == retry_at:
+                await self.async_request_refresh()
+
+        # The account-wide post-command refresh normally gets here first.
+        # Other controllers can postpone it while the user is editing a show.
+        self._early_retry[device_id] = async_call_later(
+            self.hass, _COMMAND_SETTLE_SECONDS + 1, retry
         )
 
     @property
@@ -661,11 +694,12 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         device_id,
                         err,
                     )
-                self._local_ok[device_id] = False
-                self._local_retry_after[device_id] = dt_util.utcnow() + (
+                self._local_failed(
+                    device_id,
+                    err,
                     timedelta(minutes=1)
                     if self._auto_recovery and failed_lan
-                    else LOCAL_RETRY_BACKOFF
+                    else LOCAL_RETRY_BACKOFF,
                 )
 
         if self.api is None:
@@ -983,10 +1017,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     device_id,
                     err,
                 )
-                self._local_ok[device_id] = False
-                self._local_retry_after[device_id] = (
-                    dt_util.utcnow() + LOCAL_RETRY_BACKOFF
-                )
+                self._local_failed(device_id, err, LOCAL_RETRY_BACKOFF)
 
         try:
             if self.api is None:
