@@ -57,6 +57,7 @@ from .storage import GemstoneStore
 
 _LOGGER = logging.getLogger(__name__)
 _COMMAND_SETTLE_SECONDS = 5
+_REBOOT_GRACE = timedelta(seconds=90)
 
 
 class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -482,6 +483,39 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.recovery.failures[device_id] = failure
                 raise
 
+    def _pinned_host(self, device_id: str) -> str | None:
+        """Limit a manually supplied address to its own controller."""
+        if self._host_device_id == device_id or (
+            not self._host_device_id and self._device_ids == [device_id]
+        ):
+            return self._host_override
+        return None
+
+    @serialized
+    async def async_read_local_playback(self, device_id: str) -> dict[str, Any]:
+        """Read a fresh snapshot without enabling LAN or changing transport state."""
+        client = self._local.get(device_id)
+        info = next((d for d in self._known_devices if d.get("id") == device_id), {})
+        hub = info.get("hub") or {}
+        pinned = self._pinned_host(device_id)
+        if (
+            not self._prefer_local
+            or not isinstance(client, GemstoneLocalApi)
+            or not info
+            or client.host != (pinned or hub.get("localIp"))
+            or (not pinned and hub.get("tcpEnabled") is False)
+        ):
+            raise HomeAssistantError("No active LAN endpoint for this controller")
+
+        last_reboot = self.recovery.history.get(device_id, {}).get("last_attempt")
+        cutoff = (dt_util.utcnow() - _REBOOT_GRACE).timestamp()
+        if last_reboot is not None and last_reboot > cutoff:
+            raise HomeAssistantError("Wait for the controller to finish restarting")
+        try:
+            return await client.async_get_state()
+        except GemstoneLocalError as err:
+            raise HomeAssistantError("Could not read current LAN playback") from err
+
     def _local_client(
         self, device_id: str, info: dict[str, Any]
     ) -> GemstoneLocalApi | GemstoneBluetoothApi | None:
@@ -514,14 +548,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return client
 
         hub = info.get("hub") or {}
-        override = (
-            self._host_override
-            if (
-                self._host_device_id == device_id
-                or (not self._host_device_id and self._device_ids == [device_id])
-            )
-            else None
-        )
+        override = self._pinned_host(device_id)
         host = override or hub.get("localIp")
         if not host:
             return None
@@ -781,7 +808,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from err
         # A lost response is ambiguous: never automatically repeat this attempt.
         self._local_ok[device_id] = False
-        self._local_retry_after[device_id] = dt_util.utcnow() + timedelta(seconds=90)
+        self._local_retry_after[device_id] = dt_util.utcnow() + _REBOOT_GRACE
         self._pending_states.pop(device_id, None)
         try:
             await self.api.async_soft_reboot(device_id, current["homegroupId"])

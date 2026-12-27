@@ -57,6 +57,11 @@ def register_services(hass):
         coordinator, device_id = controller(call)
         return coordinator.catalog.export(device_id)
 
+    async def read_local_playback(call):
+        coordinator, device_id = controller(call)
+        state = await coordinator.async_read_local_playback(device_id)
+        return {"currentlyPlaying": state}
+
     async def import_data(call):
         coordinator, device_id = controller(call)
         await coordinator.catalog.import_data(device_id, call.data["catalog"])
@@ -104,6 +109,7 @@ def register_services(hass):
             SupportsResponse.NONE,
         ),
         ("export_catalog", export, {}, SupportsResponse.ONLY),
+        ("read_local_playback", read_local_playback, {}, SupportsResponse.ONLY),
         (
             "import_catalog",
             import_data,

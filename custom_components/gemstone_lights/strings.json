@@ -173,6 +173,16 @@
         }
       }
     },
+    "read_local_playback": {
+      "name": "Read local playback",
+      "description": "Read current playback directly from the selected controller over LAN.",
+      "fields": {
+        "controller": {
+          "name": "Controller",
+          "description": "Select the whole-controller light."
+        }
+      }
+    },
     "export_catalog": {
       "name": "Export catalog",
       "description": "Return patterns, designs, zones and downloaded library content for a portable local backup.",
