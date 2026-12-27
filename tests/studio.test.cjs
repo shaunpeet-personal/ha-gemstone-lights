@@ -163,6 +163,18 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
         if (op === "save") {
           window.data[section][key] = value;
           window.data.revision++;
+        } else if (op === "play") {
+          if (msg.revision !== window.data.revision || !window.data[section][key])
+            throw Error("Wrong library revision or ID");
+          const item = window.data[section][key];
+          window.data.session = {
+            kind: section === "shows" ? "show" : "schedule",
+            key,
+            name: item.name,
+            show_name: item.shows ? window.data.shows[item.shows[0]].name : item.name,
+            token: "d".repeat(32),
+            mine: true,
+          };
         } else if (op === "preview" || op === "identify") {
           window.data.session = {
             kind: op,
@@ -223,6 +235,9 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Stop");
   await click("Share show");
   await page.getByText("Shared show saved.").waitFor();
+  await click("Play");
+  await page.getByText("Playing · Sample").waitFor();
+  await page.locator(".tile[data-playing]").getByRole("button", { name: "Stop" }).click();
   await click("Schedules");
   await click("New schedule");
   await fill("Schedule name", "Evening");
@@ -230,6 +245,9 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Save schedule");
   await page.getByText("Schedule saved.").waitFor();
   await check("rotation");
+  await click("Play");
+  await page.getByText("Evening · Sample").waitFor();
+  await page.locator("#session").getByRole("button", { name: "Stop" }).click();
   // Then identities, geometry, membership and the explicit playback commands survive.
   const { data, ops } = await page.evaluate(() => ({ data: window.data, ops: window.ops }));
   assert.equal(Object.values(data.maps)[0].runs[0].direction, 6);
@@ -248,7 +266,11 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
     "extend",
     "stop",
     "save",
+    "play",
+    "stop",
     "save",
+    "play",
+    "stop",
   ]);
   assert.deepEqual(errors, []);
 });

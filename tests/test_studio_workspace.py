@@ -175,6 +175,49 @@ async def test_preview_restart_expiry_and_restore(workspace, vendor, hass, freez
     assert not (await workspace())["session"]
 
 
+async def test_panel_play_is_persistent_and_guarded(workspace, vendor, hass, freezer):
+    # Given a saved show and a rotation using it.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        revision=1,
+        value={"name": "Cycle", "minutes": 1, "shows": [SHOW]},
+    )
+    # When stale or private requests arrive, only a current shared show can play.
+    for section, revision, error in (
+        ("shows", 1, "studio_error"),
+        ("drafts", 2, "invalid_format"),
+    ):
+        await workspace(
+            "play", section=section, key=SHOW, revision=revision, error=error
+        )
+    assert not vendor.writes
+    active = await workspace("play", section="shows", key=SHOW, revision=2)
+    session = active["session"]
+    assert session["mine"] and session["key"] == SHOW and session["due"] is None
+    await elapse(hass, freezer, 901)
+    assert (await workspace("status"))["session"] == session
+    with pytest.raises(HomeAssistantError, match="busy"):
+        await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    await workspace("stop", token=session["token"])
+    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+    # Then a manual rotation keeps its owner and rejects a stale Stop after advancing.
+    freezer.tick(timedelta(seconds=3))
+    rotation = await workspace("play", section="schedules", key=SCHEDULE, revision=2)
+    await elapse(hass, freezer, 61)
+    await workspace("stop", token=session["token"], error="studio_error")
+    current = (await workspace("status"))["session"]
+    assert current["mine"] and current["token"] == rotation["session"]["token"]
+    assert current["name"] == "Cycle" and current["show_name"] == "Sample"
+    freezer.tick(timedelta(seconds=3))
+    await workspace("stop", token=current["token"])
+    await elapse(hass, freezer, 61)
+    assert len(vendor.writes) == 5 and vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
 async def test_identification_respects_new_owner(workspace, vendor, hass, freezer):
     # Given a live endpoint check and an automation attempting to start a show.
     (key,) = (await workspace())["controllers"]

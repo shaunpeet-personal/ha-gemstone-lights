@@ -22,6 +22,10 @@ export const styles = `
   .paper h2,.tile h3 {margin-bottom:6px}
   .tile p,.help,.number {font-size:.9rem;color:var(--muted);margin:4px 0 10px}
   .number {font: .83rem ui-monospace,monospace;user-select:all}
+  .tile details {font-size:.86rem;color:var(--muted)}
+  summary {cursor:pointer;padding:6px 0}
+  .tile[data-playing] {border-color:#098575;box-shadow:inset 0 3px #098575}
+  .tile .actions {margin-bottom:0}
   .inline {justify-content:space-between;margin-bottom:10px}
   .inline h1 {margin:0}
   .form {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:10px}
@@ -183,6 +187,14 @@ export class StudioEditor {
 
   updateBanner() {
     const session = this.data.session;
+    for (const control of this.main.querySelectorAll("[data-play]")) {
+      const active = session && control.dataset.play === `${session.kind}s/${session.key}`;
+      control.closest(".tile").toggleAttribute("data-playing", !!active);
+      control.textContent = active ? (session.restoring ? "Retry" : "Stop") : "Play";
+      control.dataset.action = active ? "stop" : "play";
+      control.dataset.arg = control.dataset.play;
+      control.disabled = !!session && !active;
+    }
     if (!session) {
       this.banner.replaceChildren();
       return;
@@ -190,13 +202,13 @@ export class StudioEditor {
     const label = {
       identify: "Identifying",
       preview: "Live preview",
-      show: "HA show",
-      schedule: "HA rotation",
+      show: `Playing · ${session.name}`,
+      schedule: `${session.name} · ${session.show_name}`,
     }[session.kind];
     const manual = ["preview", "identify"].includes(session.kind);
     this.banner.innerHTML = session.restoring
       ? `Restoration pending. ${button("Retry", "stop")}`
-      : `<strong>${label}</strong> ${session.due ? '<span role="timer"></span>' : ""}
+      : `<strong>${escape(label)}</strong> ${session.due ? '<span role="timer"></span>' : ""}
       ${manual && session.mine ? button("Extend", "extend") : ""}${button("Stop", "stop")}`;
     this.countdown();
   }
@@ -286,8 +298,12 @@ export class StudioEditor {
             ? `${item.shows.length} shows · every ${item.minutes} min`
             : `${item.groups.length} groups · ${new Set(item.groups.map((g) => g.controller)).size} controllers`,
         )}
-        ${section === "drafts" ? "" : `<div class="number">${escape(key)}</div>`}
-        ${actions(button("Open", section, key), button("Delete", "delete", section + "/" + key, "remove"))}</div>`;
+        ${section === "drafts" ? "" : `<details><summary>Automation ID</summary><div class="number">${escape(key)}</div></details>`}
+        ${actions(
+          section === "drafts" ? "" : `<button type="button" class="primary" data-play="${section}/${escape(key)}">Play</button>`,
+          button("Open", section, key),
+          button("Delete", "delete", section + "/" + key, "remove"),
+        )}</div>`;
     const tiles = (section) =>
       `<div class="tiles">${Object.entries(this.data[section])
         .map(([k, item]) => card(section, k, item))
@@ -296,10 +312,10 @@ export class StudioEditor {
       ${
         schedules
           ? hint(
-              "Use start_schedule and stop_schedule in a Home Assistant automation. Copy the ID below the schedule name. Saving a rotation leaves the lights unchanged.",
+              "Play a rotation here or start it from Home Assistant. Stop restores the previous lights.",
             ) + tiles("schedules")
           : (Object.keys(this.data.shows).length
-              ? hint("Shared shows · Use the ID with start_show and stop_show in Home Assistant.")
+              ? hint("Play a saved show until you stop it. Stop restores the previous lights.")
               : "") +
             tiles("shows") +
             (Object.keys(this.data.drafts).length
@@ -321,7 +337,7 @@ export class StudioEditor {
       ${hint("Optional dates limit when HA may start a rotation. HA still decides when to stop.")}
       <div class="form">${this.bind(item, "start", "Start date", "date")}${this.bind(item, "end", "End date", "date")}</div>
       ${this.bind(item, "annual", "Repeat date range annually", "checkbox")}
-      ${hint("Shows repeat in this order until Home Assistant stops the schedule. Choose shows using the same controllers.")}
+      ${hint("Shows repeat until you stop the schedule. Choose shows using the same controllers.")}
       ${item.shows
         .map(
           (
@@ -607,6 +623,12 @@ export class StudioEditor {
     if (action !== "sync") this.message();
     try {
       switch (action) {
+        case "play": {
+          if (session) throw Error("Stop the current session first.");
+          const [section, key] = arg.split("/");
+          await this.command({ op: "play", section, key, revision: this.data.revision });
+          return;
+        }
         case "sync": {
           const latest = await this.request({ op: "status" });
           if (session !== this.data.session || this.busy || same(latest.session, session)) return;
@@ -791,6 +813,7 @@ export class StudioEditor {
         }
         case "stop":
         case "extend":
+          if (!session) return;
           if (
             action === "stop" &&
             !session.mine &&

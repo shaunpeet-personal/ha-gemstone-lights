@@ -101,6 +101,9 @@ class StudioPlayer:
             return None
         return {
             "kind": session["kind"],
+            "key": session.get("key"),
+            "name": session.get("name"),
+            "show_name": session.get("show_name"),
             "token": session["token"],
             "mine": user == session["user"],
             "due": session.get("due"),
@@ -154,6 +157,7 @@ class StudioPlayer:
                     session["key"],
                     session["options"],
                     resolved,
+                    user=session["user"],
                     advance=True,
                 )
             except HomeAssistantError:
@@ -185,7 +189,9 @@ class StudioPlayer:
             {**session, "due": timestamp() + PREVIEW_SECONDS[session["kind"]]}
         )
 
-    async def play_saved(self, kind, key, options, resolved, *, advance=False):
+    async def play_saved(
+        self, kind, key, options, resolved, *, user=None, advance=False
+    ):
         data = await self.library.load()
         frames = plan(data, kind, key, descriptions(resolved), **options)
         if (
@@ -205,6 +211,7 @@ class StudioPlayer:
             kind,
             frames[index],
             resolved,
+            user=user,
             key=key,
             options=options,
             index=index,
@@ -256,6 +263,14 @@ class StudioPlayer:
             "restoring": False,
             "claims": {},
         }
+        if kind in ("show", "schedule"):
+            item = self.library.data[f"{kind}s"][key]
+            show_id = item["shows"][index] if kind == "schedule" else key
+            session.update(
+                name=item["name"],
+                show_id=show_id,
+                show_name=self.library.data["shows"][show_id]["name"],
+            )
         self.notice = None
         self.retry_delay = 30
         async with AsyncExitStack() as stack:
