@@ -99,6 +99,11 @@ const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Statio
 const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" })[effect]
   ?? effect.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const percent = (level) => `${Math.round(level * 100 / 255)}%`;
+const groupName = (group, index) => group.name.trim() || `Group ${index + 1}`;
+const showDocument = (show) => ({
+  ...show,
+  groups: show.groups.map((group, index) => ({ ...group, name: groupName(group, index) })),
+});
 
 function selectBulbs(group, selection, levels = group.bulb_levels) {
   group.bulbs = selection;
@@ -143,6 +148,13 @@ export class StudioEditor {
         e.stopPropagation();
       }
     });
+    this.main.addEventListener("change", (e) => {
+      if (e.target.id !== "show-scope") return;
+      const destination = e.target.value;
+      // Keep the current label if a validation error blocks navigation.
+      e.target.value = String(this.selected);
+      this.act("scope", destination);
+    });
     this.main.addEventListener("input", (e) => {
       const input = e.target;
       if (input.dataset.field === undefined) return;
@@ -158,8 +170,8 @@ export class StudioEditor {
 
   connect() {
     this.disconnect();
-    const dock = this.main.querySelector("#preview");
-    if (dock) this.previewSize.observe(dock);
+    const head = this.main.querySelector(".designer-head");
+    if (head) this.previewSize.observe(head);
     this.timer = setInterval(() => this.tick(), 1000);
   }
 
@@ -331,7 +343,8 @@ export class StudioEditor {
     const limits = ["number", "range"].includes(type)
       ? `min="${options.min ?? 0}" max="${options.max ?? 255}" step="${options.decimal ? "any" : 1}" required`
       : "";
-    return `<label>${escape(title)}<input ${attr} type="${type}" value="${escape(value)}" ${limits} maxlength="${options.length ?? 80}"></label>`;
+    const placeholder = options.placeholder ? `placeholder="${escape(options.placeholder)}"` : "";
+    return `<label>${escape(title)}<input ${attr} type="${type}" value="${escape(value)}" ${limits} ${placeholder} maxlength="${options.length ?? 80}"></label>`;
   }
 
   bind(object, key, label, type = "text", options = {}) {
@@ -349,8 +362,9 @@ export class StudioEditor {
   render() {
     this.previewSize.disconnect();
     this.root.host.style.removeProperty("--preview-space");
-    if (this.page === "Editor" && this.main.querySelector(".fold")) {
-      this.expanded = new Set([...this.main.querySelectorAll(".fold[open]")].map((el) => el.dataset.fold));
+    if (this.renderedGroup && this.main.querySelector(".fold")) {
+      const open = [...this.main.querySelectorAll(".fold[open]")].map((el) => el.dataset.fold);
+      this.groupFolds.set(this.renderedGroup, new Set(open));
     }
     this.bindings = [];
     this.drawing = null;
@@ -374,12 +388,8 @@ export class StudioEditor {
             : this.library();
     this.updateBanner();
     this.paint(false);
-    const dock = this.main.querySelector("#preview");
-    if (dock) {
-      this.previewSize.observe(dock);
-      const selected = this.main.querySelector('.group-bar [aria-pressed="true"]');
-      if (selected) selected.parentElement.scrollLeft = selected.offsetLeft - selected.parentElement.offsetLeft - 8;
-    }
+    const head = this.main.querySelector(".designer-head");
+    if (head) this.previewSize.observe(head);
   }
 
   currentPreset() {
@@ -637,7 +647,7 @@ export class StudioEditor {
   newGroup(key) {
     const d = this.data.controllers[key];
     return {
-      name: `Group ${this.item.groups.length + 1}`,
+      name: "",
       controller: key,
       counts: d.counts,
       bulbs: [],
@@ -745,13 +755,14 @@ export class StudioEditor {
           ${own ? `<button type="button" class="apply" data-action="preview">${icon("right")}Apply &amp; restart</button>` : ""}
         </div>`);
     } else {
-      const full = this.camera.full;
+      const overview = this.selected === -1;
+      const full = overview || this.camera.full;
       dock.innerHTML = header + `<div class="scene"><canvas role="img"></canvas><span></span></div>
         <div class="view-bar">${full ? cameraControls() : ""}
-          <div class="views" role="group" aria-label="On-screen view">
+          ${overview ? "" : `<div class="views" role="group" aria-label="On-screen view">
             ${button("Editing", "view", "editing", "", !full)}
             ${button("Full 3D", "view", "full", "", full)}
-          </div>
+          </div>`}
         </div>`;
     }
     this.countdown();
@@ -760,8 +771,9 @@ export class StudioEditor {
   paintDock() {
     const dock = this.main.querySelector("#preview");
     if (!dock) return;
-    this.root.host.style.setProperty("--preview-space", `${dock.offsetHeight + 8}px`);
-    paintPreview(dock, this.data, this.item, this.item.groups[this.selected], this.camera);
+    this.root.host.style.setProperty("--preview-space", `${dock.parentElement.offsetHeight + 8}px`);
+    const group = this.item.groups[this.selected];
+    paintPreview(dock, this.data, this.item, group, this.camera, group && groupName(group, this.selected));
   }
 
   fold(key, title, body) {
@@ -771,10 +783,9 @@ export class StudioEditor {
   }
 
   summarize() {
-    const show = this.item, g = show.groups[this.selected];
+    const g = this.item.groups[this.selected];
     if (!g) return;
-    const active = this.main.querySelector('.group-bar [aria-pressed="true"]');
-    active.textContent = g.name || `Group ${this.selected + 1}`;
+    this.main.querySelector("#show-scope").selectedOptions[0].textContent = groupName(g, this.selected);
     const d = this.data.controllers[g.controller];
     const summary = (key, html) => {
       const node = this.main.querySelector(`[data-summary="${key}"]`);
@@ -787,7 +798,7 @@ export class StudioEditor {
     const overrides = Object.keys(g.bulb_levels ?? {}).length;
     summary("colours", g.colors.slice(0, 6).map((color) => dot(color)).join("") +
       (g.colors.length > 6 ? `+${g.colors.length - 6}` : "") +
-      `<span>${icon("brightness")} ${percent(show.brightness)} master · ${percent(g.level)} group</span>` +
+      `<span>${icon("brightness")} ${percent(g.level)} group</span>` +
       (overrides ? `<span>${overrides} bulb override${overrides === 1 ? "" : "s"}</span>` : ""));
     const title = this.main.querySelector('[data-fold="animation"] [data-title]');
     if (title) title.textContent = `Animation · ${g.animation ? effectName(g.animation) : "Static"}`;
@@ -868,7 +879,7 @@ export class StudioEditor {
     return this.data.effects.filter((effect) => modeOf(effect) === mode);
   }
 
-  animationControls(show, group, available) {
+  animationControls(group, available) {
     const mode = modeOf(group.animation);
     const choices = ["Static", "Stationary", "Moving"].map((name) =>
       name === "Static" || (available && this.effectsFor(name).length)
@@ -884,8 +895,7 @@ export class StudioEditor {
       ${this.bind(group, "speed", "Speed", "number")}
       ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
       ${this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
-      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}
-      ${hint("HA speed applies to the whole show. Background behaviour depends on the effect.")}
+      ${hint("Background behaviour depends on the effect.")}
       ${hint("Choose a native zone under Zones & bulbs. Up to four zones per controller can play effects.")}`
       : hint("Use Zones & bulbs for fixed colours, spacing and symmetry.");
     return this.fold("animation", "Animation", modes + help + settings);
@@ -920,7 +930,7 @@ export class StudioEditor {
     group.animation = effects.includes(preferred) ? preferred : effects[0];
   }
 
-  groupControls(show, group) {
+  groupControls(group) {
     const d = this.data.controllers[group.controller];
     const count = sum(d?.counts ?? []);
     const map = this.data.maps[group.controller];
@@ -937,19 +947,23 @@ export class StudioEditor {
         group.colors.length > 1 ? button("Remove", "removeColor", i) : "")
     ).join("");
     const colours = this.fold("colours", "Colours &amp; brightness", `
-      <div class="form">${this.bind(show, "brightness", "Master brightness", "number")}
-      ${this.bind(group, "level", "Relative brightness", "number")}</div>
-      ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
+      ${this.bind(group, "level", "Relative brightness", "number")}
       ${palette}${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}
       ${animated ? hint("Brightness applies to the entire native pattern.") :
         this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox") + this.bulbControls(group)}`);
-    const animation = this.animationControls(show, group, animationOk);
+    const animation = this.animationControls(group, animationOk);
     let editingLevels;
     const selection = animated
       ? this.field("Native zone", group.zone, (id) => this.act("zone", id), "select", {
           items: native.map(([key, z]) => [key, z.name]),
         })
       : `${runs.length ? actions(...runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
+        ${native.length ? this.field("Copy bulbs from zone", "", (id) => {
+          if (id) this.act("fromZone", id);
+        }, "select", {
+          items: [["", "Select a zone…"], ...native.map(([key, z]) => [key, z.name])],
+          view: true,
+        }) : ""}
         ${this.patternControls(group, runs)}
         ${this.field("Bulbs, for example 1–5, 8, 12", group.bulbs.join(", "), (v, input) => {
           // Keep levels through intermediate keystrokes while replacing a range.
@@ -964,18 +978,60 @@ export class StudioEditor {
     return colours + animation + targets;
   }
 
+  scopePicker(show) {
+    const labels = ["Full show", ...show.groups.map(groupName)];
+    const step = (direction, label, delta) => {
+      const position = (this.selected + 1 + delta + labels.length) % labels.length;
+      return `<button type="button" data-action="scope" data-arg="${position - 1}"
+        aria-label="${label}" title="${escape(labels[position])}" ${show.groups.length ? "" : "disabled"}>
+        ${icon(direction)}</button>`;
+    };
+    return `<div class="scope-bar" role="group" aria-label="Show designer">
+      ${step("previous", "Previous group", -1)}
+      <div class="scope-menu">
+        <select id="show-scope" aria-label="Show or group">
+          ${labels.map((label, i) => `<option value="${i - 1}" ${i - 1 === this.selected ? "selected" : ""}>${escape(label)}</option>`).join("")}
+        </select>${icon("chevron")}
+      </div>
+      ${step("next", "Next group", 1)}
+    </div>`;
+  }
+
+  showControls(show) {
+    const groups = show.groups.map((group, i) => {
+      const d = this.data.controllers[group.controller];
+      const zone = group.animation ? d?.native[group.zone]?.name ?? "Missing zone" : "";
+      const count = group.bulbs.length;
+      const membership = [d?.name ?? "Missing controller", zone,
+        count ? `${count} bulb${count === 1 ? "" : "s"}` : "Choose bulbs"].filter(Boolean).join(" · ");
+      const colours = group.colors.slice(0, 3).map((c) => `<i style="background:${rgb(c)}"></i>`).join("");
+      return `<button type="button" class="group-link" data-action="membership" data-arg="${i}">
+        <span class="group-colours" aria-hidden="true">${colours}</span>
+        <span><strong>${escape(groupName(group, i))}</strong><small>${escape(membership)}</small></span>
+        ${icon("next")}</button>`;
+    }).join("");
+    return `<div class="show-settings">
+      <div class="form">${this.bind(show, "name", "Show name")}
+        ${this.bind(show, "brightness", "Master brightness", "number")}</div>
+      ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
+      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}
+      </div>
+      <div class="groups-heading"><h2>Groups</h2>${button("+ Group", "addGroup", "", "primary")}</div>
+      ${groups ? `<div class="group-list">${groups}</div>` : hint("Add a group to choose a controller and bulbs or a native zone.")}`;
+  }
+
   editor() {
     const show = this.item, group = show.groups[this.selected];
-    this.expanded ??= new Set(group?.bulbs.length ? [] : ["bulbs"]);
-    const groups = show.groups.map((g, i) =>
-      button(g.name || `Group ${i + 1}`, "select", i, "", i === this.selected)).join("");
-    return `<h1 class="designer-title">Show designer</h1>
+    this.renderedGroup = group;
+    if (group) this.expanded = this.groupFolds.get(group) ?? new Set(group.bulbs.length ? [] : ["bulbs"]);
+    const settings = group
+      ? this.bind(group, "name", "Group name", "text", { placeholder: `Group ${this.selected + 1}` }) +
+        this.groupControls(group)
+      : this.showControls(show);
+    return `<div class="designer-head">
+      ${this.scopePicker(show)}
       <div id="preview" role="region" aria-label="Show preview"></div>
-      <div class="form">${this.bind(show, "name", "Show name")}
-      ${group ? this.bind(group, "name", "Group name") : ""}</div>
-      <div class="group-bar"><div class="choice" role="group" aria-label="Groups">${groups}</div>
-      ${button("+ Group", "addGroup")}</div>
-      ${group ? this.groupControls(show, group) : hint("Add a group to choose a controller and bulbs.")}
+      </div>${settings}
       ${actions(button("Save draft", "save", "drafts"), button("Share show", "save", "shows", "primary"),
         button("Cancel", "nav", "Shows"))}`;
   }
@@ -990,12 +1046,13 @@ export class StudioEditor {
     this.previewToken = null;
     this.edited = 0;
     this.camera = { full: false, angle: 32, zoom: 1 };
-    this.expanded = null;
+    this.groupFolds = new WeakMap();
+    this.renderedGroup = null;
     this.modeMemory = new WeakMap();
     this.bulbGroup = null;
     this.displayedBulbs = null;
     this.dirty = false;
-    this.selected = 0;
+    this.selected = page === "Editor" ? -1 : 0;
     this.item = null;
     this.saved = {};
     this.pattern = this.mirror = null;
@@ -1056,6 +1113,12 @@ export class StudioEditor {
     }
     if (action !== "sync") this.message();
     try {
+      if (this.page === "Editor" && ["save", "preview"].includes(action) && !this.item.name.trim()) {
+        this.selected = -1;
+        this.render();
+        this.main.querySelector(".show-settings input").focus();
+        throw Error("Name the show before saving or previewing live.");
+      }
       switch (action) {
         case "view":
           this.camera.full = arg === "full";
@@ -1112,11 +1175,7 @@ export class StudioEditor {
             this.saved[action] = arg;
             this.item = structuredClone(this.data[action][arg]);
           } else if (action === "schedules") this.item = { name: "", minutes: 15, order: "random", shows: [] };
-          else {
-            this.item = blankShow();
-            const key = Object.keys(this.data.controllers)[0];
-            if (key) this.item.groups.push(this.newGroup(key));
-          }
+          else this.item = blankShow();
           break;
         }
         case "delete": {
@@ -1127,7 +1186,7 @@ export class StudioEditor {
         }
         case "save": {
           const key = arg === "maps" ? this.device : this.saved[arg] || id();
-          const value = arg === "maps" ? this.layout : this.item;
+          const value = arg === "maps" ? this.layout : this.page === "Editor" ? showDocument(this.item) : this.item;
           if (
             arg === "shows" &&
             this.saved.shows &&
@@ -1155,6 +1214,17 @@ export class StudioEditor {
         case "select":
           this.selected = Number(arg);
           break;
+        case "scope":
+        case "membership": {
+          this.selected = Number(arg);
+          if (action === "membership") {
+            const target = this.item.groups[this.selected];
+            const open = this.groupFolds.get(target) ?? new Set();
+            open.add("bulbs");
+            this.groupFolds.set(target, open);
+          }
+          break;
+        }
         case "mapDevice":
           if (this.leave()) {
             this.openMap(arg);
@@ -1205,7 +1275,7 @@ export class StudioEditor {
         case "removeRun":
         case "removeGroup":
           (action === "removeRun" ? this.layout.runs : this.item.groups).splice(this.selected, 1);
-          this.selected = 0;
+          this.selected = action === "removeGroup" ? -1 : 0;
           this.markEdited();
           break;
         case "order":
@@ -1246,11 +1316,16 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
+        case "fromZone": {
+          const zone = this.data.controllers[group.controller].native[arg];
+          selectBulbs(group, [...zone.bulbs]);
+          this.markEdited();
+          break;
+        }
         case "fromRun": {
           const source = this.data.maps[group.controller].runs[Number(arg)];
           selectBulbs(group, bulbs(source));
           this.pattern.source = `run/${arg}`;
-          group.name = source.name;
           this.markEdited();
           break;
         }
@@ -1291,13 +1366,12 @@ export class StudioEditor {
           break;
         case "identify":
         case "preview": {
-          if (action === "preview" && !this.item.name.trim()) throw Error("Name the show before previewing live.");
           if (session && (!session.mine || session.kind !== action || session.restoring ||
               (action === "preview" && session.token !== this.previewToken)))
             throw Error("Stop the current session first.");
           const value =
             action === "preview"
-              ? this.item
+              ? showDocument(this.item)
               : { controller: this.device, counts: this.layout.counts, start: run.start, end: run.end };
           this.edited = 0;
           await this.command({ op: action, value, ...(session ? { token: session.token } : {}) });
@@ -1318,6 +1392,12 @@ export class StudioEditor {
           return;
       }
       this.render();
+      if (["scope", "membership", "removeGroup", "addGroup"].includes(action)) {
+        const host = this.root.host;
+        const offset = this.main.getBoundingClientRect().top - host.getBoundingClientRect().top;
+        if (offset < 0) host.scrollTop += offset;
+        this.main.querySelector("#show-scope").focus({ preventScroll: true });
+      }
     } catch (err) {
       if (action === "refresh") {
         this.root.querySelector("section").textContent =

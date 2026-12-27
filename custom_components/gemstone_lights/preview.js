@@ -2,10 +2,17 @@ import { bulbs, draw, rgb } from "./geometry.js";
 
 export const designerStyles = `
   :host {scroll-padding-top:var(--preview-space,0px)}
-  .designer-title {font-size:1.35rem;margin:0 0 12px}
+  .designer-head {position:sticky;top:0;z-index:3;background:var(--primary-background-color,#f4f6fa);
+    padding:4px 0 8px;margin:0 0 4px}
+  .scope-bar {display:flex;gap:6px;align-items:center;margin:0 0 8px}
+  .scope-bar button {width:44px;flex:none;background:var(--card-background-color,#fff);border:1px solid var(--line)}
+  .scope-menu {position:relative;min-width:0;flex:1}
+  .scope-menu select {margin:0;padding:6px 32px;appearance:none;text-align:center;text-align-last:center;
+    font-size:1.06rem;font-weight:650;cursor:pointer;text-overflow:ellipsis}
+  .scope-menu .glyph {position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none}
   .glyph {display:inline-block;width:19px;height:19px;margin:0;flex:none;vertical-align:middle}
-  #preview {position:sticky;top:0;z-index:3;padding:6px;background:#10243b;color:#fff;
-    border-radius:17px;box-shadow:0 6px 18px #06183128;margin:0 0 14px}
+  #preview {position:relative;padding:6px;background:#10243b;color:#fff;
+    border-radius:17px;box-shadow:0 6px 18px #06183128}
   #preview:has(.scene) {background:radial-gradient(ellipse at 50% 100%,#1a4153,#091a30 95%)}
   #preview button {color:#dbebf5;min-width:0;font-size:.88rem;gap:6px;padding:4px 9px}
   #preview[data-pending]::after {content:attr(data-pending);position:absolute;inset:0;border-radius:inherit;
@@ -36,10 +43,23 @@ export const designerStyles = `
   #preview .live-actions button {flex:1 1 0;border:1px solid #ffffff52;color:#fff;font-size:.94rem}
   #preview .live-actions .stop {background:#aa3543;border-color:transparent}
   #preview .live-actions .apply {flex-grow:1.4;background:#244761}
-  .group-bar {display:flex;gap:6px;align-items:center;margin:6px 0 12px}
-  .group-bar .choice {gap:6px;flex:1;min-width:0;flex-wrap:nowrap;overflow:auto;margin:0}
-  .group-bar .choice button {flex:none;max-width:85%}
-  .group-bar > button {flex:none}
+  .show-settings,.group-list {border:1px solid var(--line);border-radius:14px;background:var(--card-background-color,#fff)}
+  .show-settings {padding:4px 14px 10px}
+  .show-settings .form {grid-template-columns:minmax(0,1.45fr) minmax(130px,1fr);align-items:end}
+  .show-settings .form label {margin-bottom:4px}
+  .groups-heading {display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px}
+  .group-list .group-link {text-align:left;justify-content:start;gap:12px;width:100%;padding:12px}
+  .group-link + .group-link {border-top:1px solid var(--line);border-radius:0}
+  .group-link strong,.group-link small {display:block}
+  .group-link strong {color:var(--primary-text-color,#192537);font-size:.98rem}
+  .group-link small {color:var(--muted);margin-top:4px;font-size:.85rem;font-weight:400}
+  .group-link .glyph {margin-left:auto}
+  .group-colours {display:flex;flex:none;background:#10243b;gap:2px;width:32px;height:32px;padding:6px;
+    border-radius:10px;align-items:center;justify-content:center}
+  .group-colours i {height:16px;flex:1;max-width:16px;border-radius:10px}
+  @media (max-width:355px) {
+    .show-settings .form {grid-template-columns:1fr;gap:0}
+  }
   .fold {border-radius:14px;background:var(--card-background-color,#fff);border:1px solid var(--line);
     margin:0 0 9px;padding:0 14px}
   .fold > summary {list-style:none;display:flex;align-items:center;gap:12px;min-height:64px;
@@ -85,6 +105,8 @@ export const designerStyles = `
 `;
 
 const symbols = {
+  previous: "M15 5l-7 7 7 7",
+  next: "M9 5l7 7-7 7",
   info: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 7v.25M11 11h1v6m-1 0h2",
   stop: "M5 5h14v14H5z",
   warning: "M12 3 2 21h20L12 3z M12 10v4m0 3v.2",
@@ -184,22 +206,23 @@ function drawInstallation(canvas, data, show, camera) {
   return { caption: missing ? `${missing} selected but unmapped` : "All mapped runs" };
 }
 
-export function paintPreview(dock, data, show, group, camera) {
+export function paintPreview(dock, data, show, group, camera, name) {
   const canvas = dock.querySelector("canvas");
   if (!canvas || !canvas.clientWidth) return;
   canvas.width = canvas.clientWidth * 2;
   canvas.height = canvas.clientHeight * 2;
   let empty, caption;
-  if (camera.full) {
+  const full = !group || camera.full;
+  if (full) {
     ({ empty, caption } = drawInstallation(canvas, data, show, camera));
   } else if (group?.bulbs.length) {
     drawSelection(canvas, group, show.brightness);
     const count = group.bulbs.length;
-    caption = `${group.name || "Selection"} · ${count} bulb${count === 1 ? "" : "s"}`;
+    caption = `${name} · ${count} bulb${count === 1 ? "" : "s"}`;
   } else {
-    empty = group ? "Choose bulbs or a native zone to start." : "Add a group to start.";
+    empty = "Choose bulbs or a native zone to start.";
   }
-  const animated = camera.full ? show.groups.some((g) => g.animation) : group?.animation;
+  const animated = full ? show.groups.some((g) => g.animation) : group.animation;
   dock.querySelector(".scene span").textContent = empty || "";
   dock.querySelector("[data-description]").textContent = caption
     ? caption + (animated ? " · Palette only" : "") : "";

@@ -225,7 +225,9 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await check("map");
   await click("New show");
   await fill("Show name", "Sample");
+  await click("+ Group");
   await click("Gable");
+  await click("Next group");
   await click("+ Group");
   await page.getByRole("combobox", { name: "Controller" }).selectOption({ label: "Secondary" });
   await page.locator('[data-fold="animation"] > summary').click();
@@ -345,6 +347,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   await click("Shows");
   await click("New show");
   await page.getByLabel("Show name").fill("Example");
+  await click("+ Group");
   await click("Second");
   const guide = page.getByText("Spacing and symmetry", { exact: true });
   const selection = page.getByLabel(/Bulbs, for example/);
@@ -451,6 +454,7 @@ async function designer(t, options = {}) {
       await page.screenshot({ path: path.join(process.env.STUDIO_SCREENSHOTS, name + ".png") });
   };
   await click("Open");
+  if (!options.overview) await click("Next group");
   return { page, button, click, fold, capture };
 }
 
@@ -475,7 +479,7 @@ test("Editing works without maps and folds retain current values", async (t) => 
   await page.getByText(/Save a map in Mapping/).waitFor();
   await click("Editing");
   // When the selected group changes and its palette, level and native settings are edited.
-  await click("Motion");
+  await click("Next group");
   assert.deepEqual(await canvas.evaluate(litColours), ["green"]);
   await fold("colours").click();
   await page.getByLabel("Relative brightness", { exact: false }).fill("128");
@@ -512,7 +516,8 @@ test("one Animation section filters effects and keeps the active native zone", a
   assert.equal(await button("Moving").isDisabled(), true);
   assert.equal(await page.getByLabel("Speed", { exact: true }).count(), 0);
   // When a user selects a different zone and explores both effect categories.
-  await click("Motion");
+  await click("Next group");
+  await fold("animation").click();
   await fold("bulbs").click();
   const zone = page.getByRole("combobox", { name: "Native zone", exact: true });
   await zone.selectOption("end");
@@ -560,9 +565,11 @@ test("individual static levels update both previews and survive selection edits"
   assert.deepEqual(await canvas.evaluate(litColours), ["red"]);
   await click("Full 3D");
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
+  await click("Previous group");
   await page.getByLabel("Master brightness").fill("120");
   assert.deepEqual(await canvas.evaluate(litColours), []);
   await page.getByLabel("Master brightness").fill("255");
+  await click("Next group");
   await click("Editing");
   await capture("individual");
   // When the selection is typed in reverse and a custom level is reset to its group default.
@@ -598,7 +605,7 @@ test("individual static levels update both previews and survive selection edits"
 test("static levels stay local when trying native effects or changing controllers", async (t) => {
   // Given a group switched from a native effect to a customised static selection.
   const { page, click, fold } = await designer(t);
-  await click("Motion");
+  await click("Next group");
   await fold("animation").click();
   await click("Static");
   await fold("bulbs").click();
@@ -649,7 +656,9 @@ test("Full 3D keeps wire addresses distinct and stays visible while scrolling", 
   await page.locator("gemstone-roofline-studio").evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await capture("sticky");
   // Then the scene stays pinned and shows both palettes, with incomplete coverage called out.
-  assert.equal((await dock.boundingBox()).y, 0);
+  assert.equal((await page.locator(".designer-head").boundingBox()).y, 0);
+  const selector = await page.locator("#show-scope").boundingBox();
+  assert.ok(selector.y + selector.height <= (await dock.boundingBox()).y);
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
   assert.doesNotMatch(await dock.innerText(), /unmapped/);
   await click("Preview information");
@@ -740,7 +749,7 @@ test("background renewal keeps typing and Stop available even when the reply is 
 test("Preview here waits for recovery and edits only reach live playback on Apply", async (t) => {
   // Given the whole show is previewed from one animated group.
   const { page, button, click, fold, capture } = await designer(t);
-  await click("Motion");
+  await click("Next group");
   await click("Full 3D");
   await click("Preview information");
   assert.match(await page.locator("#preview-info").innerText(), /both controllers/);
@@ -810,7 +819,7 @@ test("changes renew the idle limit and expiry returns to the drawing", async (t)
 test("invalid collapsed settings block playback without blocking Stop", async (t) => {
   // Given a live preview with a closed section containing an invalid setting.
   const { page, click, fold } = await designer(t);
-  await click("Motion");
+  await click("Next group");
   await click("Preview live");
   await fold("animation").click();
   const speed = page.getByLabel("Speed", { exact: true });
