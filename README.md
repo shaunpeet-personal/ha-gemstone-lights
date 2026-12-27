@@ -7,8 +7,9 @@ other. No Studio release is available in HACS.
 
 The bundled **Roofline Studio** sidebar opens **Shows** for administrators.
 Start with an empty library, discover the configured controllers and map
-individual bulbs without app zones. Mirror a roofline, space accent lights
-and save private drafts or shared shows. Use **Play** and **Stop** directly
+individual bulbs without app zones. Mirror a roofline, adjust individual
+static bulbs, or choose stationary and moving effects for native zones.
+Save private drafts or shared shows. Use **Play** and **Stop** directly
 in Studio. Schedule presets shuffle shows by default or follow a chosen
 order, with one interval for the whole preset. Dates select a season.
 People or HA automations decide when to start and stop the lights.

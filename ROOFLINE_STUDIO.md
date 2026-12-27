@@ -107,12 +107,36 @@ summarize the current settings.
 
 - **Colours & brightness** edits the RGBW palette, the group's relative
   level and the master brightness for the whole show.
-- **Animation** switches between static bulbs and a native effect.
-  **Animation settings** appears for animated groups and controls speed,
-  direction and RGBW background. Background behaviour depends on the effect.
+- **Animation** offers **Static** for fixed colours, **Stationary** for
+  effects such as Pulse and Fade, and **Moving** for effects such as Wave
+  and Chase. Selecting a native effect reveals its speed, direction and
+  RGBW background in this section. Each effect determines how it uses them.
   The HA override checkboxes for brightness and speed apply to the whole show.
 - **Zones & bulbs** selects a controller and either individual bulbs, a
   pattern or a native zone. This section opens automatically for a new show.
+
+### Individual brightness
+
+For a static group, choose the bulbs first. Under **Colours & brightness →
+Individual bulbs**, pick a bulb number and enter a level from 0 to 255.
+That level replaces the group default for this bulb. For example, leave
+the group at 100, raise a peak to 255 and set a nearby bulb to 0. The show
+master still dims all three levels together. **Use group level** removes
+the selected override.
+
+An override stays with its physical bulb when the selection is reordered.
+Mirroring the palette changes colours only. Removing a bulb or changing
+controllers clears the affected overrides. You can try a native effect
+and return to Static during the same edit. Only the active mode is saved.
+
+Native patterns use one level for the zone. The Hub2
+[custom designer](https://www.gemstonelights.com/support/architectural-design/)
+reserves the lights assigned to a pattern. The [pattern builder](https://www.gemstonelights.com/support/patterns-folders/)
+uses palette colours and animation settings. Studio can send different
+RGBW intensities in the palette, but a dimmer colour in a chase moves
+with the chase. The supported pattern format has no verified control
+for keeping a particular physical bulb dim during an effect. Use a
+separate static group outside the native zone for fixed accents.
 
 ## Architectural accents
 
@@ -284,7 +308,9 @@ marked as development until the remaining checks pass.
       power, colour and active playback, and confirm a manual recovery method.
       Start with one short static run and verify endpoints, Stop, power-off
       restoration and a second preview after applying the same content twice.
-      Check mixed native animation with relative brightness, multi-controller
+      Check individual static levels at zero, intermediate and full brightness
+      before and after master dimming. Check stationary and moving patterns
+      alongside static bulbs on separate addresses, multi-controller
       restart, the two-minute warning, extension and automatic expiry.
 - [ ] On isolated test hardware check timeout verification, early retry,
       persistent outage backoff, a partial write, external takeover, reload
@@ -343,14 +369,15 @@ independently of the HA pytest plugin. It saves synthetic maps, drafts,
 shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
-Both HA test runs passed 243 repository tests. The isolated package check
-passed 240 tests on the locked environment. The ten browser tests covered
+Both HA test runs passed 245 repository tests. The isolated package check
+passed 242 tests on the locked environment. The 13 browser tests covered
 reconnects, controller renames, zero-zone mapping, mirrored placement,
 accents, draft and show editing, preset ordering, Play and Stop, and switching
-HA users with unsaved edits. They also covered sticky previews, multiple
-controller maps, collapsed settings, live updates, ownership, timeout and
-restoration retry. Browser data and device responses were simulated.
-Studio still requires hardware testing.
+HA users with unsaved edits. They also covered the three animation modes,
+individual bulb overrides, sticky previews, multiple controller maps,
+collapsed settings, live updates, ownership, timeout and restoration retry.
+Browser data and device responses were simulated. Studio still requires
+hardware testing.
 
 For the 2026.12.3 rehearsal, use a separate Python 3.14 environment with
 `homeassistant==2026.12.3`, `home-assistant-frontend==20261125.7`,
