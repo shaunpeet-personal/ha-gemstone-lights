@@ -58,6 +58,20 @@ RUN = vol.Schema(
 MAP = vol.Schema(
     {"counts": COUNTS, "runs": vol.All([RUN], vol.Length(max=512))}, required=True
 )
+
+
+def check_bulb_levels(group):
+    """Overrides follow physical labels, never positions in a repeating palette."""
+    if "bulb_levels" not in group:
+        return group
+    if "animation" in group or "zone" in group:
+        raise vol.Invalid("Individual brightness is only available for static bulbs")
+    selected = {str(n) for n in group["bulbs"]}
+    if not selected.issuperset(group["bulb_levels"]):
+        raise vol.Invalid("Choose brightness only for bulbs in this group")
+    return group
+
+
 GROUP = vol.Schema(
     {
         "name": NAME,
@@ -66,6 +80,7 @@ GROUP = vol.Schema(
         "bulbs": vol.All([BULB], vol.Length(max=MAX_PIXELS)),
         "colors": PALETTE,
         "level": LEVEL,
+        vol.Optional("bulb_levels"): {str: LEVEL},
         vol.Optional("mirror_colors"): bool,
         vol.Optional("zone"): NAME,
         vol.Optional("animation"): vol.In(EFFECTS),
@@ -81,7 +96,7 @@ SHOW = vol.Schema(
         "brightness": LEVEL,
         "allow_brightness": bool,
         "allow_speed": bool,
-        "groups": vol.All([GROUP], vol.Length(max=128)),
+        "groups": vol.All([vol.All(GROUP, check_bulb_levels)], vol.Length(max=128)),
     },
     required=True,
 )
@@ -274,10 +289,12 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
             )
         else:
             colors = group["colors"]
+            levels = group.get("bulb_levels", {})
             by_color = {}
             for i, pixel in enumerate(pixels):
                 index = min(i, len(pixels) - 1 - i) if group.get("mirror_colors") else i
-                color = scale_color(colors[index % len(colors)], group["level"])
+                level = levels.get(str(pixel + 1), group["level"])
+                color = scale_color(colors[index % len(colors)], level)
                 by_color.setdefault(color, []).append(pixel)
             design["staticColors"].extend(
                 {"color": color, "lights": lights} for color, lights in by_color.items()

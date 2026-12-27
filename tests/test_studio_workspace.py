@@ -193,6 +193,62 @@ async def test_mirrored_palette_uses_selected_wire_order(workspace, vendor):
     await workspace("stop", token=result["session"]["token"])
 
 
+async def test_individual_bulb_levels_follow_physical_labels(workspace, vendor, hass):
+    # Given a reversed, mirrored selection with independent RGBW levels on both ends.
+    (key,) = (await workspace())["controllers"]
+    value = design(
+        key,
+        bulbs=[10, 9, 6, 4, 1],
+        colors=[0xFFFFFFFF, 255, 65280],
+        mirror_colors=True,
+        bulb_levels={"10": 0, "1": 255, "9": 64},
+    )
+    # When a private draft is shared and HA overrides the master brightness.
+    await workspace("save", section="drafts", key=SHOW, value=value, revision=0)
+    draft = (await workspace())["drafts"][SHOW]
+    await workspace("save", section="shows", key=SHOW, value=draft, revision=1)
+    await action(hass, "start_show", show_id=SHOW, brightness_pct=40)
+    # Then overrides replace the group level and leave palette order and master intact.
+    frame = vendor.writes[-1][3]["architectural"]
+    assert frame["brightness"] == 102
+    assert frame["staticColors"] == [
+        {"lights": [9], "color": 0},
+        {"lights": [8], "color": 64},
+        {"lights": [5], "color": 128 << 8},
+        {"lights": [3], "color": 128},
+        {"lights": [0], "color": 0xFFFFFFFF},
+    ]
+    await action(hass, "stop_show", show_id=SHOW)
+
+
+async def test_invalid_bulb_levels_never_reach_playback(workspace, vendor):
+    # Given a static group with bulbs 1, 3 and 4 and an exact native zone.
+    (key,) = (await workspace())["controllers"]
+    animated = design(
+        key,
+        zone="front",
+        animation="pulse",
+        bulbs=[11, 12, 13],
+        bulb_levels={"12": 10},
+    )
+    # When invalid labels, types, levels or animation overrides are submitted.
+    for levels in ({"2": 1}, {"01": 2}, {"3": True}, {"3": -1}, {"4": 256}, {"1": 1.5}):
+        await workspace(
+            "preview", value=design(key, bulb_levels=levels), error="invalid_format"
+        )
+    await workspace("preview", value=animated, error="invalid_format")
+    await workspace(
+        "save",
+        section="drafts",
+        key=SHOW,
+        value=animated,
+        revision=0,
+        error="invalid_format",
+    )
+    # Then nothing was saved or sent.
+    assert not (await workspace())["drafts"] and not vendor.writes
+
+
 async def test_panel_play_is_persistent_and_guarded(workspace, vendor, hass, freezer):
     # Given a saved show and a rotation using it.
     (key,) = (await workspace())["controllers"]
