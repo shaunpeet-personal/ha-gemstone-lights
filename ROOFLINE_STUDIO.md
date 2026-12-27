@@ -14,8 +14,8 @@ is local. No Studio release has been published. Use an isolated test instance.
 Both packages target the **same directory**. Only one HACS repository may
 manage that directory at a time. The fork retains the original config flow,
 registry keys and action namespace. Studio uses the loaded coordinators
-and their existing command locks. Retire any separate scheduler before
-enabling playback.
+and their existing command locks. Pause any other automations or schedules
+that could change the selected lights during testing.
 
 The sequence below describes the package operations tested with local archives.
 Keep this rehearsal isolated. Verify the actual HACS download and update source
@@ -40,30 +40,20 @@ with a tagged candidate before recommending the switch to users.
    or identities differ, stop and restore the complete pre-switch backup.
    Never repair a partial switch by overlaying files or editing registries.
 
-### Data compatibility
+### Existing Gemstone Lights installations
 
-Studio keeps its new library in a separate versioned HA store. The existing
-controller catalog, frontend records and previous scheduler data stay in place.
-Never remove an integration or restore a backup while a preview or restore
-is pending. Stop Studio playback and verify each controller first.
+The first Studio installation starts with an empty library, even when HA
+already has Gemstone controllers. The existing controller catalog, native
+zones and renamed entities remain available. Verify the original automation
+targets after the switch. Create Studio shows and schedules in the panel
+and use their IDs in any new HA actions.
 
-**Review previous Studio data** is optional. It reads the current admin's old
-maps and drafts plus the shared scheduler library. No copy runs on startup.
-Match each old controller ID to the correct current device, check the output
-counts and native zone membership, then review each copy before saving. Save
-shared shows first, then reopen review for schedules. Verify the displayed
-dates, member order, interval, controller selections and generated appearance.
-HA device registry IDs keep map and group references independent of light
-renames. Record the new IDs from the library for HA actions.
-
-Joined tracks are converted to fixed coordinates. Skips retain their original
-bulb numbers. Unsupported or ambiguous items stay in the old stores. This
-includes unfinished walks, phase or density rules, per-bulb overrides and
-custom effect parameters. Existing automations and temporary playback state
-are never imported. Compare old and new behavior in a test instance. Keep the
-old package, backups, configuration and trigger definitions through rollback.
-Do not cut over a household with unmatched references or required features
-that the new library cannot represent.
+Studio keeps its library in a separate versioned HA store. Maps and drafts
+belong to the signed-in admin. Shared shows and schedules are visible to all
+Studio admins. Maps and groups refer to HA device registry IDs, so renaming a
+light does not break those links. Rolling back to upstream leaves the Studio
+library on disk. Stop playback and confirm restoration on every controller
+before changing packages or restoring a backup.
 
 ## First use
 
@@ -128,15 +118,16 @@ active rotation continues across a date boundary until stopped. Repeating a
 start during playback is rejected. Stop for a different item cannot take
 ownership. A Studio admin can stop a session from the panel.
 
-Studio permits one session at a time. It refuses starts while the previous
-`gem_show_schedule` integration is loaded or a controller reports an active
-timer, playlist or unsupported mode. Before writing it checks all targets,
-the LAN payload size, current settings and restorable snapshots. It saves a
-private recovery journal first. Commands use LAN only and require readback.
+Studio permits one session at a time. It refuses starts when a controller
+reports an active timer, playlist or unsupported mode. Before writing, Studio
+checks all targets, the LAN payload size, current settings and restorable
+snapshots. It saves a private recovery journal first. Commands use LAN only
+and require readback.
 If a partial write fails, Studio attempts to restore each owned controller.
 It checks the design identity and content before advancing or restoring.
-A changed controller is left alone. A concurrent external command can still
-race a LAN write. Pause competing automations during rehearsals.
+A changed controller is left alone. Studio cannot prevent another HA automation,
+app or external scheduler from writing to the same controller. Avoid overlapping
+commands and pause competing triggers before testing.
 
 An unavailable controller stays pending. Retry after restoring connectivity,
 or wait for automatic retries with backoff. Reload or restart ends the
@@ -178,10 +169,10 @@ marked as development until the remaining checks pass.
 - [ ] With explicit approval for the candidate, verify a genuine HACS custom
       repository download and update notification. Rehearse the switch back
       to upstream and a complete backup restore in a disposable installation.
-- [ ] Review private data compatibility using synthetic examples for every
-      feature in use. Check controller identity, native zone order, automation
-      references, annual boundaries, interval and enabled state. Leave
-      unsupported legacy configurations on their original deployment.
+- [ ] Check a fresh installation and a switch from upstream with synthetic
+      controllers. Verify the empty initial library, controller identity,
+      native zone order and automation references. Save new items and verify
+      user privacy, schedule dates, annual boundaries, interval and enabled state.
 - [ ] In an agreed hardware window, pause competing writers, record initial
       power, colour and active playback, and confirm a manual recovery method.
       Start with one short static run and verify endpoints, Stop, power-off
@@ -228,10 +219,9 @@ authentication and controllers. Fresh install runs separately from the
 upstream → Studio → upstream cycle. Each stage starts a new Python process
 with real HA registries. The test compares installed files, the HACS owner,
 config and registry IDs, a renamed automation target, native zones, a saved
-local pattern, synthetic private and shared data, panel lifecycle and controller
-write history.
-It does not test a published release, remote update notifications, physical
-hardware, the legacy scheduler running concurrently, or a full backup restore.
+local pattern, frontend preferences, Studio library, panel lifecycle and
+controller write history. Published releases, remote update notifications,
+physical hardware and a full backup restore require separate checks.
 
 For the optional panel test, make Playwright and Chromium available to Node,
 then run `node --test tests/studio.test.cjs`. Set `CHROMIUM_PATH` for an existing
@@ -246,12 +236,12 @@ independently of the HA pytest plugin. It saves synthetic maps, drafts,
 shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
-Both HA test runs passed 234 repository tests. The isolated package check
-passed 231 tests on the locked environment. The three browser tests
+Both HA test runs passed 235 repository tests. The isolated package check
+passed 232 tests on the locked environment. The three browser tests
 covered reconnects, controller renames, zero-zone mapping, draft and show
-editing, manual preview, extension, rotation setup, opt-in legacy review
-and switching HA users. Browser data and
-device responses were simulated. Studio still requires hardware testing.
+editing, manual preview, extension, rotation setup and switching HA users
+with unsaved mapping edits. Browser data and device responses were simulated.
+Studio still requires hardware testing.
 
 For the 2026.12.3 rehearsal, use a separate Python 3.14 environment with
 `homeassistant==2026.12.3`, `home-assistant-frontend==20261125.7`,
@@ -261,12 +251,13 @@ Use the Bluetooth dependencies from that HA version's integration manifest.
 The repository's locked pytest environment remains on 2026.9.1.
 
 The additional 2026.12.3 regression run used a disposable copy of
-`pytest-homeassistant-custom-component` 0.13.375. That plugin pins HA
-2026.10.4. For this run, HA loaded before pytest and the plugin's import of
-the removed `_clear_logger_overwrites` helper was deferred to its unused
-logger test helper. Pytest reported one assertion-rewrite warning for an
-already imported dependency. The offline HACS rehearsal required no such
-adjustment.
+`pytest-homeassistant-custom-component` 0.13.375 with pytest 9.0.3. This
+plugin pins HA 2026.10.4, so the additional run used the newer HA,
+aiohasupervisor and SQLAlchemy versions in an isolated environment. HA
+loaded before pytest and the plugin's import of the removed
+`_clear_logger_overwrites` helper was deferred to its unused logger test
+helper. Pytest reported one assertion-rewrite warning for an already
+imported dependency. The offline HACS rehearsal required no such adjustment.
 
 All ten HACS integration checks passed locally on 2026-12-27. The HACS
 Action validation manager used the local Studio files and public GitHub
