@@ -297,6 +297,22 @@ async def test_partial_write_compensates_first_controller(
     assert not (await workspace())["session"]
 
 
+async def test_new_library_starts_empty_with_existing_zones(workspace, vendor):
+    # Given a configured controller with a native zone and no Studio library.
+    initial = await workspace()
+    (controller,) = initial["controllers"].values()
+    assert controller["native"]["front"]["bulbs"] == [11, 12, 13]
+    # When a stale client requests an unsupported operation, then reloads.
+    await workspace("review", error="invalid_format")
+    refreshed = await workspace()
+    # Then discovery is independent of the library and nothing was created or played.
+    assert refreshed == initial
+    assert refreshed["revision"] == 0 and refreshed["session"] is None
+    for section in ("maps", "drafts", "shows", "schedules"):
+        assert refreshed[section] == {}
+    assert not vendor.writes
+
+
 async def test_disk_failure_prevents_playback(
     workspace, hass, vendor, monkeypatch, tmp_path
 ):
@@ -344,6 +360,18 @@ async def test_native_limits_and_layout_drift(workspace, vendor, loaded_entry, h
     with pytest.raises(HomeAssistantError, match="outputs changed"):
         await action(hass, "start_show", show_id=SHOW)
     assert not vendor.writes
+
+
+@pytest.mark.parametrize("active", [{"timerId": "timer"}, {"playlist": {"id": "list"}}])
+async def test_preview_respects_controller_playback(workspace, vendor, active):
+    # Given a controller running its own timer or playlist.
+    (key,) = (await workspace())["controllers"]
+    vendor.states["hub"] = {"onState": True, "color": 123, **active}
+    # When an admin requests a valid preview.
+    error = await workspace("preview", value=design(key), error="studio_error")
+    # Then Studio refuses the preview without taking ownership or writing.
+    assert "timer or playlist" in error
+    assert not vendor.writes and (await workspace())["session"] is None
 
 
 async def test_schedule_eligibility_and_stop(workspace, vendor, hass, freezer):

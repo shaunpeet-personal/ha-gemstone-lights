@@ -252,3 +252,52 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   ]);
   assert.deepEqual(errors, []);
 });
+
+test("switching HA accounts clears unsaved mapping work", async (t) => {
+  // Given an empty library and one controller with no native zones.
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await installPanel(page);
+  await page.evaluate(() => {
+    window.panel = document.createElement("gemstone-roofline-studio");
+    document.body.append(window.panel);
+    window.ops = [];
+    const key = "a".repeat(32);
+    window.ha = {
+      user: { id: "first" },
+      states: {},
+      async callWS({ op }) {
+        window.ops.push(op);
+        return {
+          revision: 0,
+          shows: {},
+          drafts: {},
+          schedules: {},
+          maps: {},
+          session: null,
+          controllers: {
+            [key]: { name: "Primary", counts: [8], available: true, zones: 0, native: {} },
+          },
+        };
+      },
+    };
+    window.panel.hass = window.ha;
+  });
+  const click = (name) => page.getByRole("button", { name, exact: true }).click();
+  await page.getByText("No shows here yet").waitFor();
+  // When the first admin starts a map and switches accounts before saving.
+  await click("Mapping");
+  await click("+ Add run");
+  await page.getByLabel("Run name").fill("Private edge");
+  await page.evaluate(() => {
+    window.panel.hass = { ...window.ha, user: { id: "second" } };
+  });
+  await page.getByRole("heading", { name: "Shows", exact: true }).waitFor();
+  // Then the second admin sees an empty map and neither session issued a write.
+  await click("Mapping");
+  await page.getByText("Walk · 0 of 8 bulbs").waitFor();
+  assert.equal(await page.getByLabel("Run name").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.ops), ["load", "load"]);
+});
