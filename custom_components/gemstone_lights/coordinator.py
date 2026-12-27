@@ -52,7 +52,7 @@ from .geometry import decode_lights
 from .local_api import GemstoneLocalApi, GemstoneLocalError, GemstoneLocalTimeout
 from .playback import timer_has_no_content
 from .recovery import RecoveryPolicy
-from .state import encode_cloud_design, same_content, scale_color
+from .state import encode_cloud_design, matches_playback, same_content, scale_color
 from .storage import GemstoneStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -491,6 +491,25 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._host_override
         return None
 
+    def studio_lock(self, device_id: str):
+        """Share command serialization with Studio's multi-controller transactions."""
+        return self._device_lock(device_id)
+
+    def native_zone_pixels(self, device_id: str) -> dict[str, tuple[int, ...]]:
+        """Exclude local overrides and unconfirmed zone geometry."""
+        native = self._zone_pixels(
+            [
+                zone
+                for zone in self._zones.get(device_id, [])
+                if zone.get("confirmed") is not False
+            ]
+        )
+        return {
+            key: pixels
+            for key, pixels in self.zone_pixels(device_id).items()
+            if not key.startswith("ha:") and native.get(key) == pixels
+        }
+
     @serialized
     async def async_read_local_playback(self, device_id: str) -> dict[str, Any]:
         """Read a fresh snapshot without enabling LAN or changing transport state."""
@@ -515,6 +534,50 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return await client.async_get_state()
         except GemstoneLocalError as err:
             raise HomeAssistantError("Could not read current LAN playback") from err
+
+    @serialized
+    async def async_check_studio_layout(self, device_id, counts, *, animated):
+        """Check current hub settings under the same lock as the fresh snapshot."""
+        client = self._local.get(device_id)
+        if not isinstance(client, GemstoneLocalApi):
+            raise HomeAssistantError("A direct LAN connection is required.")
+        try:
+            settings = await client.async_get_settings()
+        except GemstoneLocalError as err:
+            raise HomeAssistantError("Cannot verify the controller outputs.") from err
+        if settings.get("pixelCount") != counts or (
+            animated and str(settings.get("firmware")) != "1.1.5"
+        ):
+            raise HomeAssistantError(
+                "Live outputs or firmware changed. Refresh before applying."
+            )
+
+    @serialized
+    async def async_studio_write(self, device_id, expected, state):
+        """Compare immediately before a LAN-only write, then verify the result."""
+        delay = LOCAL_WRITE_GAP - (monotonic() - self._last_write.get(device_id, 0))
+        if delay > 0:
+            await asyncio.sleep(delay)
+        observed = await self.async_read_local_playback(device_id)
+        if observed != expected:
+            raise HomeAssistantError(
+                "Playback changed before the write. Check the controller."
+            )
+        client = self._local[device_id]
+        try:
+            await client.async_play(state)
+        except GemstoneLocalError as err:
+            raise HomeAssistantError(
+                "Could not confirm the Studio LAN command."
+            ) from err
+        finally:
+            self._last_write[device_id] = monotonic()
+        actual = await self.async_read_local_playback(device_id)
+        if not matches_playback(actual, state):
+            raise HomeAssistantError(
+                "The controller did not confirm the requested playback."
+            )
+        self._publish_command(device_id, actual)
 
     def _local_client(
         self, device_id: str, info: dict[str, Any]

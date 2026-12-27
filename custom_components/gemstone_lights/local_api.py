@@ -89,6 +89,23 @@ class GemstoneLocalApi:
         except (KeyError, TypeError, ValueError) as err:
             raise GemstoneLocalError("Controller returned invalid settings") from err
 
+    @staticmethod
+    def encode_play(
+        currently_playing: dict[str, Any], *, null_modes: bool = True
+    ) -> str:
+        """Preflight the exact LAN payload before changing any controller."""
+        payload = {**currently_playing}
+        if null_modes:
+            for mode in _MODES:
+                payload.setdefault(mode, None)
+        body = {
+            "state": {"desired": {"currentlyPlaying": payload, "origin": LOCAL_ORIGIN}}
+        }
+        encoded = json.dumps(body)
+        if len(encoded.encode()) > LOCAL_MAX_PAYLOAD:
+            raise GemstoneLocalError("Payload exceeds the controller's 15 KiB limit")
+        return encoded
+
     async def async_play(
         self, currently_playing: dict[str, Any], *, null_modes: bool = True
     ) -> None:
@@ -99,17 +116,7 @@ class GemstoneLocalApi:
         Power changes pass ``null_modes=False`` so the hub keeps showing
         whatever it had.
         """
-        payload = {**currently_playing}
-        if null_modes:
-            for mode in _MODES:
-                payload.setdefault(mode, None)
-
-        body = {
-            "state": {"desired": {"currentlyPlaying": payload, "origin": LOCAL_ORIGIN}}
-        }
-        encoded = json.dumps(body)
-        if len(encoded.encode()) > LOCAL_MAX_PAYLOAD:
-            raise GemstoneLocalError("Payload exceeds the controller's 15 KiB limit")
+        encoded = self.encode_play(currently_playing, null_modes=null_modes)
 
         url = f"http://{self._host}/device-control/play"
         try:
