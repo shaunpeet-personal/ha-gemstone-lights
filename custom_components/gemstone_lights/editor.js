@@ -597,7 +597,7 @@ export class StudioEditor {
     const instructions = [
       "Walk the wiring in order. Record the first and last bulb of each straight run or gable. Split runs at output boundaries.",
       "Place each start point in bulb spacings. East increases X and north increases Y. Align the next run with the previous end or enter its own position.",
-      "Use the same units as the plan. Set endpoint heights and add a centre rise for a peak. Leave rise at zero for a straight slope.",
+      "Enter heights in bulb spacings. The plan shortens automatically on slopes. Use centre rise for a peak within one run, or zero for a straight slope.",
       "Rotate the map to check the joins and heights. Missing bulbs keep their wire numbers. Save to reuse these runs in the designer.",
     ];
     const geometry = (key, title, min = 0) =>
@@ -1266,8 +1266,8 @@ export class StudioEditor {
         }
         case "join": {
           const end = track(this.layout.runs[this.selected - 1]).at(-1);
-          run.x = Math.round(end.x);
-          run.y = Math.round(end.y);
+          run.x = end.x;
+          run.y = end.y;
           run.height = end.height;
           this.dirty = true;
           break;

@@ -37,16 +37,71 @@ export function bulbs(run) {
   ).filter((n) => !hidden.has(n));
 }
 
-export function track(run) {
+// Heights and wire length are in bulb spacings. Each half of a gable
+// has its own slope, even when the ridge falls between two bulbs.
+function horizontalSteps(run, intervals) {
+  // Older mirrors wrote 1 for automatic spacing. Preserve measured strides.
+  if (run.stride != null && run.stride < 1) return [run.stride, run.stride];
+  const change = run.finish - run.height;
+  const first = (change + 2 * run.peak) / intervals;
+  const last = (change - 2 * run.peak) / intervals;
+  // Keep the old plan width when the wire is too short or a gable would
+  // fold straight back over itself, hiding one side. Vertical runs are valid.
+  if (Math.max(Math.abs(first), Math.abs(last)) > 1 || (first === 1 && last === -1))
+    return [1, 1];
+  return [Math.sqrt(1 - first * first), Math.sqrt(1 - last * last)];
+}
+
+export function track(run, includePeak = false) {
   const ids = bulbs(run);
   const angle = (run.direction * Math.PI) / 4;
+  // Keep the fixed axis exact when a cardinal endpoint becomes a new start.
+  const dx = run.direction % 4 === 0 ? 0 : Math.sin(angle);
+  const dy = run.direction % 4 === 2 ? 0 : Math.cos(angle);
   const distance = Math.max(1, ids.length - 1);
-  return ids.map((n, i) => {
+  const [first, last] = horizontalSteps(run, distance);
+  const half = distance / 2;
+  const point = (n, i) => {
     const t = i / distance;
     const height = run.height + (run.finish - run.height) * t + run.peak * (1 - Math.abs(1 - 2 * t));
-    const offset = i * (run.stride ?? 1);
-    return { n, x: run.x + offset * Math.sin(angle), y: run.y + offset * Math.cos(angle), height };
-  });
+    const offset = Math.min(i, half) * first + Math.max(0, i - half) * last;
+    return { n, x: run.x + offset * dx, y: run.y + offset * dy, height };
+  };
+  const points = ids.map(point);
+  // A ridge between lamps belongs to the outline only. It has no wire address.
+  if (includePeak && run.peak && ids.length > 1 && !Number.isInteger(half))
+    points.splice(Math.ceil(half), 0, point(null, half));
+  return points;
+}
+
+function halfStepBeyond(end, neighbour) {
+  return {
+    n: null,
+    x: end.x + (end.x - neighbour.x) / 2,
+    y: end.y + (end.y - neighbour.y) / 2,
+    height: end.height + (end.height - neighbour.height) / 2,
+  };
+}
+
+function outlines(runs) {
+  const paths = runs.map((run) => track(run, true));
+  // Separate slopes can end half a spacing either side of a ridge. Only
+  // extend their strokes when both measured tips agree to rounding precision.
+  for (let i = 1; i < runs.length; i++) {
+    const a = runs[i - 1], b = runs[i];
+    if (a.controller !== b.controller || a.peak || b.peak || Math.abs(a.end - b.start) !== 1)
+      continue;
+    const left = paths[i - 1], right = paths[i];
+    if (left.length < 2 || right.length < 2 || a.finish <= a.height || b.height <= b.finish)
+      continue;
+    const tip = halfStepBeyond(left.at(-1), left.at(-2));
+    const other = halfStepBeyond(right[0], right[1]);
+    if (Math.hypot(tip.x - other.x, tip.y - other.y, tip.height - other.height) < 0.001) {
+      left.push(tip);
+      right.unshift(tip);
+    }
+  }
+  return paths;
 }
 
 // Reflect placement only. The destination retains its physical wire addresses.
@@ -117,8 +172,8 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
     top = Infinity,
     right = -Infinity,
     bottom = -Infinity;
-  const paths = runs.map((run) =>
-    track(run).map(({ x, y, height, n }) => {
+  const paths = outlines(runs).map((path) =>
+    path.map(({ x, y, height, n }) => {
       const u = plan ? x : x * c - y * s;
       const depth = x * s + y * c;
       const v = plan ? -y : -depth * 0.43 - height * 0.9;
@@ -140,7 +195,7 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
       p.x = width / 2 + (p.u - (left + right) / 2) * scale;
       p.y = height / 2 + (p.v - (top + bottom) / 2) * scale;
       ctx.lineTo(p.x, p.y);
-      dots.push({ ...p, line: i });
+      if (p.n !== null) dots.push({ ...p, line: i });
     }
     ctx.strokeStyle = selected === i ? "#92d3df" : "#46677c";
     ctx.lineWidth = 3;
@@ -156,7 +211,7 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
     ctx.fill();
   }
   if (paths[selected]) {
-    const points = paths[selected];
+    const points = paths[selected].filter((point) => point.n !== null);
     ctx.fillStyle = "#fff";
     ctx.font = "bold 20px system-ui";
     ctx.textAlign = "center";
