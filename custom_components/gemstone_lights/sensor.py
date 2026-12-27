@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
@@ -17,6 +18,7 @@ from .color_util import unpack
 from .coordinator import GemstoneCoordinator
 from .entity import GemstoneEntity, async_add_discovered_entities
 from .playback import playlist_step, timer_has_no_content
+from .studio_player import PLAYER, STUDIO_CHANGED
 
 
 async def async_setup_entry(
@@ -48,6 +50,11 @@ class GemstoneNowPlaying(GemstoneEntity, SensorEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(self._clear_transition)
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, STUDIO_CHANGED, self.async_write_ha_state
+            )
+        )
         self._update_playlist()
 
     @callback
@@ -113,7 +120,20 @@ class GemstoneNowPlaying(GemstoneEntity, SensorEntity):
         color = state.get("color")
         if isinstance(color_b := state.get("colorB"), dict):
             color = color_b.get("value")
+        player = self.hass.data[PLAYER]
+        current = player.selection()["current"]
+        device = self.registry_entry.device_id if self.registry_entry else None
+        playback = player.playback(device) if device else {"state": "idle"}
         return {
+            "studio_current_schedule_id": current,
+            "studio_current_schedule_name": (
+                player.library.data["schedules"][current]["name"] if current else None
+            ),
+            "studio_playback": playback["state"],
+            "studio_show_id": playback.get("show_id"),
+            "studio_show_name": playback.get("show_name"),
+            "studio_schedule_id": playback.get("schedule_id"),
+            "studio_schedule_name": playback.get("schedule_name"),
             "on_state": state.get("onState"),
             "design": (state.get("architectural") or {}).get("name"),
             "pattern": (state.get("pattern") or {}).get("name")

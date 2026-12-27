@@ -134,6 +134,8 @@ async def websocket_workspace(hass, connection, msg):
         try:
             if op in ("save", "delete"):
                 await player.library.change(user, msg, devices, player.session)
+                if msg["section"] == "schedules":
+                    player.changed()
             elif op in ("play", "play_current"):
                 if msg["revision"] != player.library.data["revision"]:
                     raise HomeAssistantError(

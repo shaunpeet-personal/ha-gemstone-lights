@@ -333,6 +333,9 @@ async def exercise(hass, phase, vendor):
     assert all(hass.states.get(row[0]) for row in identities.values())
     for name in (
         "read_local_playback",
+        "get_studio",
+        "start_current_schedule",
+        "stop_current_schedule",
         "start_show",
         "stop_show",
         "start_schedule",

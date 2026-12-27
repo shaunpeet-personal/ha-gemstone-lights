@@ -7,8 +7,10 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.components import websocket_api
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import Context
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
@@ -469,7 +471,7 @@ async def test_shuffle_uses_one_interval_and_no_repeat_at_boundary(
 
 
 async def test_current_preset_resolves_dates_without_starting(
-    workspace, vendor, freezer
+    workspace, vendor, freezer, hass
 ):
     # Given an undated fallback and two overlapping seasonal presets.
     freezer.move_to("2027-01-03 12:00:00")
@@ -486,6 +488,8 @@ async def test_current_preset_resolves_dates_without_starting(
     # When both seasonal presets are eligible, no arbitrary selection can play.
     assert result["selection"]["current"] is None
     assert result["selection"]["candidates"] == [SECOND, SCHEDULE]
+    with pytest.raises(HomeAssistantError, match="Multiple schedules"):
+        await action(hass, "start_current_schedule")
     await workspace(
         "play_current",
         section="schedules",
@@ -506,6 +510,128 @@ async def test_current_preset_resolves_dates_without_starting(
     assert result["session"]["key"] == SECOND and len(vendor.writes) == 1
     freezer.tick(timedelta(seconds=3))
     await workspace("stop", token=result["session"]["token"])
+
+
+async def studio_info(hass, context=None):
+    return await hass.services.async_call(
+        DOMAIN, "get_studio", {}, blocking=True, return_response=True, context=context
+    )
+
+
+async def test_admin_catalog_is_read_only_and_shared_only(
+    workspace, hass, vendor, hass_read_only_user, http
+):
+    # Given private work alongside a shared show with one controller.
+    (key,) = (await workspace())["controllers"]
+    private = {**design(key), "name": "Private draft"}
+    await workspace("save", section="drafts", key=SECOND, value=private, revision=0)
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=1)
+    http.requests.clear()
+    # When automation requests the catalog, the same action denies a non-admin.
+    info = await studio_info(hass)
+    with pytest.raises(Unauthorized):
+        await studio_info(hass, Context(user_id=hass_read_only_user.id))
+    with pytest.raises(HomeAssistantError, match="No schedule"):
+        await action(hass, "start_current_schedule")
+    # Then no raw controller data, drafts or control tokens are shared.
+    controller = er.async_get(hass).async_get_entity_id("light", DOMAIN, "hub_light")
+    assert controller and info["shows"][SHOW]["groups"][0]["controller"] == controller
+    assert info["shows"][SHOW]["allow_brightness"]
+    assert not info["schedules"] and info["current_schedule_id"] is None
+    assert info["playback"] == {"state": "idle"}
+    assert not any(
+        field in json.dumps(info)
+        for field in ("Private draft", "maps", "drafts", "claims", "token", "192.0.2.")
+    )
+    assert not http.requests and not vendor.writes
+
+
+async def test_current_actions_and_sensor_preserve_session_ownership(
+    workspace, hass, vendor, freezer
+):
+    # Given an eligible preset and another marked for manual use only.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    preset = {"name": "Accent", "minutes": 4, "shows": [SHOW]}
+    for rev, schedule_id in enumerate([SCHEDULE, SECOND], 1):
+        await workspace(
+            "save",
+            section="schedules",
+            key=schedule_id,
+            revision=rev,
+            value={**preset, "enabled": schedule_id == SCHEDULE},
+        )
+
+    def sensor():
+        entity = er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, "hub_now_playing"
+        )
+        return hass.states.get(entity).attributes
+
+    assert sensor()["studio_current_schedule_id"] == SCHEDULE
+    assert sensor()["studio_playback"] == "idle"
+    # When HA starts today's preset with an optional brightness override.
+    await action(hass, "start_current_schedule", brightness_pct=20)
+    await hass.async_block_till_done()
+    info = await studio_info(hass)
+    assert info["current_schedule_id"] == info["playback"]["schedule_id"] == SCHEDULE
+    assert info["schedules"][SCHEDULE]["order"] == "random"
+    assert info["schedules"][SCHEDULE]["minutes"] == 4
+    assert not info["schedules"][SECOND]["eligible"]
+    assert sensor()["studio_schedule_id"] == SCHEDULE
+    assert sensor()["studio_show_id"] == SHOW
+    assert vendor.writes[-1][3]["architectural"]["brightness"] == 51
+    freezer.tick(timedelta(seconds=3))
+    await action(hass, "stop_current_schedule")
+    await hass.async_block_till_done()
+    assert sensor()["studio_playback"] == "idle"
+    # Then stopping today's preset cannot interrupt a different manual rotation.
+    freezer.tick(timedelta(seconds=3))
+    other = await workspace(
+        "play", section="schedules", key=SECOND, revision=3, confirm_manual=True
+    )
+    with pytest.raises(HomeAssistantError, match="does not own"):
+        await action(hass, "stop_current_schedule")
+    assert (await studio_info(hass))["playback"]["schedule_id"] == SECOND
+    freezer.tick(timedelta(seconds=3))
+    await workspace("stop", token=other["session"]["token"])
+    assert len(vendor.writes) == 4
+
+
+async def test_date_rollover_never_replaces_or_stops_a_session(
+    workspace, vendor, hass, freezer
+):
+    # Given a schedule nearing its last effective date in HA local time.
+    freezer.move_to("2027-06-02 12:00:00")
+    (key,) = (await workspace())["controllers"]
+    today = dt_util.now().date()
+    end = dt_util.now().replace(hour=0, minute=0) + timedelta(days=1)
+    freezer.move_to(end - timedelta(seconds=30))
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        revision=1,
+        value={
+            "name": "Season",
+            "minutes": 5,
+            "shows": [SHOW],
+            "start": today.isoformat(),
+            "end": today.isoformat(),
+        },
+    )
+    await action(hass, "start_current_schedule")
+    # When the date changes before the rotation interval elapses.
+    await elapse(hass, freezer, 60)
+    info = await studio_info(hass)
+    # Then today's selection is empty and only Stop by the original ID restores it.
+    assert info["current_schedule_id"] is None
+    assert info["playback"]["schedule_id"] == SCHEDULE and len(vendor.writes) == 1
+    with pytest.raises(HomeAssistantError, match="No schedule"):
+        await action(hass, "stop_current_schedule")
+    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    assert len(vendor.writes) == 2 and vendor.writes[-1][3]["colorB"]["value"] == 255
 
 
 async def test_schedule_eligibility_and_stop(workspace, vendor, hass, freezer):

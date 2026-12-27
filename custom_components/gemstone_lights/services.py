@@ -11,7 +11,7 @@ from homeassistant.helpers import service
 
 from .catalog import checked_content
 from .const import DOMAIN
-from .studio_library import targets
+from .studio_library import descriptions, targets
 from .studio_model import KEY, LEVEL, integer
 from .studio_player import PLAYER
 
@@ -21,11 +21,31 @@ _KIND = vol.In(["pattern", "design", "zone"])
 def register_services(hass):
     """Expose catalog editing even while a controller is unavailable."""
 
-    async def run_studio(call):
-        action, kind = call.service.split("_")
-        key = call.data[f"{kind}_id"]
+    async def get_studio(call):
         player = hass.data[PLAYER]
         async with player.lock:
+            return player.overview(descriptions(targets(hass)))
+
+    service.async_register_admin_service(
+        hass, DOMAIN, "get_studio", get_studio, vol.Schema({}), SupportsResponse.ONLY
+    )
+
+    async def run_studio(call):
+        action, item = call.service.split("_", 1)
+        kind = "show" if item == "show" else "schedule"
+        player = hass.data[PLAYER]
+        async with player.lock:
+            if item == "current_schedule":
+                selection = player.selection()
+                key = selection["current"]
+                if not key:
+                    if selection["candidates"]:
+                        raise HomeAssistantError(
+                            "Multiple schedules match today. Choose a schedule by ID."
+                        )
+                    raise HomeAssistantError("No schedule matches today.")
+            else:
+                key = call.data[f"{kind}_id"]
             resolved = targets(hass)
             if action == "start":
                 options = {
@@ -48,8 +68,8 @@ def register_services(hass):
                     "Restore pending. Studio will retry when the controllers respond."
                 )
 
-    for kind in ("show", "schedule"):
-        fields = {vol.Required(f"{kind}_id"): KEY}
+    for kind in ("show", "schedule", "current_schedule"):
+        fields = {} if kind == "current_schedule" else {vol.Required(f"{kind}_id"): KEY}
         service.async_register_admin_service(
             hass, DOMAIN, f"stop_{kind}", run_studio, vol.Schema(fields)
         )

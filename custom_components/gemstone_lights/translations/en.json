@@ -173,9 +173,31 @@
         }
       }
     },
+    "get_studio": {
+      "name": "Get Studio library and playback",
+      "description": "Return shared shows, schedule presets, current matches and playback status without controlling the lights."
+    },
+    "start_current_schedule": {
+      "name": "Start current schedule",
+      "description": "Play the single matching preset for today. A dated match takes priority over undated presets.",
+      "fields": {
+        "brightness_pct": {
+          "name": "Brightness",
+          "description": "Optional master level for shows that allow a brightness override."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Optional animation speed for shows that allow a speed override."
+        }
+      }
+    },
+    "stop_current_schedule": {
+      "name": "Stop current schedule",
+      "description": "Restore playback only if today's matching preset is playing. For a schedule that spans a date change, stop it by ID."
+    },
     "start_show": {
       "name": "Start show",
-      "description": "Play a shared show until stopped by Home Assistant.",
+      "description": "Play a shared show until stopped in Studio or Home Assistant.",
       "fields": {
         "show_id": {
           "name": "Show ID",
@@ -203,7 +225,7 @@
     },
     "start_schedule": {
       "name": "Start schedule",
-      "description": "Start a shared rotation until stopped by Home Assistant.",
+      "description": "Play an eligible preset until stopped in Studio or Home Assistant.",
       "fields": {
         "schedule_id": {
           "name": "Schedule ID",

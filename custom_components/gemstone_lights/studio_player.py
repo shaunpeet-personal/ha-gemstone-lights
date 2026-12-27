@@ -8,6 +8,7 @@ from copy import deepcopy
 from uuid import uuid4
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -21,6 +22,7 @@ from .studio_model import eligible, schedule_selection
 
 _LOGGER = logging.getLogger(__name__)
 PREVIEW_SECONDS = {"identify": 90, "preview": 900}
+STUDIO_CHANGED = f"{DOMAIN}_studio_changed"
 
 
 def timestamp():
@@ -94,6 +96,7 @@ class StudioPlayer:
         self.session = await self.journal.async_load() or None
         if self.session:
             self.session["restoring"] = True
+        await self.library.load()
 
     def attach(self, entry):
         self.entries.add(entry.entry_id)
@@ -207,6 +210,73 @@ class StudioPlayer:
 
     def selection(self):
         return schedule_selection(self.library.data["schedules"], dt_util.now().date())
+
+    def changed(self):
+        """Refresh sensor metadata without polling or writing controllers."""
+        async_dispatcher_send(self.hass, STUDIO_CHANGED)
+
+    def playback(self, device=None):
+        """Expose only shared IDs and playback progress, never claims or tokens."""
+        session = self.session
+        if not session or (device is not None and device not in session["claims"]):
+            return {"state": "idle"}
+        schedule = session["kind"] == "schedule"
+        return {
+            "state": "restoring" if session["restoring"] else session["kind"],
+            "show_id": session.get("show_id"),
+            "show_name": session.get("show_name"),
+            "schedule_id": session.get("key") if schedule else None,
+            "schedule_name": session.get("name") if schedule else None,
+            "position": session["index"] + 1 if schedule else None,
+            "due": session.get("due"),
+        }
+
+    def overview(self, devices):
+        """Build an admin action response from the shared catalog only."""
+        data = self.library.data
+        selection = self.selection()
+        shows = {}
+        for key, show in data["shows"].items():
+            groups = []
+            for group in show["groups"]:
+                device = devices.get(group["controller"])
+                groups.append(
+                    {
+                        "name": group["name"],
+                        "controller": device["entity_id"] if device else None,
+                        "level": group["level"],
+                        "animation": group.get("animation"),
+                        "speed": group["speed"] if group.get("animation") else None,
+                        "bulb_count": len(group["bulbs"]),
+                    }
+                )
+            shows[key] = {
+                "name": show["name"],
+                "brightness": show["brightness"],
+                "allow_brightness": show["allow_brightness"],
+                "allow_speed": show["allow_speed"],
+                "groups": groups,
+            }
+        return {
+            "shows": shows,
+            "schedules": {
+                key: {
+                    "name": item["name"],
+                    "enabled": item.get("enabled", True),
+                    "start": item.get("start") or None,
+                    "end": item.get("end") or None,
+                    "annual": item.get("annual", False),
+                    "minutes": item["minutes"],
+                    "order": item.get("order", "ordered"),
+                    "shows": list(item["shows"]),
+                    "eligible": key in selection["eligible"],
+                }
+                for key, item in data["schedules"].items()
+            },
+            "current_schedule_id": selection["current"],
+            "candidate_schedule_ids": selection["candidates"],
+            "playback": self.playback(),
+        }
 
     async def play_saved(
         self, kind, key, options, resolved, *, user=None, advance=False, manual=False
@@ -348,6 +418,7 @@ class StudioPlayer:
             except HomeAssistantError, asyncio.CancelledError:
                 await self.restore(resolved)
                 raise
+            self.changed()
 
     async def restore(self, resolved):
         """Never overwrite a new owner. Keep unreachable targets for a later check."""
@@ -387,6 +458,7 @@ class StudioPlayer:
         except HomeAssistantError:
             self.notice = "Could not clear the restore record. Check HA storage."
             self.arm()
+        self.changed()
 
 
 PLAYER = HassKey[StudioPlayer]("gemstone_lights.studio_player")
