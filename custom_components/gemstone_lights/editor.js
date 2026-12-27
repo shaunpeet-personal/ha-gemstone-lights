@@ -1,0 +1,887 @@
+import { bulbs, draw, numbers, outputs, pack, rgb, track } from "./geometry.js";
+
+export const styles = `
+  [hidden] {display:none!important}
+  nav,.actions,.steps,.tiles,.choice,.inline {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  nav {margin:0 0 20px;gap:4px;border-bottom:1px solid var(--line)}
+  nav button {border-bottom:3px solid transparent;border-radius:0}
+  nav button[aria-current] {border-color:currentColor;color:var(--primary-text-color,#14283b)}
+  button {justify-content:center;border-radius:10px;padding:8px 12px;line-height:1.28;overflow-wrap:anywhere}
+  button:hover {text-decoration:none;background:color-mix(in srgb,currentColor 7%,transparent)}
+  button.primary {background:#087166;color:white}
+  button.remove {color:var(--error-color,#ad3834)}
+  button[aria-pressed=true] {background:#154663;color:#fff}
+  button:disabled {opacity:.5;cursor:default}
+  #workspace {overflow-wrap:anywhere}
+  .actions {margin:12px 0}
+  .actions button,.steps button {border:1px solid var(--line)}
+  .steps {flex-wrap:nowrap;margin:14px 0}
+  .steps button {padding:7px 5px;flex:auto;font-size:.88rem}
+  .paper,.tile {background:var(--card-background-color,#fff);border-radius:16px;border:1px solid var(--line);padding:16px;margin-bottom:12px}
+  .tile {margin:0;flex:1 1 230px;min-width:0}
+  .paper h2,.tile h3 {margin-bottom:6px}
+  .tile p,.help,.number {font-size:.9rem;color:var(--muted);margin:4px 0 10px}
+  .number {font: .83rem ui-monospace,monospace;user-select:all}
+  .inline {justify-content:space-between;margin-bottom:10px}
+  .inline h1 {margin:0}
+  .form {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:10px}
+  label {font-weight:520;font-size:.91rem;display:block;min-width:0;margin:9px 0}
+  input,select {display:block;background:var(--card-background-color,#fff);font:inherit;font-size:16px;
+    color:inherit;border-radius:10px;border:1px solid var(--line);width:100%;min-height:44px;
+    padding:8px;margin-top:5px;accent-color:#098575}
+  label.check {display:flex;align-items:center;gap:10px;min-height:44px;margin:0}
+  input[type=checkbox] {height:20px;width:20px;margin:0}
+  input[type=color] {padding:4px;cursor:pointer}
+  .swatch {display:flex;gap:7px;align-items:end}
+  .swatch label {flex:1;margin:4px 0}
+  .dots {display:flex;align-items:center;gap:5px;margin:4px 0 12px;flex-wrap:wrap}
+  .dots i {width:16px;height:16px;border-radius:50%;border:1px solid #7e9bab}
+  canvas {width:100%;display:block;background:linear-gradient(160deg,#10243b,#153c51);border-radius:14px}
+  .choice button {border:1px solid var(--line);max-width:100%}
+  .choice {margin:10px 0}
+  #session:not(:empty),#message:not(:empty) {display:block;padding:12px 14px;background:#12374c;color:white;border-radius:12px;margin:10px 0 14px;overflow-wrap:anywhere}
+  #message.problem:not(:empty) {background:#882c31}
+  #session:not(:empty) {position:sticky;top:8px;z-index:2;box-shadow:0 6px 14px #0002}
+  #session button {color:#fff;border:1px solid #fff6;margin-left:6px}
+  #session .urgent {color:#ffda8f}
+  @media (max-width:410px) {
+    nav button {flex:auto;padding:6px 4px;font-size:.88rem}
+    .paper,.tile {padding:13px}
+    .steps {gap:4px}
+    .actions button {flex:auto}
+  }
+`;
+
+const escape = (value) =>
+  String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+const button = (label, action, arg = "", kind = "", selected = null) =>
+  `<button type="button" class="${kind}" data-action="${action}" data-arg="${escape(arg)}"${selected === null ? "" : ` aria-pressed="${selected}"`}>${escape(label)}</button>`;
+const id = () =>
+  [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const sum = (counts) => counts.reduce((a, b) => a + b, 0);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const hint = (message) => `<p class="help">${escape(message)}</p>`;
+const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
+const tabs = ["Shows", "Mapping", "Schedules"];
+const stages = ["Walk", "Plan", "Heights", "3D"];
+const blankShow = () => ({
+  name: "",
+  brightness: 180,
+  allow_brightness: false,
+  allow_speed: false,
+  groups: [],
+});
+
+export class StudioEditor {
+  constructor(root, request) {
+    this.root = root;
+    this.request = request;
+    this.page = "Shows";
+    this.main = root.querySelector("#workspace");
+    this.status = root.querySelector("#message");
+    this.banner = root.querySelector("#session");
+    this.angle = 32;
+    this.bindings = [];
+    root.addEventListener("click", (e) => {
+      const target = e.target.closest("button[data-action]");
+      if (target) this.act(target.dataset.action, target.dataset.arg);
+    });
+    this.main.addEventListener("input", (e) => {
+      const input = e.target;
+      if (input.dataset.field === undefined) return;
+      try {
+        this.bindings[input.dataset.field](input);
+        input.setCustomValidity("");
+        if (input.validity.valid) {
+          this.paint();
+          if (input.type !== "range" && this.page === "Editor") this.edited = Date.now();
+        }
+      } catch (err) {
+        input.setCustomValidity(err.message);
+      }
+    });
+  }
+
+  connect() {
+    this.disconnect();
+    this.timer = setInterval(() => this.tick(), 1000);
+  }
+
+  disconnect() {
+    clearInterval(this.timer);
+  }
+
+  reset() {
+    this.go("Shows");
+    this.data = this.layout = this.report = this.aliases = null;
+    this.bindings = [];
+    this.drawing = null;
+    this.main.replaceChildren();
+    this.banner.replaceChildren();
+    this.root.querySelector("nav").replaceChildren();
+    this.message();
+  }
+
+  accept(data) {
+    if (this.dirty && this.data) {
+      this.data.session = data.session;
+      this.updateBanner();
+      return;
+    }
+    this.data = data;
+    this.render();
+  }
+
+  message(text = "", problem = false) {
+    this.status.textContent = text;
+    this.status.classList.toggle("problem", problem);
+    if (text) this.status.scrollIntoView({ block: "nearest" });
+  }
+
+  async tick() {
+    const session = this.data?.session;
+    if (!this.data || this.busy || document.hidden) return;
+    if (session) this.countdown();
+    const now = Date.now();
+    if (
+      session?.kind === "preview" &&
+      session.mine &&
+      !session.restoring &&
+      this.edited > (session.due - 900) * 1000 &&
+      now - this.edited < 30000 &&
+      now > (session.due - 880) * 1000
+    ) {
+      this.edited = 0;
+      await this.act("extend");
+      return;
+    }
+    if (!this.pollAfter) this.pollAfter = now + 10000;
+    const overdue = session?.due && session.due <= now / 1000;
+    if (now >= this.pollAfter || (overdue && now >= (this.retryAfter || 0))) {
+      this.retryAfter = now + 5000;
+      this.pollAfter = now + 10000;
+      await this.act("sync");
+    }
+  }
+
+  countdown() {
+    const node = this.banner.querySelector("span");
+    if (!node) return;
+    const session = this.data.session;
+    const left = Math.max(0, Math.ceil(session.due - Date.now() / 1000));
+    const warning = session.kind === "preview" && left <= 120;
+    node.classList.toggle("urgent", warning);
+    node.textContent = left
+      ? `${warning ? "Preview ending in " : ""}${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+      : "Checking playback…";
+  }
+
+  updateBanner() {
+    const session = this.data.session;
+    if (!session) {
+      this.banner.replaceChildren();
+      return;
+    }
+    const label = {
+      identify: "Identifying",
+      preview: "Live preview",
+      show: "HA show",
+      schedule: "HA rotation",
+    }[session.kind];
+    const manual = ["preview", "identify"].includes(session.kind);
+    this.banner.innerHTML = session.restoring
+      ? `Restoration pending. ${button("Retry", "stop")}`
+      : `<strong>${label}</strong> ${session.due ? '<span role="timer"></span>' : ""}
+      ${manual && session.mine ? button("Extend", "extend") : ""}${button("Stop", "stop")}`;
+    this.countdown();
+  }
+
+  field(title, value, accept, type = "text", options = {}) {
+    const index =
+      this.bindings.push((input) => {
+        const v =
+          type === "checkbox"
+            ? input.checked
+            : ["number", "range"].includes(type)
+              ? input.valueAsNumber
+              : input.value;
+        if (typeof v === "number" && !(options.decimal ? Number.isFinite(v) : Number.isInteger(v)))
+          throw Error("Check this number.");
+        accept(v);
+        if (!options.view) this.dirty = true;
+      }) - 1;
+    const attr = `data-field="${index}"`;
+    if (type === "select")
+      return `<label>${escape(title)}<select ${attr}>${options.items
+        .map(
+          ([key, name]) =>
+            `<option value="${escape(key)}" ${String(value) === String(key) ? "selected" : ""}>${escape(name)}</option>`,
+        )
+        .join("")}</select></label>`;
+    if (type === "checkbox")
+      return `<label class="check"><input ${attr} type="checkbox" ${value ? "checked" : ""}>${escape(title)}</label>`;
+    const limits = ["number", "range"].includes(type)
+      ? `min="${options.min ?? 0}" max="${options.max ?? 255}" step="${options.decimal ? "any" : 1}" required`
+      : "";
+    return `<label>${escape(title)}<input ${attr} type="${type}" value="${escape(value)}" ${limits} maxlength="${options.length ?? 80}"></label>`;
+  }
+
+  bind(object, key, label, type = "text", options = {}) {
+    return this.field(
+      label,
+      object[key],
+      (value) => {
+        object[key] = key === "direction" ? Number(value) : value;
+      },
+      type,
+      options,
+    );
+  }
+
+  render() {
+    this.bindings = [];
+    this.drawing = null;
+    const where = this.page === "Editor" ? "Shows" : this.page === "Rotation" ? "Schedules" : this.page;
+    this.root.querySelector("nav").innerHTML = tabs
+      .map(
+        (tab) =>
+          `<button data-action="nav" data-arg="${tab}" ${where === tab ? 'aria-current="page"' : ""}>${tab}</button>`,
+      )
+      .join("");
+    this.root.querySelector(".library").hidden =
+      this.page !== "Shows" || Object.keys(this.data.shows).length > 0;
+    this.root.querySelector("footer").hidden = !["Mapping", "Shows"].includes(this.page);
+    this.main.innerHTML =
+      this.page === "Editor"
+        ? this.editor()
+        : this.page === "Mapping"
+          ? this.mapper()
+          : this.page === "Rotation"
+            ? this.rotation()
+            : this.page === "Import"
+              ? this.importView()
+              : this.library();
+    this.updateBanner();
+    this.paint();
+  }
+
+  library() {
+    const schedules = this.page === "Schedules";
+    const card = (section, key, item) => `<div class="tile">
+        ${
+          section === "schedules"
+            ? ""
+            : `<div class="dots">${item.groups
+                .flatMap((g) => g.colors)
+                .slice(0, 16)
+                .map((color) => `<i style="background:${rgb(color)}"></i>`)
+                .join("")}</div>`
+        }
+        <h3>${escape(item.name)}</h3>
+        ${hint(
+          section === "schedules"
+            ? `${item.shows.length} shows · every ${item.minutes} min`
+            : `${item.groups.length} groups · ${new Set(item.groups.map((g) => g.controller)).size} controllers`,
+        )}
+        ${section === "drafts" ? "" : `<div class="number">${escape(key)}</div>`}
+        ${actions(button("Open", section, key), button("Delete", "delete", section + "/" + key, "remove"))}</div>`;
+    const tiles = (section) =>
+      `<div class="tiles">${Object.entries(this.data[section])
+        .map(([k, item]) => card(section, k, item))
+        .join("")}</div>`;
+    return `<div class="inline"><h1>${this.page}</h1>${button(schedules ? "New schedule" : "New show", schedules ? "schedules" : "shows", "", "primary")}</div>
+      ${
+        schedules
+          ? hint(
+              "Use start_schedule and stop_schedule in a Home Assistant automation. Copy the ID below the schedule name. Saving a rotation leaves the lights unchanged.",
+            ) + tiles("schedules")
+          : (Object.keys(this.data.shows).length
+              ? hint("Shared shows · Use the ID with start_show and stop_show in Home Assistant.")
+              : "") +
+            tiles("shows") +
+            (Object.keys(this.data.drafts).length
+              ? '<div class="heading"><h2>Private drafts</h2></div>' + tiles("drafts")
+              : "")
+      }`;
+  }
+
+  importView() {
+    const choices = [
+      ["", "Choose a controller"],
+      ...Object.entries(this.data.controllers).map(([key, d]) => [key, d.name]),
+    ];
+    return `<h1>Review previous data</h1>
+      ${hint("Match previous controller IDs to the correct hardware. Check outputs and zone identities carefully. Originals stay in place.")}
+      ${this.report.aliases
+        .map((name) =>
+          this.field(
+            name,
+            this.aliases.get(name) || "",
+            (v) => {
+              if (v) this.aliases.set(name, v);
+              else this.aliases.delete(name);
+              this.main.querySelectorAll("[data-action=copy]").forEach((b) => (b.disabled = true));
+            },
+            "select",
+            { items: choices, view: true },
+          ),
+        )
+        .join("")}
+      ${actions(button("Check matches", "review", "again", "primary"), button("Close", "nav", "Shows"))}
+      ${hint("Review each copy and save it separately. Share shows before copying schedules. Map joins become fixed coordinates. Unfinished walks, automation rules and unsupported options stay in their original stores.")}
+      ${this.report.walks ? hint(`Unfinished walk records retained: ${this.report.walks}`) : ""}
+      ${
+        this.report.items.length
+          ? this.report.items
+              .map(
+                (row, i) => `<div class="tile"><h3>${escape(row.name)}</h3>
+        ${hint(row.section)}${row.reason ? hint(row.reason) : button("Review copy", "copy", i)}</div>`,
+              )
+              .join("")
+          : hint("No previous maps, drafts, shows or schedules found.")
+      }`;
+  }
+
+  rotation() {
+    const item = this.item;
+    item.enabled ??= true;
+    item.annual ??= false;
+    item.start ??= "";
+    item.end ??= "";
+    return `<h1>Schedule</h1><div class="paper">
+      ${this.bind(item, "name", "Schedule name")}
+      ${this.bind(item, "minutes", "Minutes per show", "number", { min: 1, max: 1440 })}
+      ${this.bind(item, "enabled", "Allow HA to start this schedule", "checkbox")}
+      ${hint("Optional dates limit when HA may start a rotation. HA still decides when to stop.")}
+      <div class="form">${this.bind(item, "start", "Start date", "date")}${this.bind(item, "end", "End date", "date")}</div>
+      ${this.bind(item, "annual", "Repeat date range annually", "checkbox")}
+      ${hint("Shows repeat in this order until Home Assistant stops the schedule. Choose shows using the same controllers.")}
+      ${item.shows
+        .map(
+          (
+            key,
+            i,
+          ) => `<div class="inline"><b>${i + 1}. ${escape(this.data.shows[key]?.name ?? "Missing show")}</b>
+        ${button("Remove", "removeMember", i)}</div>`,
+        )
+        .join("")}
+      <h2>Add a show</h2>${Object.keys(this.data.shows).length ? actions(...Object.entries(this.data.shows).map(([key, s]) => button("+ " + s.name, "member", key))) : hint("Save a shared show first.")}
+      </div>${actions(button("Save schedule", "save", "schedules", "primary"), button("Cancel", "nav", "Schedules"))}`;
+  }
+
+  diagram(runs, plan = false, index = -1, groups = []) {
+    this.drawing = { runs, plan, index, groups };
+    return `<canvas width="760" height="340" aria-label="${plan ? "Plan" : "3D"} bulb layout"></canvas>
+      ${
+        plan
+          ? ""
+          : this.field(
+              "Rotate view",
+              this.angle,
+              (v) => {
+                this.angle = v;
+              },
+              "range",
+              { max: 360, view: true },
+            )
+      }`;
+  }
+
+  paint() {
+    const canvas = this.main.querySelector("canvas");
+    if (!canvas || !this.drawing) return;
+    const { runs, plan, index, groups } = this.drawing;
+    draw(canvas, runs, this.angle, plan, index, groups, this.item?.brightness);
+  }
+
+  devicePicker(key, change) {
+    return this.field("Controller", key, change, "select", {
+      items: Object.entries(this.data.controllers).map(([id, d]) => [id, d.name]),
+      view: true,
+    });
+  }
+
+  openMap(key) {
+    this.device = key;
+    const d = this.data.controllers[key];
+    this.layout = structuredClone(this.data.maps[key] || { counts: d?.counts || [], runs: [] });
+    this.stage = 0;
+    this.selected = 0;
+  }
+
+  mapper() {
+    const device = this.data.controllers[this.device];
+    if (!Object.keys(this.data.controllers).length) return hint("Add a controller to start mapping.");
+    const picker = this.devicePicker(this.device, (key) => this.act("mapDevice", key));
+    if (!device || !device.counts.length)
+      return picker + hint("Output counts are unavailable. Check the controller settings and refresh.");
+    if (!same(device.counts, this.layout.counts))
+      return (
+        picker +
+        hint(
+          "Outputs changed. Your saved map has been preserved. Check the controller before remapping.",
+        ) +
+        button("Start replacement map", "resetMap")
+      );
+    const runs = this.layout.runs,
+      run = runs[this.selected],
+      step = this.stage;
+    const count = sum(device.counts);
+    const available = new Set(runs.flatMap(bulbs)).size;
+    const instructions = [
+      "Walk the wiring in order. Record the first and last bulb of each straight run or gable. Split runs at output boundaries.",
+      "Place each start point in bulb spacings. East increases X and north increases Y. Align the next run with the previous end or enter its own position.",
+      "Use the same units as the plan. Set endpoint heights and add a centre rise for a peak. Leave rise at zero for a straight slope.",
+      "Rotate the map to check the joins and heights. Missing bulbs keep their wire numbers. Save to reuse these runs in the designer.",
+    ];
+    const geometry = (key, title, min = 0) =>
+      this.bind(run, key, title, "number", { min, max: 65536, decimal: true });
+    const steps = stages.map((name, i) => button(name, "stage", i, "", i === step)).join("");
+    return `<h1>Mapping</h1>${picker}
+      ${hint(
+        outputs(device.counts)
+          .map((r) => `Output ${r.index} · ${r.start}–${r.end}`)
+          .join("   /   "),
+      )}
+      <div class="steps">${steps}</div><div class="paper">
+      <h2>${stages[step]} · ${available} of ${count} bulbs</h2>${hint(instructions[step])}
+      ${runs.length ? `<div class="choice">${runs.map((r, i) => button(r.name || `Run ${i + 1}`, "select", i, "", i === this.selected)).join("")}</div>` : ""}
+      ${run && step !== 0 ? this.diagram(runs, step === 1, this.selected) : ""}
+      ${
+        run && step === 0
+          ? `${this.bind(run, "name", "Run name")}
+        <div class="form">${this.bind(run, "start", "First bulb", "number", { min: 1, max: count })}
+        ${this.bind(run, "end", "Last bulb", "number", { min: 1, max: count })}</div>
+        ${this.field(
+          "Skip bulbs (optional)",
+          run.skip.join(", "),
+          (v) => {
+            run.skip = numbers(v, count);
+          },
+          "text",
+          { length: 10000 },
+        )}
+        ${hint("Identify lights the start cyan and the end amber for up to 90 seconds. Stop to restore.")}
+        ${actions(button("Identify endpoints", "identify"), button("Remove run", "removeRun", "", "remove"))}`
+          : ""
+      }
+      ${
+        run && step === 1
+          ? `<div class="form">${geometry("x", "Start X", -65536)}${geometry("y", "Start Y", -65536)}</div>
+        ${this.bind(run, "direction", "Direction", "select", { items: ["North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"].map((n, i) => [i, n]) })}
+        ${this.selected ? button("Join previous end", "join") : ""}`
+          : ""
+      }
+      ${run && step === 2 ? `<div class="form">${geometry("height", "Start height")}${geometry("finish", "End height")}${geometry("peak", "Centre rise")}</div>` : ""}
+      ${step === 0 ? actions(button("+ Add run", "addRun", "", "primary")) : ""}
+      </div>${actions(button("Save map", "save", "maps"), step < 3 ? button("Next · " + stages[step + 1], "stage", step + 1, "primary") : button("New show", "shows", "", "primary"))}`;
+  }
+
+  newGroup(key) {
+    const d = this.data.controllers[key];
+    return {
+      name: `Group ${this.item.groups.length + 1}`,
+      controller: key,
+      counts: d.counts,
+      bulbs: [],
+      colors: [0x56b6ff],
+      level: 255,
+      speed: 128,
+      reverse: false,
+    };
+  }
+
+  editor() {
+    const show = this.item,
+      group = show.groups[this.selected];
+    const d = this.data.controllers[group?.controller];
+    const count = sum(d?.counts ?? []);
+    const map = this.data.maps[group?.controller];
+    const mapped = map && same(map.counts, d?.counts) && map.runs.length;
+    const controls = `<div class="paper">${this.bind(show, "name", "Show name")}
+      ${this.bind(show, "brightness", "Master brightness · 0–255", "number")}
+      ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
+      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}</div>`;
+    const groups = `<div class="inline"><h2>Groups</h2>${button("+ Group", "addGroup")}</div>
+      <div class="choice">${show.groups.map((g, i) => button(g.name || `Group ${i + 1}`, "select", i, "", i === this.selected)).join("")}</div>`;
+    const save = actions(
+      button("Save draft", "save", "drafts"),
+      button("Share show", "save", "shows", "primary"),
+      button("Cancel", "nav", "Shows"),
+    );
+    let content = "";
+    if (group) {
+      const animation = group.animation;
+      const native = Object.entries(d?.native ?? {});
+      const picker = this.devicePicker(group.controller, (key) => this.act("groupDevice", key));
+      const animationOk = d?.firmware === "1.1.5" && native.length;
+      const matches = same(group.counts, d?.counts);
+      const preview = mapped
+        ? this.diagram(
+            map.runs,
+            false,
+            -1,
+            show.groups.filter((g) => g.controller === group.controller),
+          ) + hint("Mapped bulbs · Palette preview only. Use Apply & restart to check actual motion.")
+        : "";
+      const palette = group.colors
+        .map(
+          (color, i) => `<div class="swatch">
+        ${this.field(
+          `Colour ${i + 1}`,
+          rgb(color & 0xffffff),
+          (hex) => {
+            group.colors[i] = pack(hex, group.colors[i] >>> 24);
+          },
+          "color",
+        )}
+        ${this.field(
+          "White",
+          color >>> 24,
+          (v) => {
+            group.colors[i] = pack(rgb(group.colors[i] & 0xffffff), v);
+          },
+          "number",
+        )}
+        ${group.colors.length > 1 ? button("Remove", "removeColor", i) : ""}</div>`,
+        )
+        .join("");
+      content = `<div class="paper">${this.bind(group, "name", "Group name")}${picker}
+        ${
+          matches && count
+            ? `${hint(`${count} bulbs · ${native.length} native zones`)}${preview}
+        <div class="choice">${button("Static", "mode", "static", "", !animation)}
+          ${animationOk ? button("Animated", "mode", "animated", "", !!animation) : ""}</div>
+        ${
+          animation
+            ? `${hint("A controller supports up to four animated native zones.")}
+          ${this.field("Native zone", group.zone, (id) => this.act("zone", id), "select", {
+            items: native.map(([key, z]) => [key, z.name]),
+          })}
+          ${this.bind(group, "animation", "Effect", "select", { items: this.data.effects.map((e) => [e, e.replaceAll("_", " ")]) })}
+          ${this.bind(group, "speed", "Speed", "number")}${this.bind(group, "reverse", "Reverse direction", "checkbox")}`
+            : `${!animationOk ? hint("Animations need native zones on Hub2 firmware 1.1.5. Static groups work without zones.") : ""}
+          ${mapped ? actions(...map.runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
+          ${this.field(
+            "Bulbs, for example 1–5, 8, 12",
+            group.bulbs.join(", "),
+            (v) => {
+              group.bulbs = numbers(v, count);
+            },
+            "text",
+            { length: 400000 },
+          )}`
+        }
+        ${this.bind(group, "level", "Relative brightness · 0–255", "number")}${palette}
+        ${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}`
+            : hint("Controller or outputs changed. Remove this group or choose a new controller.")
+        }
+        ${actions(button("Remove group", "removeGroup", "", "remove"))}</div>`;
+    }
+    return `<h1>Show designer</h1>${controls}${groups}${content}${save}
+      ${hint("Apply & restart replaces playback on every selected controller. Edits stay here until you apply. Preview restores after 15 minutes unless extended.")}
+      ${actions(button("Apply & restart", "preview", "", "primary"))}`;
+  }
+
+  leave() {
+    return !this.dirty || window.confirm("Discard unsaved changes?");
+  }
+
+  go(page) {
+    this.page = page;
+    this.dirty = false;
+    this.selected = 0;
+    this.item = null;
+    this.saved = {};
+    this.importKey = null;
+    if (page === "Mapping") this.openMap(Object.keys(this.data.controllers)[0]);
+    this.root.host.scrollTop = 0;
+  }
+
+  async command(payload) {
+    this.busy = true;
+    this.main.inert = true;
+    try {
+      const result = await this.request(payload);
+      if (["save", "delete", "load"].includes(payload.op)) this.data = result;
+      else {
+        this.data.session = result.session;
+        this.data.notice = result.notice;
+      }
+      this.updateBanner();
+      if (result.notice) this.message(result.notice);
+    } catch (error) {
+      if (payload.op !== "load") {
+        try {
+          this.data.session = (await this.request({ op: "load" })).session;
+          this.updateBanner();
+        } catch {
+          /* Preserve the last known session until reconnect. */
+        }
+      }
+      throw error;
+    } finally {
+      this.main.inert = false;
+      this.busy = false;
+    }
+  }
+
+  async act(action, arg) {
+    if (this.busy) return;
+    const session = this.data?.session;
+    const group = this.item?.groups?.[this.selected];
+    const run = this.layout?.runs[this.selected];
+    const other = ["stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun"];
+    if (!other.includes(action)) {
+      const invalid = this.main.querySelector(":invalid");
+      if (invalid) {
+        invalid.reportValidity();
+        return;
+      }
+    }
+    if (action !== "sync") this.message();
+    try {
+      switch (action) {
+        case "review": {
+          if (!this.leave()) return;
+          if (arg !== "again") this.aliases = new Map();
+          this.busy = true;
+          try {
+            this.report = await this.request({ op: "review", value: Object.fromEntries(this.aliases) });
+          } finally {
+            this.busy = false;
+          }
+          this.go("Import");
+          break;
+        }
+        case "copy": {
+          const row = this.report.items[Number(arg)];
+          if (this.data[row.section][row.key]) throw Error("An item with this identity already exists.");
+          this.go(
+            { maps: "Mapping", schedules: "Rotation", drafts: "Editor", shows: "Editor" }[row.section],
+          );
+          this.importKey = { [row.section]: row.key };
+          if (row.section === "maps") {
+            this.openMap(row.key);
+            this.layout = structuredClone(row.value);
+          } else this.item = structuredClone(row.value);
+          this.dirty = true;
+          this.message(
+            "Review the copy, then save it here. The original stays in its previous library.",
+          );
+          break;
+        }
+        case "sync": {
+          const latest = await this.request({ op: "status" });
+          if (session !== this.data.session || this.busy || same(latest.session, session)) return;
+          this.data.session = latest.session;
+          this.updateBanner();
+          if (session && !latest.session) this.message(latest.notice || "Session ended.");
+          return;
+        }
+        case "refresh":
+          if (!this.leave()) return;
+          await this.command({ op: "load" });
+          this.go(this.page);
+          break;
+        case "nav":
+          if (!this.leave()) return;
+          this.go(arg);
+          break;
+        case "shows":
+        case "drafts":
+        case "schedules": {
+          if (!this.leave()) return;
+          this.go(action === "schedules" ? "Rotation" : "Editor");
+          if (arg) {
+            this.saved[action] = arg;
+            this.item = structuredClone(this.data[action][arg]);
+          } else if (action === "schedules") this.item = { name: "", minutes: 15, shows: [] };
+          else {
+            this.item = blankShow();
+            const key = Object.keys(this.data.controllers)[0];
+            if (key) this.item.groups.push(this.newGroup(key));
+          }
+          break;
+        }
+        case "delete": {
+          const [section, key] = arg.split("/");
+          if (!window.confirm(`Delete “${this.data[section][key].name}”?`)) return;
+          await this.command({ op: "delete", section, key, revision: this.data.revision });
+          break;
+        }
+        case "save": {
+          const key = arg === "maps" ? this.device : this.saved[arg] || this.importKey?.[arg] || id();
+          const value = arg === "maps" ? this.layout : this.item;
+          if (
+            arg === "shows" &&
+            this.saved.shows &&
+            !window.confirm("Replace this shared show in every schedule?")
+          )
+            return;
+          await this.command({ op: "save", section: arg, key, value, revision: this.data.revision });
+          this.dirty = false;
+          if (arg === "maps") this.openMapAfterSave();
+          else if (arg === "drafts") this.saved.drafts = key;
+          else this.go(arg === "shows" ? "Shows" : "Schedules");
+          this.message(
+            {
+              maps: "Map saved.",
+              drafts: "Private draft saved.",
+              shows: "Shared show saved.",
+              schedules: "Schedule saved.",
+            }[arg],
+          );
+          break;
+        }
+        case "stage":
+          this.stage = Number(arg);
+          break;
+        case "select":
+          this.selected = Number(arg);
+          break;
+        case "mapDevice":
+          if (this.leave()) {
+            this.openMap(arg);
+            this.dirty = false;
+          }
+          break;
+        case "resetMap":
+          this.layout = { counts: this.data.controllers[this.device].counts, runs: [] };
+          this.stage = this.selected = 0;
+          this.dirty = true;
+          break;
+        case "addRun": {
+          const runs = this.layout.runs;
+          const used = new Set(runs.flatMap(bulbs));
+          let start = 1;
+          while (used.has(start)) start++;
+          if (start > sum(this.layout.counts)) throw Error("All outputs have been mapped.");
+          this.selected = runs.length;
+          runs.push({
+            name: `Run ${runs.length + 1}`,
+            start,
+            end: start,
+            skip: [],
+            x: 0,
+            y: 0,
+            direction: 2,
+            height: 0,
+            finish: 0,
+            peak: 0,
+          });
+          this.dirty = true;
+          break;
+        }
+        case "join": {
+          const end = track(this.layout.runs[this.selected - 1]).at(-1);
+          run.x = Math.round(end.x);
+          run.y = Math.round(end.y);
+          run.height = end.height;
+          this.dirty = true;
+          break;
+        }
+        case "removeRun":
+        case "removeGroup":
+          (action === "removeRun" ? this.layout.runs : this.item.groups).splice(this.selected, 1);
+          this.selected = 0;
+          this.dirty = true;
+          break;
+        case "member":
+          this.item.shows.push(arg);
+          this.dirty = true;
+          break;
+        case "removeMember":
+          this.item.shows.splice(Number(arg), 1);
+          this.dirty = true;
+          break;
+        case "addGroup": {
+          const key = Object.keys(this.data.controllers)[0];
+          if (!key) throw Error("Add a controller before creating a group.");
+          this.selected = this.item.groups.push(this.newGroup(key)) - 1;
+          this.dirty = true;
+          break;
+        }
+        case "fromRun": {
+          const source = this.data.maps[group.controller].runs[Number(arg)];
+          group.bulbs = bulbs(source);
+          group.name = source.name;
+          this.dirty = true;
+          break;
+        }
+        case "groupDevice":
+          Object.assign(group, {
+            controller: arg,
+            counts: this.data.controllers[arg].counts,
+            bulbs: [],
+          });
+          delete group.zone;
+          delete group.animation;
+          this.dirty = true;
+          break;
+        case "mode":
+        case "zone": {
+          const native = this.data.controllers[group.controller].native;
+          if (action === "mode" && arg === "static") {
+            delete group.zone;
+            delete group.animation;
+          } else {
+            group.zone = action === "zone" ? arg : Object.keys(native)[0];
+            group.bulbs = [...native[group.zone].bulbs];
+            group.animation ||= "wave";
+          }
+          this.dirty = true;
+          break;
+        }
+        case "addColor":
+          group.colors.push(0xffffff);
+          this.dirty = true;
+          break;
+        case "removeColor":
+          group.colors.splice(Number(arg), 1);
+          this.dirty = true;
+          break;
+        case "identify":
+        case "preview": {
+          if (session && (!session.mine || session.kind !== action || session.restoring))
+            throw Error("Stop the current session first.");
+          const value =
+            action === "preview"
+              ? this.item
+              : { controller: this.device, counts: this.layout.counts, start: run.start, end: run.end };
+          this.edited = 0;
+          await this.command({ op: action, value, ...(session ? { token: session.token } : {}) });
+          return;
+        }
+        case "stop":
+        case "extend":
+          if (
+            action === "stop" &&
+            !session.mine &&
+            !window.confirm("Stop the active Studio session and restore its controllers?")
+          )
+            return;
+          await this.command({ op: action, token: session.token });
+          return;
+        default:
+          return;
+      }
+      this.render();
+    } catch (err) {
+      if (action === "refresh") {
+        this.root.querySelector("section").textContent =
+          "Couldn’t load controllers. Check your connection and refresh.";
+      }
+      this.message(err.message || "Studio could not complete that action. Refresh and try again.", true);
+    }
+  }
+
+  openMapAfterSave() {
+    this.layout = structuredClone(this.data.maps[this.device]);
+  }
+}

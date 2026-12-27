@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Gemstone Lights",
+        "title": "Roofline Studio for Gemstone Lights",
         "menu_options": {
           "local": "Local controller (no account or internet)",
           "cloud": "Import from a Gemstone account",

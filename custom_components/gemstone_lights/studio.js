@@ -1,0 +1,223 @@
+// Served directly by Home Assistant. No remote imports or dashboard resources.
+import { StudioEditor, styles } from "./editor.js";
+const layout = document.createElement("template");
+layout.innerHTML = `
+  <style>
+    :host {
+      display:block; height:100%; overflow:auto; color:var(--primary-text-color,#192537);
+      background:var(--primary-background-color,#f4f6fa); font: 1rem/1.5 var(--primary-font-family,system-ui);
+      --muted:var(--secondary-text-color,#526277); --line:var(--divider-color,#dce4ed);
+    }
+    * {box-sizing:border-box}
+    header,.heading,.row,.status,a,button {display:flex;align-items:center}
+    header {gap:8px;min-height:58px;padding:4px 16px;background:var(--card-background-color,#fff);
+      border-bottom:1px solid var(--line);font-size:1.12rem;font-weight:600}
+    ha-menu-button {margin-left:-8px}
+    main {max-width:840px;margin:auto;padding:clamp(16px,4vw,34px);padding-bottom:calc(32px + env(safe-area-inset-bottom))}
+    h1,h2,h3,p {margin:0}
+    h1 {font-size:clamp(1.9rem,5vw,2.4rem);line-height:1.25;letter-spacing:-.035em;margin-bottom:20px}
+    h2 {font-size:1.2rem;line-height:1.35}
+    h3 {font-size:1rem;overflow-wrap:anywhere}
+    .library {overflow:hidden;border-radius:20px;color:white;background:#112941;
+      background-image:linear-gradient(135deg,#11263c 15%,#183e53 85%);padding:26px 24px 0}
+    .library h2 {font-size:1.45rem;letter-spacing:-.02em}
+    .library p {max-width:48ch;color:#d2e5ee;font-size:.96rem;margin-top:6px}
+    svg {display:block;width:calc(100% + 48px);margin:4px -24px 0;height:clamp(110px,22vw,162px)}
+    .heading {justify-content:space-between;margin:24px 0 8px;gap:12px}
+    button,a {min-height:44px;gap:7px;font:inherit;font-weight:550;font-size:.94rem;
+      color:var(--primary-color,#00697b);text-decoration:none;cursor:pointer;padding:0 6px}
+    button {background:none;border:0}
+    button:disabled {opacity:.65}
+    a {width:fit-content;margin:10px auto}
+    button:hover,a:hover {text-decoration:underline}
+    ha-icon {--mdc-icon-size:21px;flex:none}
+    section {border:1px solid var(--line);background:var(--card-background-color,#fff);border-radius:16px}
+    .row {padding:16px;gap:12px}
+    .row + .row {border-top:1px solid var(--line)}
+    .row > ha-icon {--mdc-icon-size:25px;color:var(--muted)}
+    .detail {flex:1;min-width:0}
+    .detail p,.status,.notice {color:var(--muted);font-size:.89rem}
+    .status {gap:6px;flex:none}
+    .status::before {content:"";width:8px;height:8px;border-radius:50%;background:#d68a25}
+    .online::before {background:#22a779}
+    .notice {padding:18px}
+    @media (max-width:420px) {
+      .row {padding:14px;gap:9px}.row > ha-icon {display:none}
+      .library {padding:21px 18px 0}svg {width:calc(100% + 36px);margin:4px -18px 0}
+    }
+    @media (max-width:340px) {.row {align-items:start;flex-direction:column}}
+    ${styles}
+  </style>
+  <header><ha-menu-button></ha-menu-button>Roofline Studio</header>
+  <main>
+    <nav aria-label="Studio"></nav>
+    <aside id="session"></aside>
+    <p id="message" role="status"></p>
+    <div id="workspace"></div>
+    <div class="library" hidden>
+      <h2>No shows here yet</h2>
+      <p>Map your first run or start a show with bulb numbers. Save private drafts until you’re ready to share.</p>
+      <svg aria-hidden="true" viewBox="0 0 640 160" preserveAspectRatio="xMidYMax slice">
+        <defs>
+          <linearGradient id="dusk" gradientUnits="userSpaceOnUse" x2="0" y2="160">
+            <stop stop-color="#64dbc9" stop-opacity="0"/><stop offset="1" stop-color="#64dbc9" stop-opacity=".26"/>
+          </linearGradient>
+          <path id="roof" d="M-14 133 H90 L200 58 L310 133 H352 L435 79 L518 133 H654"/>
+        </defs>
+        <path fill="url(#dusk)" d="M0 0H640V160H0Z"/>
+        <circle cx="362" cy="58" r="14" fill="#ffecc5"/>
+        <path d="M85 59h2m60-27h2m120 22h2m41 33h2m168-35h2m83 20h2m-35-40h2" stroke="#b1ecff" stroke-width="3" stroke-linecap="round"/>
+        <path fill="#12334b" d="M0 140L62 87L150 142L305 96L410 139L566 82L650 117V160H0Z"/>
+        <use href="#roof" fill="none" stroke="#81eddb" stroke-opacity=".13" stroke-width="22"/>
+        <path fill="#102238" d="M0 133H90L200 58L310 133H352L435 79L518 133H640V160H0Z"/>
+        <use href="#roof" fill="none" stroke="#5694a2" stroke-width="3"/>
+        <use href="#roof" fill="none" stroke="#72ebd1" stroke-linecap="round" stroke-dasharray=".1 14" stroke-width="6"/>
+        <use href="#roof" fill="none" stroke="#ffdf91" stroke-linecap="round" stroke-dasharray=".1 28.1" stroke-width="6"/>
+      </svg>
+    </div>
+    <footer><div class="heading">
+      <h2 id="controllers">Controllers</h2>
+      <button type="button"><ha-icon icon="mdi:refresh"></ha-icon>Refresh</button>
+    </div>
+    <section aria-labelledby="controllers" aria-live="polite" aria-busy="true">
+      <p class="notice">Loading controllers…</p>
+    </section>
+    <a href="/config/integrations/integration/gemstone_lights">
+      <ha-icon icon="mdi:cog-outline"></ha-icon>Manage controllers
+    </a>
+    <button data-action="review" style="margin:auto">Review previous Studio data</button>
+    </footer>
+  </main>`;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+class RooflineStudioPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).append(layout.content.cloneNode(true));
+    this.list = this.shadowRoot.querySelector("section");
+    this.refresh = this.shadowRoot.querySelector("button");
+    this.menu = this.shadowRoot.querySelector("ha-menu-button");
+    this.editor = new StudioEditor(this.shadowRoot, (payload) => this.requestData(payload));
+    this.refresh.addEventListener("click", () => this.editor.act("refresh"));
+  }
+
+  set narrow(value) {
+    this.menu.narrow = value;
+  }
+
+  set hass(value) {
+    const previous = this._hass;
+    this._hass = value;
+    this.menu.hass = value;
+    if (previous && previous.user?.id !== value.user?.id) {
+      this.controllers = null;
+      this.list.replaceChildren();
+      this.editor.reset();
+      this.load();
+      return;
+    }
+    if (
+      !previous ||
+      previous.connection !== value.connection ||
+      previous.entities !== value.entities ||
+      previous?.connected !== value.connected
+    ) {
+      this.load();
+    } else if (
+      this.controllers?.some(({ entity_id }) => previous.states[entity_id] !== value.states[entity_id])
+    ) {
+      this.renderControllers();
+    }
+  }
+
+  connectedCallback() {
+    this.editor.connect();
+    this.load();
+  }
+  disconnectedCallback() {
+    this.request = null;
+    this.editor.disconnect();
+  }
+
+  async requestData(payload) {
+    const user = this._hass.user?.id;
+    const data = await this._hass.callWS({ type: "gemstone_lights/studio/workspace", ...payload });
+    if (user !== this._hass.user?.id) throw Error("Account changed. Reload Studio.");
+    if (["review", "status"].includes(payload.op)) return data;
+    this.controllers = Object.values(data.controllers);
+    this.renderControllers();
+    return data;
+  }
+
+  async load() {
+    if (!this.isConnected || !this._hass) return;
+    const request = (this.request = {});
+    this.refresh.disabled = true;
+    this.list.setAttribute("aria-busy", "true");
+    try {
+      const data = await this.requestData({ op: "load" });
+      if (request !== this.request) return;
+      this.editor.accept(data);
+    } catch {
+      if (request !== this.request) return;
+      this.controllers = null;
+      this.list.replaceChildren(
+        element("p", "notice", "Couldn’t load controllers. Check your connection and refresh."),
+      );
+    } finally {
+      if (request === this.request) {
+        this.refresh.disabled = false;
+        this.list.setAttribute("aria-busy", "false");
+      }
+    }
+  }
+
+  renderControllers() {
+    if (!this.controllers.length) {
+      this.list.replaceChildren(
+        element(
+          "p",
+          "notice",
+          "No controllers found. Add a controller in Home Assistant to get started.",
+        ),
+      );
+      return;
+    }
+    this.list.replaceChildren(
+      ...this.controllers.map(({ entity_id, name, zones, available }) => {
+        const state = this._hass.states[entity_id];
+        const online =
+          this._hass.connected !== false &&
+          (state ? !["unknown", "unavailable"].includes(state.state) : available);
+        const row = element("div", "row");
+        const icon = element("ha-icon", "");
+        icon.setAttribute("icon", "mdi:led-strip-variant");
+        const detail = element("div", "detail");
+        detail.append(
+          element("h3", "", state?.attributes.friendly_name || name),
+          element(
+            "p",
+            "",
+            zones === 0 ? "No zones configured" : zones === 1 ? "1 zone" : zones + " zones",
+          ),
+        );
+        row.append(
+          icon,
+          detail,
+          element("span", online ? "status online" : "status", online ? "Online" : "Unavailable"),
+        );
+        return row;
+      }),
+    );
+  }
+}
+
+if (!customElements.get("gemstone-roofline-studio")) {
+  customElements.define("gemstone-roofline-studio", RooflineStudioPanel);
+}

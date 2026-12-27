@@ -1,0 +1,170 @@
+"""Roofline Studio panel shared by loaded Gemstone entries."""
+
+import logging
+from pathlib import Path
+
+import voluptuous as vol
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.hass_dict import HassKey
+
+from .const import DOMAIN
+from .studio_import import review
+from .studio_library import DOCUMENTS, descriptions, targets
+from .studio_model import EFFECTS, KEY, compile_show, identification, integer
+from .studio_player import PLAYER
+
+PANEL = "gemstone-roofline-studio"
+MODULE = f"/{DOMAIN}/studio.js"
+_PANEL_ENTRIES = HassKey[set[str]]("gemstone_lights.studio_entries")
+_LOGGER = logging.getLogger(__name__)
+
+
+async def async_setup_studio(hass: HomeAssistant, _component: str) -> None:
+    """Register the bundled panel and admin commands once per process."""
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                f"/{DOMAIN}/{name}", str(Path(__file__).with_name(name)), False
+            )
+            for name in ("studio.js", "editor.js", "geometry.js")
+        ]
+    )
+    websocket_api.async_register_command(hass, websocket_controllers)
+    websocket_api.async_register_command(hass, websocket_workspace)
+    hass.data[_PANEL_ENTRIES] = set()
+    # Frontend can finish loading after the controller platforms.
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        await async_add_panel(hass, entry)
+
+
+async def async_add_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Keep one sidebar item until the final entry unloads."""
+    if (entries := hass.data.get(_PANEL_ENTRIES)) is None:
+        return
+    if entry.entry_id in entries:
+        return
+    if not entries:
+        if frontend.async_panel_exists(hass, PANEL):
+            _LOGGER.warning(
+                "Cannot display Roofline Studio: panel path %s is already in use", PANEL
+            )
+            return
+        await panel_custom.async_register_panel(
+            hass,
+            frontend_url_path=PANEL,
+            webcomponent_name=PANEL,
+            sidebar_title="Roofline Studio",
+            sidebar_icon="mdi:string-lights",
+            module_url=MODULE,
+            require_admin=True,
+        )
+    entries.add(entry.entry_id)
+
+    @callback
+    def remove_panel() -> None:
+        entries.discard(entry.entry_id)
+        if not entries:
+            frontend.async_remove_panel(hass, PANEL)
+
+    entry.async_on_unload(remove_panel)
+
+
+@websocket_api.websocket_command({"type": "gemstone_lights/studio/controllers"})
+@websocket_api.require_admin
+@callback
+def websocket_controllers(hass, connection, msg):
+    """Read only the loaded coordinators and whole-light registry entries."""
+    controllers = [
+        {k: target.details[k] for k in ("entity_id", "name", "available", "zones")}
+        for target in targets(hass).values()
+    ]
+    connection.send_result(msg["id"], controllers)
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "gemstone_lights/studio/workspace",
+        vol.Required("op"): vol.In(
+            (
+                "load",
+                "save",
+                "delete",
+                "identify",
+                "preview",
+                "extend",
+                "stop",
+                "review",
+                "status",
+            )
+        ),
+        vol.Optional("section"): vol.In(DOCUMENTS),
+        vol.Optional("key"): KEY,
+        vol.Optional("revision"): integer(0, 2**53 - 1),
+        vol.Optional("token"): KEY,
+        vol.Optional("value"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_workspace(hass, connection, msg):
+    """Never take a user ID, host, raw device command or storage path from a browser."""
+    player = hass.data[PLAYER]
+    user = connection.user.id
+    op = msg["op"]
+    async with player.lock:
+        if op == "status":
+            connection.send_result(
+                msg["id"], {"session": player.status(user), "notice": player.notice}
+            )
+            return
+        resolved = targets(hass)
+        devices = descriptions(resolved)
+        await player.library.load()
+        try:
+            if op == "review":
+                aliases = vol.Schema({str: KEY})(msg.get("value", {}))
+                report = await review(
+                    hass, user, devices, aliases, player.library.view(user)
+                )
+                connection.send_result(msg["id"], report)
+                return
+            if op in ("save", "delete"):
+                await player.library.change(user, msg, devices, player.session)
+            elif op in ("preview", "identify"):
+                builder = compile_show if op == "preview" else identification
+                await player.apply(
+                    op,
+                    builder(msg["value"], devices),
+                    resolved,
+                    user=user,
+                    token=msg.get("token"),
+                )
+            elif op == "extend":
+                await player.extend(msg["token"], user)
+            elif op == "stop":
+                player.verify_token(msg["token"])
+                await player.restore(resolved)
+        except KeyError, vol.Invalid:
+            connection.send_error(
+                msg["id"],
+                "invalid_format",
+                "Check the item name, groups and bulb numbers.",
+            )
+            return
+        except HomeAssistantError as err:
+            connection.send_error(msg["id"], "studio_error", str(err))
+            return
+        connection.send_result(
+            msg["id"],
+            {
+                **player.library.view(user),
+                "controllers": devices,
+                "effects": EFFECTS,
+                "session": player.status(user),
+                "notice": player.notice,
+            },
+        )

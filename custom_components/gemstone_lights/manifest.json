@@ -1,19 +1,26 @@
 {
   "domain": "gemstone_lights",
-  "name": "Gemstone Lights",
+  "name": "Roofline Studio for Gemstone Lights",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
+  "categories": [
+    "lighting.led_strips_controllers"
+  ],
   "codeowners": [
-    "@xagon0"
+    "@shaunpeet-personal"
   ],
   "config_flow": true,
   "dependencies": [
     "bluetooth_adapters"
   ],
-  "documentation": "https://github.com/xagon0/ha-gemstone-lights",
+  "documentation": "https://github.com/shaunpeet-personal/ha-gemstone-lights",
   "integration_type": "hub",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/xagon0/ha-gemstone-lights/issues",
+  "issue_tracker": "https://github.com/shaunpeet-personal/ha-gemstone-lights/issues",
   "requirements": [
     "pycognito==2024.5.1"
   ],
-  "version": "1.8.2"
+  "version": "1.9.0-dev.1"
 }

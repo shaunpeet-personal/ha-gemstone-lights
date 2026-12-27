@@ -12,6 +12,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
+from homeassistant.setup import async_when_setup
 
 from .api import GemstoneApi
 from .const import (
@@ -32,6 +33,7 @@ from .const import (
 )
 from .coordinator import GemstoneCoordinator
 from .services import register_services
+from .studio import async_add_panel, async_setup_studio
 from .studio_player import PLAYER, StudioPlayer
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +55,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data[PLAYER] = StudioPlayer(hass)
     await hass.data[PLAYER].initialize()
     register_services(hass)
+    async_when_setup(hass, "frontend", async_setup_studio)
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
@@ -117,6 +120,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GemstoneConfigEntry) -> 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     hass.data[PLAYER].attach(entry)
+    await async_add_panel(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
