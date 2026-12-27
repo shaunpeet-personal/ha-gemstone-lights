@@ -470,6 +470,121 @@ function litColours(canvas) {
   return [...channels].sort();
 }
 
+test("Full show separates master and HA settings from per-group controls", async (t) => {
+  // Given a saved show with one static group and one native group.
+  const { page, click, fold, capture } = await designer(t, { overview: true });
+  const picker = page.getByRole("combobox", { name: "Show or group" });
+  const canvas = page.locator("#preview canvas");
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Outline", "Motion"]);
+  assert.equal(await picker.inputValue(), "-1");
+  assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
+  assert.equal(await page.locator(".views, .fold").count(), 0);
+  assert.equal(await page.getByLabel("Group name").count(), 0);
+  assert.match(await page.locator(".group-list").innerText(), /Second · Edge · 5 bulbs/);
+  await capture("full-show");
+  // When the user changes the master settings, jumps to a named group and edits its name.
+  await page.getByLabel("Show name").fill("Evening");
+  await page.getByLabel("Master brightness").fill("180");
+  await page.getByLabel("Allow HA speed override").check();
+  await page.getByLabel("Allow HA brightness override").check();
+  await picker.selectOption({ label: "Motion" });
+  assert.equal(await page.getByLabel("Show name").count(), 0);
+  assert.equal(await page.getByLabel("Master brightness").count(), 0);
+  assert.equal(await page.getByLabel(/Allow HA/).count(), 0);
+  assert.equal(await page.locator(".fold").count(), 3);
+  await page.getByLabel("Group name").fill("Edge <west>");
+  assert.equal(await picker.locator("option:checked").innerText(), "Edge <west>");
+  await fold("animation").click();
+  await page.getByLabel("Speed", { exact: true }).fill("90");
+  await click("Previous group");
+  assert.equal(await page.getByLabel("Group name").inputValue(), "Outline");
+  assert.equal(await page.locator(".fold[open]").count(), 0);
+  await click("Previous group");
+  assert.equal(await page.getByLabel("Show name").inputValue(), "Evening");
+  await page.locator(".group-link").filter({ hasText: "Edge <west>" }).click();
+  assert.equal(await page.getByLabel("Speed", { exact: true }).inputValue(), "90");
+  assert.equal(await page.getByRole("combobox", { name: "Native zone" }).inputValue(), "edge");
+  await click("Next group");
+  // Then switching scopes issued no writes and a preview still targets the complete show.
+  assert.equal(await picker.inputValue(), "-1");
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load"]);
+  await click("Preview live");
+  await click("Previous group");
+  await click("Next group");
+  await click("Stop live preview");
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((m) => m.op), ["load", "preview", "stop"]);
+  const value = commands[1].value;
+  assert.deepEqual([value.name, value.brightness, value.allow_brightness, value.allow_speed],
+    ["Evening", 180, true, true]);
+  assert.deepEqual(value.groups.map((g) => g.name), ["Outline", "Edge <west>"]);
+  assert.equal(value.groups[1].speed, 90);
+});
+
+test("group creation opens membership, and blank names fall back to numbered labels", async (t) => {
+  // Given a new show on a narrow screen, starting with no implicit controller assignment.
+  const { page, click, button } = await designer(t, { overview: true });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await click("Cancel");
+  await click("New show");
+  const picker = page.getByRole("combobox", { name: "Show or group" });
+  assert.equal(await button("Next group").isDisabled(), true);
+  assert.equal(await button("Preview live").isDisabled(), true);
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show"]);
+  // When the user adds a group, assigns bulbs and fixes a bad address before navigating.
+  await page.getByLabel("Show name").fill("New");
+  await click("+ Group");
+  const bulbs = page.getByLabel(/Bulbs, for example/);
+  assert.equal(await bulbs.isVisible(), true);
+  await bulbs.fill("13");
+  await picker.selectOption({ label: "Full show" });
+  assert.equal(await picker.inputValue(), "0");
+  assert.equal(await bulbs.inputValue(), "13");
+  await bulbs.fill("2, 4");
+  const name = page.getByRole("textbox", { name: "Group name" });
+  await name.fill("A very long group name ".repeat(3));
+  assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await name.fill("");
+  await click("Previous group");
+  await click("+ Group");
+  await bulbs.fill("5");
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Group 1", "Group 2"]);
+  await click("Remove group");
+  assert.equal(await picker.inputValue(), "-1");
+  await click("Preview live");
+  // Then the remaining unnamed group has a valid fallback in the payload.
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((m) => m.op), ["load", "preview"]);
+  const [group] = commands[1].value.groups;
+  assert.equal(group.name, "Group 1");
+  assert.deepEqual(group.bulbs, [2, 4]);
+});
+
+test("a static group can copy a zone and return to Full show for a missing name", async (t) => {
+  // Given a new show with an unnamed group on a controller with native zones.
+  const { page, click } = await designer(t, { overview: true });
+  await click("Cancel");
+  await click("New show");
+  await click("+ Group");
+  await page.getByRole("combobox", { name: "Controller", exact: true }).selectOption({ label: "Second" });
+  // When the user copies a zone, adjusts the selection and tries to preview before naming the show.
+  await page.getByRole("combobox", { name: "Copy bulbs from zone" }).selectOption("end");
+  const bulbs = page.getByLabel(/Bulbs, for example/);
+  assert.equal(await bulbs.inputValue(), "6, 7, 8");
+  await bulbs.fill("6, 8");
+  await click("Preview live");
+  // Then the designer requests the show name before sending only the edited static bulbs.
+  assert.equal(await page.locator("#show-scope").inputValue(), "-1");
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load"]);
+  await page.getByLabel("Show name").fill("Example");
+  await click("Preview live");
+  const group = await page.evaluate(() => window.commands.at(-1).value.groups[0]);
+  assert.deepEqual(group.bulbs, [6, 8]);
+  assert.equal(group.name, "Group 1");
+  assert.equal(group.zone, undefined);
+  assert.equal(group.animation, undefined);
+});
+
 test("Editing works without maps and folds retain current values", async (t) => {
   // Given a narrow screen and no saved geometry.
   const { page, button, click, fold, capture } = await designer(t, { unmapped: true });
