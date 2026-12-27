@@ -271,10 +271,33 @@ async def test_outage_during_stop_and_reload(workspace, vendor, hass, entry, fre
     assert vendor.writes[-1][3]["colorB"]["brightness"] == 70
 
 
+async def test_native_preview_background(workspace, vendor):
+    # Given a native group from a show saved before background editing.
+    (key,) = (await workspace())["controllers"]
+    show = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    # When the editor supplies an invalid white channel or no background at all.
+    for invalid in (True, -1, 0x100000000):
+        show["groups"][0]["background"] = invalid
+        await workspace("preview", value=show, error="invalid_format")
+    del show["groups"][0]["background"]
+    await workspace("preview", value=show)
+    # Then only the legacy show reaches playback, with the original black background.
+    assert len(vendor.writes) == 1
+    pattern = vendor.writes[0][3]["architectural"]["zonePatterns"][0]["pattern"]
+    assert pattern["backgroundColor"] == 0
+
+
 async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, freezer):
     # Given an ordered rotation with static and animated members.
     (key,) = (await workspace())["controllers"]
-    animated = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    animated = design(
+        key,
+        animation="wave",
+        zone="front",
+        bulbs=[11, 12, 13],
+        background=0xAB123456,
+        reverse=True,
+    )
     animated["allow_brightness"] = False
     animated["allow_speed"] = True
     await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
@@ -308,6 +331,7 @@ async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, free
     assert frame["brightness"] == 180
     pattern = frame["zonePatterns"][0]["pattern"]
     assert pattern["speed"] == 58 and pattern["id"] and pattern["brightness"] == 128
+    assert pattern["backgroundColor"] == 0xAB123456 and pattern["direction"] == 1
     freezer.tick(timedelta(seconds=3))
     await action(hass, "stop_schedule", schedule_id=SCHEDULE)
     await elapse(hass, freezer, 90)

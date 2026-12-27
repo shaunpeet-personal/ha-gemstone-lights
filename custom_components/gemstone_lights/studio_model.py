@@ -69,6 +69,7 @@ GROUP = vol.Schema(
         vol.Optional("mirror_colors"): bool,
         vol.Optional("zone"): NAME,
         vol.Optional("animation"): vol.In(EFFECTS),
+        vol.Optional("background"): integer(0, 0xFFFFFFFF),
         vol.Optional("reverse", default=False): bool,
         vol.Optional("speed", default=128): LEVEL,
     },
@@ -267,7 +268,7 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
                         if show["allow_speed"] and speed is not None
                         else group["speed"],
                         "brightness": group["level"],
-                        "backgroundColor": 0,
+                        "backgroundColor": group.get("background", 0),
                     },
                 }
             )
