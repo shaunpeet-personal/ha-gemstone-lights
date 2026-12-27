@@ -240,25 +240,31 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Play");
   await page.getByText("Playing · Sample").waitFor();
   await page.locator(".tile[data-playing]").getByRole("button", { name: "Stop" }).click();
+  await page.locator(".tile").last().getByRole("button", { name: "Open" }).click();
+  await fill("Show name", "Alternate");
+  await click("Share show");
+  await page.getByRole("heading", { name: "Alternate" }).waitFor();
   await click("Schedules");
   await click("New schedule");
   assert.equal(await page.getByLabel("Playback order").inputValue(), "random");
   await fill("Schedule name", "Evening");
   await click("+ Sample");
+  await click("+ Alternate");
+  assert.equal(await page.getByRole("button", { name: "+ Sample" }).count(), 0);
   await page.getByLabel("Playback order").selectOption("ordered");
-  await click("+ Sample");
   await click("Move down");
-  await page.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await click("+ Sample");
+  await page.getByRole("button", { name: "Remove", exact: true }).last().click();
   await fill("Minutes per show", "7");
   await click("Save schedule");
   await page.getByText("Schedule saved.").waitFor();
   await check("rotation");
   await click("Play");
-  await page.getByText("Evening · Sample").waitFor();
+  await page.getByText("Evening · Alternate").waitFor();
   await page.locator("#session").getByRole("button", { name: "Stop" }).click();
   await click("Shows");
   await click("Play current");
-  await page.getByText("Evening · Sample").waitFor();
+  await page.getByText("Evening · Alternate").waitFor();
   await click("Stop");
   // Then identities, geometry, membership and the explicit playback commands survive.
   const { data, ops } = await page.evaluate(() => ({ data: window.data, ops: window.ops }));
@@ -267,7 +273,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   assert.deepEqual(saved.groups[0].bulbs, [1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   assert.equal(saved.groups[1].zone, "zone");
   assert.deepEqual(Object.values(data.drafts)[0], saved);
-  assert.deepEqual(Object.values(data.schedules)[0].shows, Object.keys(data.shows));
+  assert.deepEqual(Object.values(data.schedules)[0].shows, Object.keys(data.shows).reverse());
   assert.equal(Object.values(data.schedules)[0].order, "ordered");
   assert.equal(Object.values(data.schedules)[0].minutes, 7);
   assert.deepEqual(ops, [
@@ -282,6 +288,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
     "save",
     "play",
     "stop",
+    "save",
     "save",
     "play",
     "stop",
