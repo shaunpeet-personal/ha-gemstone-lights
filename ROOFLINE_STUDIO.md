@@ -1,20 +1,45 @@
-# Roofline Studio 1.9.0-rc.1
+# Roofline Studio 1.9.0-rc.2
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
 the upstream contributors. See the [original MIT licence](LICENSE).
 
-The candidate uses the existing `gemstone_lights` domain. The intended
-HACS identity is **Roofline Studio for Gemstone Lights**, a custom integration
-repository at `shaunpeet-personal/ha-gemstone-lights`. RC1 is a private build.
-No Studio release has been published. The fork's default branch still contains
-the upstream integration. Use the verified RC1 package for this rehearsal.
+This prerelease uses the existing `gemstone_lights` domain. The custom
+integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github.com/shaunpeet-personal/ha-gemstone-lights).
+Select the exact prerelease tag. The default branch still contains upstream
+v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Private ZIP installation
+## Upgrade from RC1
 
-1. Check the ZIP's SHA-256 against the supplied checksum. Extract it outside
+1. Finish any playback or live preview and verify restoration. Pause competing
+   automations and back up HA, including custom integrations and hidden storage.
+2. Open the **installed** Roofline Studio repository in HACS or Marketplace.
+   Confirm the owner is **shaunpeet-personal**. Enable prereleases and select
+   **1.9.0-rc.2**. Keep the installation, HA config entry and controller
+   registrations in place. If RC2 is missing, refresh the repository and
+   check the version again before downloading.
+3. Restart HA, confirm the version, then reload the browser. Use the same
+   admin account to check private maps and drafts. Inspect **Mapping → 3D**
+   and open a saved show in **Full show**. No live preview, edits or saves
+   are needed. Check shared shows, schedules and entity IDs before resuming
+   automations.
+4. To roll back, select **1.9.0-rc.1** from the same repository, restart HA
+   and repeat the checks. If the installation or library is incomplete, keep
+   playback paused and restore the pre-upgrade backup.
+
+## Fresh installation
+
+On a disposable instance with no Gemstone integration, add the fork as an
+**Integration** custom repository in HACS or Marketplace. Enable prereleases,
+download **1.9.0-rc.2**, restart HA and confirm the installed version.
+Continue with [First use](#first-use). If the upstream package is present,
+review [switching owners](#installation-and-rollback-rehearsal) first.
+
+## Manual ZIP installation
+
+1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.1` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.2` and that the directory contains `studio.js`, `editor.js`,
    `geometry.js` and `preview.js`. Keep `LICENSE` and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
@@ -30,7 +55,7 @@ the upstream integration. Use the verified RC1 package for this rehearsal.
    the test and check the logs and installed version before any playback.
 4. To reverse a manual switch, stop all Studio sessions and confirm the
    physical state of each controller. Resolve any pending restore first.
-   Move the entire RC1 directory outside `custom_components`. Restore the
+   Move the entire Studio directory outside `custom_components`. Restore the
    original package through its original installation method, then restart.
    Follow the identity checks below. Keep the backup until handback succeeds.
    For a fresh disposable instance, disconnect it from the controllers after
@@ -43,6 +68,12 @@ manage that directory at a time. The fork retains the original config flow,
 registry keys and action namespace. Studio uses the loaded coordinators
 and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
+
+The sequence below applies to switching between upstream and Studio in
+HACS 2.0.5. For RC1, use the [in-place upgrade](#upgrade-from-rc1) instead.
+Marketplace can block removal of an integration that still has config
+entries, even disabled entries. If it reports that the integration is in
+use, stop and keep the entries intact. Do not install a second owner.
 
 The sequence below describes the package operations tested with local archives.
 Keep this rehearsal isolated. Verify the actual HACS download and update source
@@ -410,7 +441,7 @@ python tools/check_hacs.py /path/to/hacs.zip /path/to/candidate.zip
 
 The optional second argument verifies that the candidate's HACS metadata and
 runtime files match the checkout byte for byte. The runner uses those bytes
-with a simulated GitHub archive prefix. It opts into prereleases for RC1
+with a simulated GitHub archive prefix. It opts into prereleases
 and checks the version offered and installed by HACS.
 
 The test runs HACS registration, extraction, removal and storage against

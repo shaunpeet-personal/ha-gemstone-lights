@@ -1,11 +1,14 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.1 · Private test candidate.** Use a disposable Home Assistant
-instance first. Read the [installation and rollback guide](ROOFLINE_STUDIO.md)
-before connecting any controller. Studio and upstream Gemstone Lights
-share `custom_components/gemstone_lights`.
-Installing, updating or removing either package can overwrite or delete the
-other. No Studio release is available in HACS.
+**1.9.0-rc.2 · Prerelease for supervised testing.** This update corrects
+slopes and gable peaks in existing maps. [Upgrade RC1 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1)
+without remapping or resaving your work.
+
+For a first installation, use a disposable Home Assistant instance.
+Studio and upstream Gemstone Lights share `custom_components/gemstone_lights`.
+Installing, updating or removing either package can overwrite or delete
+the other. Read the [installation and rollback guide](ROOFLINE_STUDIO.md)
+before connecting any controller.
 
 The bundled **Roofline Studio** sidebar opens **Shows** for administrators.
 Start with an empty library, discover the configured controllers and map
@@ -84,11 +87,14 @@ pattern in the Gemstone app.
 
 Requires **Home Assistant 2026.9.1 or later**.
 
-On a fresh test instance, extract the verified RC1 ZIP outside HA. Copy only
-`custom_components/gemstone_lights` into the matching location under your HA
-configuration directory. Restart HA and confirm the installed version.
-An existing Gemstone installation needs a [controlled switch](ROOFLINE_STUDIO.md).
-Never overlay the folders or delete the HA config entry.
+On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
+as a custom **Integration** repository in HACS or Marketplace. Enable
+prereleases and select **1.9.0-rc.2**. The default branch still contains
+upstream v1.8.2. Restart HA and confirm the installed version.
+
+If you already have upstream Gemstone Lights, review the
+[switch and rollback guide](ROOFLINE_STUDIO.md#installation-and-rollback-rehearsal)
+first. Never overlay the folders or delete the HA config entry.
 
 ## Setup
 

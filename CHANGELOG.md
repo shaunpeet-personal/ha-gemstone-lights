@@ -1,6 +1,17 @@
 # Changelog
 
-## Roofline Studio 1.9.0-rc.1 (unreleased)
+## Roofline Studio 1.9.0-rc.2
+
+- Plan, 3D and the show preview now use the height change and visible bulb
+  count to calculate the horizontal length of each slope. Matching gable
+  halves meet at the ridge, even when it falls between bulbs.
+- **Join previous end** keeps fractional coordinates. Mirrored runs use the
+  corrected positions and keep their own wiring.
+- [Upgrade RC1 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1). Open existing
+  maps without editing or resaving them. The storage format, controller
+  commands and show selections are unchanged.
+
+## Roofline Studio 1.9.0-rc.1
 
 First candidate for isolated testing. Based on Gemstone Lights 1.8.2 by
 Ethan Frances and contributors, with the original MIT licence and history.
