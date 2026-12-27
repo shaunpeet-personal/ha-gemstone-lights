@@ -85,7 +85,6 @@ layout.innerHTML = `
     <a href="/config/integrations/integration/gemstone_lights">
       <ha-icon icon="mdi:cog-outline"></ha-icon>Manage controllers
     </a>
-    <button data-action="review" style="margin:auto">Review previous Studio data</button>
     </footer>
   </main>`;
 
@@ -149,7 +148,7 @@ class RooflineStudioPanel extends HTMLElement {
     const user = this._hass.user?.id;
     const data = await this._hass.callWS({ type: "gemstone_lights/studio/workspace", ...payload });
     if (user !== this._hass.user?.id) throw Error("Account changed. Reload Studio.");
-    if (["review", "status"].includes(payload.op)) return data;
+    if (payload.op === "status") return data;
     this.controllers = Object.values(data.controllers);
     this.renderControllers();
     return data;

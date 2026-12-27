@@ -118,7 +118,7 @@ export class StudioEditor {
 
   reset() {
     this.go("Shows");
-    this.data = this.layout = this.report = this.aliases = null;
+    this.data = this.layout = null;
     this.bindings = [];
     this.drawing = null;
     this.main.replaceChildren();
@@ -263,9 +263,7 @@ export class StudioEditor {
           ? this.mapper()
           : this.page === "Rotation"
             ? this.rotation()
-            : this.page === "Import"
-              ? this.importView()
-              : this.library();
+            : this.library();
     this.updateBanner();
     this.paint();
   }
@@ -307,43 +305,6 @@ export class StudioEditor {
             (Object.keys(this.data.drafts).length
               ? '<div class="heading"><h2>Private drafts</h2></div>' + tiles("drafts")
               : "")
-      }`;
-  }
-
-  importView() {
-    const choices = [
-      ["", "Choose a controller"],
-      ...Object.entries(this.data.controllers).map(([key, d]) => [key, d.name]),
-    ];
-    return `<h1>Review previous data</h1>
-      ${hint("Match previous controller IDs to the correct hardware. Check outputs and zone identities carefully. Originals stay in place.")}
-      ${this.report.aliases
-        .map((name) =>
-          this.field(
-            name,
-            this.aliases.get(name) || "",
-            (v) => {
-              if (v) this.aliases.set(name, v);
-              else this.aliases.delete(name);
-              this.main.querySelectorAll("[data-action=copy]").forEach((b) => (b.disabled = true));
-            },
-            "select",
-            { items: choices, view: true },
-          ),
-        )
-        .join("")}
-      ${actions(button("Check matches", "review", "again", "primary"), button("Close", "nav", "Shows"))}
-      ${hint("Review each copy and save it separately. Share shows before copying schedules. Map joins become fixed coordinates. Unfinished walks, automation rules and unsupported options stay in their original stores.")}
-      ${this.report.walks ? hint(`Unfinished walk records retained: ${this.report.walks}`) : ""}
-      ${
-        this.report.items.length
-          ? this.report.items
-              .map(
-                (row, i) => `<div class="tile"><h3>${escape(row.name)}</h3>
-        ${hint(row.section)}${row.reason ? hint(row.reason) : button("Review copy", "copy", i)}</div>`,
-              )
-              .join("")
-          : hint("No previous maps, drafts, shows or schedules found.")
       }`;
   }
 
@@ -598,7 +559,6 @@ export class StudioEditor {
     this.selected = 0;
     this.item = null;
     this.saved = {};
-    this.importKey = null;
     if (page === "Mapping") this.openMap(Object.keys(this.data.controllers)[0]);
     this.root.host.scrollTop = 0;
   }
@@ -647,35 +607,6 @@ export class StudioEditor {
     if (action !== "sync") this.message();
     try {
       switch (action) {
-        case "review": {
-          if (!this.leave()) return;
-          if (arg !== "again") this.aliases = new Map();
-          this.busy = true;
-          try {
-            this.report = await this.request({ op: "review", value: Object.fromEntries(this.aliases) });
-          } finally {
-            this.busy = false;
-          }
-          this.go("Import");
-          break;
-        }
-        case "copy": {
-          const row = this.report.items[Number(arg)];
-          if (this.data[row.section][row.key]) throw Error("An item with this identity already exists.");
-          this.go(
-            { maps: "Mapping", schedules: "Rotation", drafts: "Editor", shows: "Editor" }[row.section],
-          );
-          this.importKey = { [row.section]: row.key };
-          if (row.section === "maps") {
-            this.openMap(row.key);
-            this.layout = structuredClone(row.value);
-          } else this.item = structuredClone(row.value);
-          this.dirty = true;
-          this.message(
-            "Review the copy, then save it here. The original stays in its previous library.",
-          );
-          break;
-        }
         case "sync": {
           const latest = await this.request({ op: "status" });
           if (session !== this.data.session || this.busy || same(latest.session, session)) return;
@@ -716,7 +647,7 @@ export class StudioEditor {
           break;
         }
         case "save": {
-          const key = arg === "maps" ? this.device : this.saved[arg] || this.importKey?.[arg] || id();
+          const key = arg === "maps" ? this.device : this.saved[arg] || id();
           const value = arg === "maps" ? this.layout : this.item;
           if (
             arg === "shows" &&

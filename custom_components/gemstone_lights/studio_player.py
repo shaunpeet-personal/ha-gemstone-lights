@@ -227,10 +227,6 @@ class StudioPlayer:
         continuing=False,
     ):
         """Acquire every snapshot and journal old and new identities before sending."""
-        if "gem_show_schedule" in self.hass.config.components:
-            raise HomeAssistantError(
-                "Disable the separate show scheduler before using Studio playback."
-            )
         if token is not None:
             self.verify_token(token, user)
             continuing = True

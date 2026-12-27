@@ -33,7 +33,7 @@ PALETTE = vol.All([integer(0, 0xFFFFFFFF)], vol.Length(min=1, max=20))
 
 
 def coordinate(value):
-    """Permit fractional light spacings for angled imported tracks."""
+    """Allow fractional bulb spacings for angled runs."""
     if type(value) not in (int, float) or not -MAX_PIXELS <= value <= MAX_PIXELS:
         raise vol.Invalid("Invalid run coordinate")
     return value

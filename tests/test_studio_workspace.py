@@ -297,111 +297,6 @@ async def test_partial_write_compensates_first_controller(
     assert not (await workspace())["session"]
 
 
-async def test_legacy_review_requires_explicit_matching_and_save(
-    workspace, hass, hass_storage, hass_admin_user, vendor
-):
-    # Given a previous private map, draft, shared show and annual membership.
-    (key,) = (await workspace())["controllers"]
-    old = {
-        "id": "sample",
-        "name": "Legacy",
-        "brightness": 160,
-        "effects": [],
-        "staticGroups": [
-            {"controller": "unit", "counts": [12, 8], "bulbs": [1, 2, 3], "color": 255}
-        ],
-    }
-    shared = {
-        "shows": [old],
-        "rotation_minutes": 8,
-        "seasons": [
-            {
-                "id": "annual",
-                "start": "2024-12-01",
-                "end": "2025-01-01",
-                "name": "Winter",
-                "annual": True,
-                "enabled": True,
-                "show_ids": ["sample"],
-            }
-        ],
-    }
-    run = {
-        "id": "a",
-        "shape": "straight",
-        "name": "Edge",
-        "x": 0,
-        "y": 0,
-        "height": 4,
-        "pitch": 15,
-        "dir": 2,
-        "a": 1,
-        "b": 4,
-        "skip": [],
-    }
-    prefs = {
-        "roofline_studio_physical_v1_unit": {
-            "version": 1,
-            "spacing": 12,
-            "outputs": [
-                {"number": 1, "a": 1, "b": 12},
-                {"number": 2, "a": 13, "b": 20},
-            ],
-            "runs": [
-                run,
-                {
-                    **run,
-                    "id": "b",
-                    "a": 5,
-                    "b": 9,
-                    "dir": 0,
-                    "join": {"id": "a", "at": "a", "to": "b"},
-                },
-            ],
-        },
-        "roofline_studio_drafts_v1": {
-            "version": 1,
-            "entries": [{"id": "unfinished", "show": old}],
-        },
-        "roofline_studio_walk_v1_unit": {"revision": "unfinished"},
-    }
-    for store, data in (
-        ("gem_show_schedule", shared),
-        (f"frontend.user_data_{hass_admin_user.id}", prefs),
-    ):
-        hass_storage[store] = {
-            "version": 1,
-            "minor_version": 1,
-            "key": store,
-            "data": data,
-        }
-    # When the admin reviews and explicitly selects a controller, nothing saves automatically.
-    report = await workspace("review")
-    assert report["aliases"] == ["unit"] and all("reason" in r for r in report["items"])
-    matched = await workspace("review", value={"unit": key})
-    layout, draft, show, schedule = matched["items"]
-    assert layout["value"]["runs"][1]["x"] == 4 and matched["walks"] == 1
-    assert draft["value"] == show["value"] and "reason" in schedule
-    assert (await workspace())["revision"] == 0
-    await workspace(
-        "save", section="shows", key=show["key"], value=show["value"], revision=0
-    )
-    updated = await workspace("review", value={"unit": key})
-    copied = updated["items"][-1]["value"]
-    # Then dates and stable membership survive. Other users cannot see the private records.
-    assert (
-        copied["annual"] and copied["minutes"] == 8 and copied["shows"] == [show["key"]]
-    )
-    assert updated["items"][2]["reason"].startswith("Already")
-    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
-    assert [r["section"] for r in (await workspace("review", user=other))["items"]] == [
-        "shows",
-        "schedules",
-    ]
-    assert not vendor.writes
-    assert hass_storage["gem_show_schedule"]["data"] == shared
-
-
 async def test_disk_failure_prevents_playback(
     workspace, hass, vendor, monkeypatch, tmp_path
 ):
@@ -448,26 +343,6 @@ async def test_native_limits_and_layout_drift(workspace, vendor, loaded_entry, h
     # Then the saved animation is blocked at play time despite an unchanged total.
     with pytest.raises(HomeAssistantError, match="outputs changed"):
         await action(hass, "start_show", show_id=SHOW)
-    assert not vendor.writes
-
-
-async def test_refuse_unknown_snapshot_and_legacy_owner(workspace, vendor, hass):
-    # Given a valid show while a timer is active.
-    (key,) = (await workspace())["controllers"]
-    vendor.states["hub"] = {"onState": True, "timerId": "timer", "color": 123}
-    # When a preview is requested during the timer or alongside a separate scheduler.
-    assert "timer" in await workspace(
-        "preview", value=design(key), error="studio_error"
-    )
-    vendor.states["hub"] = {"onState": True, "color": 0}
-    hass.config.components.add("gem_show_schedule")
-    try:
-        assert "scheduler" in await workspace(
-            "preview", value=design(key), error="studio_error"
-        )
-    finally:
-        hass.config.components.remove("gem_show_schedule")
-    # Then Studio never takes over.
     assert not vendor.writes
 
 

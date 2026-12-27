@@ -33,18 +33,6 @@ DOMAIN = "gemstone_lights"
 PANEL = "gemstone-roofline-studio"
 COMPONENT = Path("custom_components") / DOMAIN
 STORAGE = Path(".storage")
-PRIVATE = {
-    "frontend.user_data_synthetic": {
-        "roofline_studio_physical_v1_hub": {"revision": 7},
-        "roofline_studio_walk_v1_hub": {"revision": 7, "run": 2},
-        "roofline_studio_drafts_v1": [{"id": "draft"}],
-    },
-    "gem_show_schedule": {
-        "shows": [{"id": "test"}],
-        "seasons": ["test"],
-        "rotation": 3,
-    },
-}
 
 
 class OfflineResolver(ThreadedResolver):
@@ -198,8 +186,8 @@ async def seed_existing_install(hass, registry):
         },
         blocking=True,
     )
-    for key, data in PRIVATE.items():
-        (STORAGE / key).write_text(json.dumps({"key": key, "version": 1, "data": data}))
+    preferences = await async_user_store(hass, "synthetic")
+    await preferences.async_set_item("example_preferences", {"compact": True})
     Path("automations.yaml").write_text(
         json.dumps(
             [
@@ -385,11 +373,8 @@ async def exercise(hass, phase, vendor):
         automation = json.loads(Path("automations.yaml").read_text())[0]
         target = automation["actions"][0]["target"]["entity_id"]
         assert registry.async_get(target).unique_id == "hub_zone_front"
-        for key, data in PRIVATE.items():
-            assert json.loads((STORAGE / key).read_text())["data"] == data
-        assert (await async_user_store(hass, "synthetic")).data == PRIVATE[
-            "frontend.user_data_synthetic"
-        ]
+        preferences = await async_user_store(hass, "synthetic")
+        assert preferences.data == {"example_preferences": {"compact": True}}
     # Then there is one owner, no lighting writes, and no residue after replacement.
     if phase in ("upstream", "studio"):
         await switch(hacs, repo, "studio" if phase == "upstream" else "upstream")

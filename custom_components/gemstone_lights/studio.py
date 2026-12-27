@@ -12,7 +12,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
-from .studio_import import review
 from .studio_library import DOCUMENTS, descriptions, targets
 from .studio_model import EFFECTS, KEY, compile_show, identification, integer
 from .studio_player import PLAYER
@@ -97,7 +96,6 @@ def websocket_controllers(hass, connection, msg):
                 "preview",
                 "extend",
                 "stop",
-                "review",
                 "status",
             )
         ),
@@ -125,13 +123,6 @@ async def websocket_workspace(hass, connection, msg):
         devices = descriptions(resolved)
         await player.library.load()
         try:
-            if op == "review":
-                aliases = vol.Schema({str: KEY})(msg.get("value", {}))
-                report = await review(
-                    hass, user, devices, aliases, player.library.view(user)
-                )
-                connection.send_result(msg["id"], report)
-                return
             if op in ("save", "delete"):
                 await player.library.change(user, msg, devices, player.session)
             elif op in ("preview", "identify"):

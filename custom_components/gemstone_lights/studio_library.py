@@ -1,4 +1,4 @@
-"""Studio data is separate from the vendor catalog and legacy dashboard stores."""
+"""Studio keeps its library separate from the controller catalog."""
 
 from copy import deepcopy
 from dataclasses import dataclass
