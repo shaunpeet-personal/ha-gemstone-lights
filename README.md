@@ -7,6 +7,11 @@ bulbs for reuse in shows, or review suggestions from the Gemstone app.
 [Upgrade RC1, RC2 or RC3 in place](ROOFLINE_STUDIO.md#upgrade-to-rc4)
 without remapping. Back up HA before saving Show Zones.
 
+**Development branch after RC4.** The [Setup screen](ROOFLINE_STUDIO.md#setup)
+groups wiring, layout and elevation by section. Existing maps open in their
+original positions. A hidden section reserves wire addresses without making
+those bulbs available for shows. This change is unreleased.
+
 For a first installation, use a disposable Home Assistant instance.
 Studio and upstream Gemstone Lights share `custom_components/gemstone_lights`.
 Installing, updating or removing either package can overwrite or delete
@@ -30,7 +35,7 @@ Opening the panel, editing and saving leave the lights alone.
 **Preview live** replaces playback on every controller in the show.
 Use **Apply & restart** to send edits and
 **Stop** or **Preview here** to restore playback.
-**Identify endpoints**, **Play**, **Stop** and playback actions
+**Identify live** (**Identify endpoints** in RC4), **Play**, **Stop** and playback actions
 also control real hardware when connected. Studio playback requires a
 working LAN route and is still awaiting hardware verification.
 

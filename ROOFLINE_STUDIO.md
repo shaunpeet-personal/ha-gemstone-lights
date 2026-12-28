@@ -9,6 +9,11 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
+The installation instructions describe the **RC4 tag**. The development
+branch replaces Mapping with [Setup](#setup). Back up HA before saving a
+map with the new fields. If returning to RC4 after saving, restore that
+backup so the older map editor can validate the original documents.
+
 ## Upgrade to RC4
 
 Use this procedure for RC1, RC2 or RC3. Existing maps open without conversion.
@@ -46,7 +51,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
    reports `1.9.0-rc.4` and that the directory contains `studio.js`, `editor.js`,
    `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE` and the guides
-   with the ZIP.
+   with the ZIP. A development checkout after RC4 also requires `setup.js`.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
    directory. Restart. Follow [First use](#first-use) only after confirming
@@ -129,17 +134,13 @@ before changing packages or restoring a backup.
    registry and coordinator settings. If output counts are missing, check LAN
    settings and wait for a successful refresh. A preview requires current local
    hub settings and playback even when ordinary HA controls use cloud fallback.
-3. Open **Mapping → Walk**. Add a run on a single output. Bulbs start at 1
-   across outputs. Enter first and last numbers in either direction and skip
-   internal bulbs using comma-separated numbers or ranges. Use the arrows to
-   move between runs or tap the run name to choose from the list. The same
-   run stays selected across Walk, Plan, Heights and 3D. **Identify endpoints**
-   temporarily changes the whole controller, showing cyan at the start and amber
-   at the end. It expires after 90 seconds. Use **Stop** to restore sooner.
-4. In **Plan**, choose positions and directions in bulb spacings. **Heights**
-   sets the start and end heights and optional centre rise. Rotate **3D** to
-   check the result. **Save map** records progress privately, including partial
-   maps. Repeat per controller. A map is optional for direct bulb selection.
+3. In the development branch open **Setup → Sections**. Add one section
+   on a single output. Use **Edit bulbs** for a section's wiring and
+   **Identify live** only when ready to change playback. See [Setup](#setup).
+4. Set positions in **Layout** and heights in **Elevation**. Rotate the 3D
+   preview to check the joins. Choose **Save changes** per controller.
+   Partial maps are supported. In RC4 use **Mapping → Walk**, **Plan**,
+   **Heights**, **3D** and **Save map** instead.
 5. In **Shows → New show**, name the show and tap **+ Group**. Each group uses
    one controller. Under **Zones & bulbs**, choose a run or enter numbers such as
    `1–4, 7, 10`. Static palettes repeat in selection order. A saved show
@@ -157,6 +158,65 @@ before changing packages or restoring a backup.
    playback banner restores the previous lighting. No automation is required.
    Drafts can be previewed in the editor before sharing.
 
+## Setup
+
+On the development branch, open the gear at the right of the navigation
+bar and choose a controller. Open **?** beside Setup for help and tap it
+again to return without losing edits. The progress indicator counts every assigned
+wire address, including exclusions. The 3D drawing, Layout and Elevation are
+read-only previews. Switching sections, rotating and saving the map do not
+send lighting commands.
+
+1. Choose **Add section** or **+**. The initial number is the first
+   unassigned bulb. Set the endpoints in either order on one output.
+   Choose **Front**, **Right**, **Rear** or **Left** as you face the front
+   of the building. Tap the pencil to name the section or keep its number.
+2. Use **Excluded bulbs** for interior gaps such as `4, 7-9`. Use **Hidden
+   section** for a whole length of concealed wiring, including a single bulb.
+   Both reserve the addresses. When every bulb is accounted for, **+** is
+   disabled. Use **Split section** to divide a completed run at two adjacent
+   included bulbs. Check heights after splitting a gable, as the new pieces
+   start with straight slopes between their existing endpoints.
+3. **Done** keeps wiring edits on screen. **Cancel** discards the dialog
+   changes. Tap the green and red boxes to reopen **Edit bulbs**. Select
+   sections with the arrows or the name menu. Use **Save changes** before
+   switching controllers or leaving Setup.
+4. **Position by side** gives new sections a rough rectangular footprint,
+   starting at the front left and proceeding clockwise. Turn it off for
+   measured positions. X increases rightwards and Y towards the rear.
+   Set a direction, enter an exact clockwise angle from the rear axis, or
+   join the previous visible end. Elevation accepts heights in bulb
+   spacings or a straight slope in degrees. Positive angles climb.
+5. Older sections retain their positions, wire order, names, exclusions
+   and Show Zones. Their side is left blank until you choose it. Choosing
+   the side keeps measured coordinates. Enabling automatic placement
+   replaces them after confirmation.
+
+### Identifying a section outdoors
+
+**Identify live** temporarily replaces the selected controller's playback.
+The first bulb is green, the last red, visible bulbs between them cool
+white and excluded interior bulbs amber. A single bulb alternates green
+and red every two seconds. Valid edits update identification automatically.
+Stop identification, finish or cancel to restore the original state.
+After 90 seconds without a range update, Studio ends identification even
+if the browser closes. Alternating colours do not extend this deadline.
+Resolve any pending restore before continuing. If another writer takes
+over, Studio leaves its newer playback in place.
+
+### Hidden addresses and existing selections
+
+Hidden addresses are unavailable to Show Zones, static selections and
+spacing patterns. Native zones containing them are omitted in full because
+controller effects require exact membership. Identification can still
+locate the wiring. Studio leaves Gemstone app settings unchanged.
+
+Resolve conflicts before saving. If a shared show uses a bulb you want
+to hide, edit the show first. Private drafts and previews use your own
+map. Shared shows and schedules must respect hidden addresses across
+matching controller maps. Older selections that include excluded bulbs
+remain stored for review and must be corrected before use.
+
 ### Slopes and gables
 
 Measure heights in bulb spacings. For a straight slope, enter the first
@@ -164,7 +224,7 @@ and last bulb heights and leave **Centre rise** at zero. For a gable in one
 run, set **Centre rise** to the height of the ridge above the average of
 the two end heights. A ridge can fall between bulbs.
 
-Plan, 3D and the show preview calculate horizontal distances from the
+Layout, 3D and the show preview calculate horizontal distances from the
 visible bulb count and heights. Existing maps use this correction as soon
 as the updated panel loads. There is no need to edit or save them again.
 If the rise exceeds the available wire length or both sides of a gable
@@ -173,7 +233,7 @@ the heights and skipped bulbs in that case.
 
 ## Show Zones
 
-Open **Mapping → Show Zones** for one controller. A run describes how bulbs
+Open **Setup → Show Zones** (**Mapping** in RC4) for one controller. A run describes how bulbs
 are wired and placed. A Show Zone gives any selection of those bulbs a name
 you can use across shows. For example, combine two runs on opposite sides
 of a window under one name while leaving out the bulbs above the window.
@@ -187,7 +247,7 @@ of a window under one name while leaving out the bulbs above the window.
    `8–5, 12, 16–18`. A dash in a checkbox means partial coverage. Rotate the
    diagram to inspect the mapped bulbs.
 3. Use the arrows or tap a zone name to switch selections. Check the link
-   status below the drawing, then choose **Save map**. Zones stay private to
+   status below the drawing, then choose **Save changes** (**Save map** in RC4). Zones stay private to
    your HA account. Adding, editing or removing them leaves the app
    configuration and existing shows unchanged.
 
@@ -229,7 +289,7 @@ lower-right switch to choose a view. **Editing** shows the group's bulbs
 in selection order, even without a map. Bulb numbers appear when
 there is room. **Full 3D** draws every mapped run and colours the mapped
 bulbs in the whole show. Rotate and zoom to check placement. Set positions
-relative to the same origin in each controller's **Plan** so the runs line
+relative to the same origin in each controller's **Layout** so the runs line
 up. Bulb numbers are independent on each controller. Tap the info icon
 at the upper left for the selection or unmapped bulb count and the scope
 of live playback. Both views show the palette. Use **Preview live**
@@ -275,7 +335,7 @@ separate static group outside the native zone for fixed accents.
 
 ## Architectural accents
 
-In **Mapping → Plan**, select the destination run. **Mirror another run**
+In **Setup → Sections**, choose a manually positioned destination section. **Mirror another run**
 copies a run with the same visible bulb count across an X or Y coordinate
 in bulb spacings. Select **Wired in reverse** if the destination starts at
 the opposite end. Check the heights and 3D view, then save. This copies the
@@ -283,7 +343,7 @@ placement once. The destination retains its own addresses and skipped bulbs.
 
 In a static group, open **Zones & bulbs → Spacing and symmetry**. Choose
 a mapped run or an output. A run follows its visible wire order, including reversed runs
-and skips. An output includes every address. For example, choose **Both
+and skips. An output follows visible addresses in ascending order. For example, choose **Both
 ends inward**, spacing 6, group size 2 and offset 1 to leave the first bulb
 at each end dark, then light two bulbs every six positions toward the centre.
 **Centre outward** starts with the middle bulb or middle pair. **Mirror
