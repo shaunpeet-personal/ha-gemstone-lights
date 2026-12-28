@@ -218,10 +218,10 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Done");
   await click("Rename section");
   await fill("Description", "Gable");
-  await page.getByLabel("Position by side").uncheck();
+  await page.getByRole("combobox", { name: "Start at" }).selectOption("manual");
   await page.getByRole("combobox", { name: "Direction" }).selectOption({ label: "Left" });
-  await fill("Centre rise", "6");
-  await click("Save changes");
+  await page.getByRole("combobox", { name: "Shape" }).selectOption("Gable");
+  await click("Save");
   await page.getByText("Map saved.").waitFor();
   await check("map");
   await click("New show");
@@ -339,7 +339,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   await page.getByLabel("Centre line").fill("7");
   await page.getByLabel("Wired in reverse").check();
   await click("Mirror placement");
-  await click("Save changes");
+  await click("Save");
   await page.getByText("Map saved.").waitFor();
   const run = await page.evaluate(() => Object.values(window.library.maps)[0].runs[1]);
   assert.deepEqual([run.start, run.end, run.skip, run.x, run.direction, run.height, run.finish],
@@ -488,10 +488,12 @@ test("Setup follows the selected section through 3D, layout and elevation", asyn
   assert.ok(await button("Add section").isDisabled());
   const side = page.getByRole("combobox", { name: "Side", exact: true });
   assert.equal(await side.inputValue(), "");
-  assert.equal(await page.getByLabel("Centre rise").inputValue(), "5");
+  const shape = page.getByRole("combobox", { name: "Shape" });
+  assert.equal(await shape.inputValue(), "Gable");
   await side.selectOption("Front");
-  assert.equal(await page.getByLabel("Centre rise").inputValue(), "5");
-  assert.ok(!(await page.getByLabel("Position by side").isChecked()));
+  assert.equal(await shape.inputValue(), "Gable");
+  assert.equal(await page.getByRole("combobox", { name: "Start at" }).inputValue(), "manual");
+  assert.equal(await page.locator(".unmapped").count(), 0);
 
   // When the user splits a gable and renames both pieces.
   await click("Rename section");
@@ -537,6 +539,120 @@ test("Setup follows the selected section through 3D, layout and elevation", asyn
   await click("Remove section");
   assert.equal(await picker.count(), 0);
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
+
+test("Setup shows the footprint, the selected wall and only unassigned bulb ranges", async (t) => {
+  // Given two front sections, a return, exclusions, hidden wiring and an empty output.
+  const { page, click, button, capture } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const key = "a".repeat(32);
+    const counts = [36, 0, 8];
+    window.workspace.controllers[key].counts = counts;
+    const base = { name: "Entry", start: 1, end: 9, skip: [3, 4], side: "Front",
+      direction: 2, x: 0, y: 0, height: 5, finish: 5, peak: 0 };
+    window.workspace.maps[key] = { counts, runs: [
+      base,
+      { ...base, name: "Gable", start: 22, end: 10, skip: [], x: 17.4, direction: 6, peak: 3 },
+      { ...base, name: "Return", start: 23, end: 30, skip: [], x: 17.9, y: 0.5, direction: 0, side: "Right" },
+      { ...base, name: "Cable", start: 32, end: 33, skip: [], hidden: true },
+      { ...base, name: "Lead", start: 37, end: 38, skip: [], hidden: true },
+    ] };
+  });
+  await click("Refresh");
+  await click("Setup");
+  const host = page.locator("gemstone-roofline-studio");
+  const region = page.locator(".setup-top");
+  assert.equal(await region.locator("progress").count(), 0);
+  assert.equal(await region.getByRole("slider", { name: "Rotate" }).count(), 1);
+  assert.equal(await region.locator(".visually-hidden").evaluate((el) => el.offsetWidth), 1);
+  assert.equal(await button("Edit bulbs").locator("small").innerText(), "Excluded · 3–4");
+  const warning = button("10 not mapped");
+  // When checking the mobile and desktop toolbar and opening its warning.
+  for (const width of [320, 390, 1080]) {
+    await page.setViewportSize({ width, height: width > 680 ? 1110 : 844 });
+    await host.evaluate((el) => { el.scrollTop = 0; });
+    const top = await region.boundingBox();
+    const save = await button("Save").boundingBox();
+    const picker = await page.getByRole("combobox", { name: "Controller" }).boundingBox();
+    assert.ok(save.y + save.height <= top.y && picker.x + picker.width <= save.x);
+    assert.equal(await button("Save").locator("span").isVisible(), width > 680);
+    assert.ok(await button("Save").locator("svg").isVisible());
+    assert.ok(await warning.isVisible());
+    assert.ok(await host.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (width > 320) await capture(width > 680 ? "setup-desktop" : "setup-phone");
+  }
+  await warning.click();
+  const dialog = page.getByRole("dialog", { name: "10 not mapped" });
+  assert.deepEqual(await dialog.locator("h3").allTextContents(), ["Output 1", "Output 3"]);
+  assert.deepEqual(await dialog.locator("p").allTextContents(), ["31, 34–36", "39–44"]);
+  await capture("unmapped");
+  await page.keyboard.press("Escape");
+  await warning.click();
+  await click("Close");
+  assert.equal(await dialog.count(), 0);
+  // Then both previews show the gold selection and teal neighbours. Switching to
+  // the single-section side leaves the front in Layout but removes it from Elevation.
+  const highlights = (view) => page.locator(view).evaluate((canvas) => {
+    const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    let gold = false, teal = false;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] !== 255) continue;
+      gold ||= data[i] === 255 && data[i + 1] === 218 && data[i + 2] === 134;
+      teal ||= data[i] === 118 && data[i + 1] === 235 && data[i + 2] === 212;
+    }
+    return [gold, teal];
+  });
+  assert.deepEqual(await highlights("[data-plan]"), [true, true]);
+  assert.deepEqual(await highlights("[data-elevation]"), [true, true]);
+  await click("Next section");
+  await capture("gable");
+  assert.deepEqual(await highlights("[data-elevation]"), [true, true]);
+  await click("Next section");
+  assert.deepEqual(await highlights("[data-plan]"), [true, true]);
+  assert.deepEqual(await highlights("[data-elevation]"), [true, false]);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load", "load"]);
+});
+
+test("Units change the displayed offsets and lowest bulb without rescaling an existing map", async (t) => {
+  // Given an existing gable calibrated to eight inches between bulbs.
+  const { page, click } = await designer(t);
+  const field = (name) => page.getByLabel(name, { exact: true });
+  const select = (name) => page.getByRole("combobox", { name, exact: true });
+  const saved = () => page.evaluate(() => Object.values(window.workspace.maps)[0]);
+  const original = await saved();
+  await click("Cancel");
+  await click("Setup");
+  await click("Measurements");
+  await select("Units").selectOption("ft");
+  await field("Bulb spacing (in)").fill("8");
+  await click("Done");
+  await click("Save");
+  await page.getByText("Map saved.").waitFor();
+  assert.deepEqual(await saved(), { ...original, measure: { unit: "ft", spacing: 8 } });
+  await click("Refresh");
+  assert.equal(await field("Lowest bulb").inputValue(), "0.67");
+  // When setting a measured position and a downhill slope from its lower end.
+  await select("Side").selectOption("Front");
+  await field("Along side").fill("4");
+  await field("Inset").fill("-2");
+  await select("Shape").selectOption("Downhill");
+  await field("Lowest bulb").fill("8");
+  await field("Slope (°)").fill("30");
+  await click("Measurements");
+  await select("Units").selectOption("m");
+  assert.equal(await field("Bulb spacing (cm)").inputValue(), "20.32");
+  await click("Done");
+  await click("Save");
+  // Then units stay local to the map and the last bulb is the lowest.
+  const map = await saved();
+  assert.deepEqual(map.measure, { unit: "m", spacing: 20.32 });
+  const [run] = map.runs;
+  assert.deepEqual([run.x, run.y, run.height, run.finish, run.peak], [6, -3, 17.5, 12, 0]);
+  assert.equal(await field("Lowest bulb").inputValue(), "2.44");
+  assert.equal(await field("Along side").inputValue(), "1.22");
+  assert.equal(await field("Inset").inputValue(), "-0.61");
+  assert.equal(await page.getByText(/Start X|Start Y|Start height|End height/).count(), 0);
 });
 
 async function zoneDesigner(t, native = {}) {
@@ -590,7 +706,7 @@ test("Show Zones suggest whole and partial runs without importing or writing aut
   await page.locator("[data-zone-count]").evaluate((el) => el.scrollIntoView({ block: "start" }));
   await capture("zones-partial");
   assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await click("Save changes");
+  await click("Save");
   // Then only an explicit save writes the private map. The other controller is untouched.
   const commands = await page.evaluate(() => window.commands);
   assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "save"]);
@@ -636,7 +752,7 @@ test("Show Zones guide setup, match a different name and preserve native order i
   });
   await click("Check again");
   assert.match(await status.innerText(), /Linked.*Vendor label/s);
-  await click("Save changes");
+  await click("Save");
   await click("New show");
   await field("Show name").fill("Summer");
   await click("+ Group");
@@ -669,7 +785,7 @@ test("Show Zones flag drift, preserve edits on failure and require an explicit r
     old: { name: "Original", bulbs: [1, 2] },
   });
   await page.locator(".zone-list button").click();
-  await click("Save changes");
+  await click("Save");
   await field("Show Zone name").fill("Private name");
   await page.evaluate(() => {
     window.offline = true;
@@ -689,12 +805,12 @@ test("Show Zones flag drift, preserve edits on failure and require an explicit r
   await field("Zone bulbs").fill("2, 1");
   assert.match(await status.innerText(), /Needs attention/);
   await click("Link Replacement · 2–1");
-  await click("Save changes");
+  await click("Save");
   // Then only the confirmed replacement is persisted. Deleting the local zone never deletes the app zone.
   assert.match(await status.innerText(), /Linked.*Replacement/s);
   page.once("dialog", (dialog) => dialog.accept());
   await click("Remove Show Zone");
-  await click("Save changes");
+  await click("Save");
   const saves = await page.evaluate(() => window.commands.filter((msg) => msg.op === "save"));
   assert.deepEqual(saves.map((msg) => msg.value.show_zones.map((item) => item.zone)), [["old"], ["new"], []]);
   assert.match(await page.locator(".zone-list").innerText(), /Replacement/);
@@ -713,7 +829,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   assert.equal(await page.locator(".zone-list").count(), 1);
   await click("+ Show Zone");
   await field("Zone bulbs").fill("4,8");
-  await click("Save changes");
+  await click("Save");
   await click("New show");
   await field("Show name").fill("Evening");
   await click("+ Group");
@@ -751,7 +867,7 @@ test("Show Zones need an explicit choice between two matching app zones", async 
   assert.match(await status.innerText(), /Link Left <right>/);
   // When choosing the reverse order, then saving the map.
   await click("Link Reverse · 2–1");
-  await click("Save changes");
+  await click("Save");
   // Then keep the selected ID, the independent static order and the unselected suggestion.
   const [item] = await page.evaluate(() => window.commands.at(-1).value.show_zones);
   assert.equal(item.zone, "back");
@@ -760,31 +876,49 @@ test("Show Zones need an explicit choice between two matching app zones", async 
   assert.match(await page.locator(".zone-list button").textContent(), /Left <right>/);
 });
 
-test("Join previous end retains the exact projected position of a slope", async (t) => {
-  // Given a run with nine spacings and a rise of four.
+test("Joined sections follow the slope and heading of an earlier end after saving", async (t) => {
+  // Given nine uphill spacings starting two units above the ground.
   const { page, click } = await designer(t);
   const field = (name) => page.getByLabel(name, { exact: true });
+  const select = (name) => page.getByRole("combobox", { name, exact: true });
+  const saved = () => page.evaluate(() => Object.values(window.workspace.maps)[0].runs[1]);
   await click("Cancel");
   await click("Setup");
   await click("Edit bulbs");
   await field("Last bulb").fill("10");
   await page.locator("dialog select").selectOption("Front");
   await click("Done");
-  await field("End height").fill("5");
-  await field("Centre rise").fill("0");
-
-  // When the next run starts at its projected endpoint.
+  await select("Shape").selectOption("Uphill");
+  await field("Slope (°)").fill("30");
+  await field("Lowest bulb").fill("2");
+  // When a perpendicular return follows that slope around the corner.
   await click("Add section");
   await page.locator("dialog select").selectOption("Right");
+  await field("Last bulb").fill("12");
   await click("Done");
-  await field("Position by side").uncheck();
-  await click("Join previous end");
-
-  // Then the fractional distance and elevation survive without writing a map.
-  assert.ok(Math.abs(Number(await field("Start X").inputValue()) - Math.sqrt(65)) < 1e-9);
-  assert.equal(await field("Start Y").inputValue(), "0");
-  assert.equal(await field("Start height").inputValue(), "5");
-  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+  await select("Start at").selectOption("10");
+  assert.ok(await field("Match height").isChecked());
+  await click("Save");
+  await page.getByText("Map saved.").waitFor();
+  // Then the ends meet half a spacing beyond each lamp, even after an edit.
+  const first = await saved();
+  assert.deepEqual(first.join, { end: 10, height: true });
+  assert.ok(Math.abs(first.x - 9.5 * Math.cos(Math.PI / 6)) < 1e-9);
+  assert.equal(first.y, 0.5);
+  assert.ok(Math.abs(first.height - 6.75) < 1e-9);
+  await click("Refresh");
+  await field("Slope (°)").fill("60");
+  await select("Direction").selectOption({ label: "Left" });
+  await click("Save");
+  await page.getByText("Map saved.").waitFor();
+  const next = await saved();
+  assert.ok(Math.abs(next.x + 4.75) < 1e-9);
+  assert.ok(Math.abs(next.height - 2 - 9.5 * Math.sin(Math.PI / 3)) < 1e-9);
+  await click("Next section");
+  await field("Match height").uncheck();
+  await field("Lowest bulb").fill("3");
+  await click("Save");
+  assert.equal((await saved()).height, 3);
 });
 
 test("Full show separates master and HA settings from per-group controls", async (t) => {
@@ -1383,7 +1517,7 @@ test("switching HA accounts clears unsaved mapping work", async (t) => {
   await page.getByRole("heading", { name: "Shows", exact: true }).waitFor();
   // Then the second admin sees an empty map and neither session issued a write.
   await click("Setup");
-  await page.getByText("0 / 8 bulbs").waitFor();
+  await page.getByRole("button", { name: "8 not mapped" }).waitFor();
   assert.equal(await page.getByLabel("Description").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.ops), ["load", "load"]);
 });
@@ -1395,7 +1529,7 @@ test("Setup reserves hidden ranges across zones, static bulbs and output pattern
     excluded: { name: "Excluded", bulbs: [2, 3] },
     cable: { name: "Cable", bulbs: [6, 7] },
   });
-  await click("Sections");
+  await click("Track Sections");
   await click("Add section");
   const dialog = page.getByRole("dialog");
   assert.equal(await dialog.getByLabel("First bulb", { exact: true }).inputValue(), "6");
@@ -1409,7 +1543,7 @@ test("Setup reserves hidden ranges across zones, static bulbs and output pattern
   await click("Done");
   await click("Rename section");
   await field("Description").fill("Behind trim");
-  await page.getByText("10 / 12 bulbs · 3 hidden").waitFor();
+  await page.getByRole("button", { name: "2 not mapped" }).waitFor();
   assert.equal(await page.locator("[data-plan]").count(), 0);
   await click("Add section");
   assert.equal(await dialog.getByLabel("First bulb", { exact: true }).inputValue(), "11");
@@ -1422,7 +1556,7 @@ test("Setup reserves hidden ranges across zones, static bulbs and output pattern
   await field("Zone bulbs").fill("7");
   assert.match(await field("Zone bulbs").evaluate((el) => el.validationMessage), /hidden/);
   await field("Zone bulbs").fill("1, 2");
-  await click("Save changes");
+  await click("Save");
   await click("New show");
   await field("Show name").fill("Sample");
   await click("+ Group");
@@ -1479,7 +1613,7 @@ test("live identification is opt-in, coalesces edits and restores before discard
   await page.evaluate(() => { window.failRestore = false; });
   await click("Retry restore");
   await click("Cancel");
-  await page.getByText("0 / 12 bulbs").waitFor();
+  await page.getByRole("button", { name: "12 not mapped" }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.commands.slice(3).map((c) => c.op)), ["stop", "load", "stop"]);
 });
 
@@ -1489,25 +1623,25 @@ test("Setup preserves manual coordinates, Show Zones and a custom corner after s
     native: { name: "Entry", bulbs: [1, 2, 4, 5] },
   });
   await page.locator(".zone-list button").click();
-  await click("Sections");
+  await click("Track Sections");
   await page.getByRole("combobox", { name: "Side", exact: true }).selectOption("Front");
+  await page.getByRole("combobox", { name: "Direction" }).selectOption("custom");
   await field("Angle (°)").fill("72.5");
-  await page.getByText("Set a straight slope", { exact: true }).click();
+  await page.getByRole("combobox", { name: "Shape" }).selectOption("Uphill");
   await field("Slope (°)").fill("30");
-  await click("Apply slope");
-  assert.equal(await field("End height").inputValue(), "2.5");
   // When a different section is placed by side and the workspace is reloaded.
   await click("Add section");
   await page.locator("dialog select").selectOption("Right");
   await field("Last bulb").fill("7");
   await click("Done");
-  await click("Save changes");
+  await click("Save");
   await click("Refresh");
   // Then the original measured coordinates and private link are still present.
   const map = await page.evaluate(() => Object.values(window.workspace.maps)[0]);
   assert.deepEqual(map.show_zones, [{ name: "Entry", bulbs: [1, 2, 4, 5], zone: "native" }]);
   const [first, second, third] = map.runs;
   assert.deepEqual([first.start, first.end, first.x, first.y, first.peak], [1, 5, 0, 0, 0]);
+  assert.equal(first.finish, 2.5);
   assert.equal(second.side, undefined);
   assert.equal(second.y, 4);
   assert.equal(third.side, "Right");

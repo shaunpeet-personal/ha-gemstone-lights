@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { draw, reflectedRun, track } from "../custom_components/gemstone_lights/geometry.js";
 
-import { arrange, coverage, splitSection, validateRange } from "../custom_components/gemstone_lights/setup.js";
+import {
+  arrange, coverage, elevation, heightLimited, placeOnSide, profile, reshape, retarget,
+  setLow, setSlope, sideOffsets, splitSection, validateRange,
+} from "../custom_components/gemstone_lights/setup.js";
 
 const up = Object.freeze({
   start: 1, end: 6, skip: [], x: 0, y: 0, direction: 2, height: 2, finish: 5, peak: 0,
@@ -129,4 +132,109 @@ test("a split preserves reversed wiring, exclusions and measured slope endpoints
   near(track(b)[0].height, track(run)[3].height);
   assert.throws(() => splitSection(run, 6), /adjacent/);
   assert.throws(() => validateRange(run, { counts: [4, 4], runs: [] }), /same output/);
+});
+
+test("elevation faces each side consistently across reversed, angled and unassigned runs", () => {
+  // Given two visible sections on a wall and other wiring that should stay out of view.
+  for (const [side, angle] of [["Front", 0], ["Right", -90], ["Rear", -180], ["Left", -270]]) {
+    const first = { ...up, side, direction: 6 };
+    const second = { ...down, side, direction: 1.5 };
+    const runs = [up, first, { ...down, side, hidden: true }, second];
+    // When switching the selection on that wall.
+    const a = elevation(runs, 1), b = elevation(runs, 3);
+    // Then the camera and wall remain fixed. A legacy run stays independent.
+    assert.deepEqual(a.wall, [first, second]);
+    assert.deepEqual(b.wall, a.wall);
+    near(a.angle, angle);
+    near(b.angle, angle);
+    assert.deepEqual([a.index, b.index], [0, 1]);
+    assert.deepEqual(elevation(runs, 0), { wall: [up], angle: 0, index: 0 });
+  }
+});
+
+test("side offsets use clockwise corners and stay stable when a slope changes", () => {
+  // Given a rectangular footprint with one section on each side.
+  const runs = ["Front", "Right", "Rear", "Left"].map((side, i) => ({
+    ...up, side, direction: [2, 0, 6, 4][i], finish: 2,
+  }));
+  const offsets = { along: 2, inset: 1 };
+  // When moving inward from each side and shortening a roof in plan.
+  for (const run of runs) placeOnSide(runs, run, offsets);
+  assert.deepEqual(runs.map((r) => [r.x, r.y]), [[2,1],[5,2],[4,5],[1,4]]);
+  const rear = runs[2];
+  const narrow = runs.slice(1);
+  reshape(narrow, rear, () => setSlope(rear, "Downhill", 30));
+  // Then the offset stays relative to the rear corner as the footprint shrinks.
+  near(sideOffsets(narrow, rear).along, 2);
+  near(sideOffsets(narrow, rear).inset, 1);
+  near(rear.x, 5 * Math.cos(Math.PI / 6) - 1);
+  near(rear.height, 4.5);
+  near(rear.finish, 2);
+});
+
+test("the lowest bulb and pitch follow visible intervals in wiring order", () => {
+  // Given a reversed asymmetric gable with an exclusion and a measured stride.
+  const run = { ...down, start: 12, end: 7, skip: [9], peak: 0.4, stride: 0.63 };
+  const original = track(run);
+  // When only the base height is changed, the old measured profile translates intact.
+  setLow(run, 4);
+  assert.deepEqual(track(run), original.map((p) => ({ ...p, height: p.height + 2 })));
+  // Then an explicit new pitch uses four visible spacings and the correct lower end.
+  for (const [shape, expected] of [
+    ["Downhill", [6, 4, 0]], ["Uphill", [4, 6, 0]], ["Gable", [4, 4, 1]], ["Level", [4, 4, 0]],
+  ]) {
+    setSlope(run, shape, shape === "Level" ? 0 : 30);
+    assert.equal(profile(run).shape, shape);
+    near(profile(run).angle, shape === "Level" ? 0 : 30);
+    [run.height, run.finish, run.peak].forEach((value, i) => near(value, expected[i]));
+    assert.equal(run.stride, undefined);
+  }
+  assert.throws(() => setSlope(run, "Gable", 90), /90°/);
+  assert.equal(profile({ ...run, peak: 9 }).angle, null);
+  assert.deepEqual(profile({ ...up, end: 1 }), { low: 2, angle: 0, shape: "Level" });
+});
+
+test("joined sections retain their position when an edited anchor disappears", () => {
+  // Given a non-adjacent anchor and a return with matching height.
+  const anchor = { ...up };
+  const other = { ...up, start: 13, end: 18, y: 6 };
+  const follower = { ...down, direction: 0, height: 1, finish: 1, join: { end: 6, height: true } };
+  const runs = [anchor, other, follower];
+  arrange(runs);
+  const { lines, dots } = drawing(runs, true);
+  assert.deepEqual(lines[0].at(-1), lines[2][0]);
+  assert.equal(dots.length, 18);
+  // When the source is shortened and then hidden.
+  anchor.end = 5;
+  retarget(runs, 6, anchor);
+  arrange(runs);
+  assert.equal(follower.join.end, 5);
+  const before = track(follower);
+  anchor.hidden = true;
+  retarget(runs, 5, anchor);
+  arrange(runs);
+  // Then no stale reference remains and the return stays where the user left it.
+  assert.equal(follower.join, undefined);
+  assert.deepEqual(track(follower), before);
+});
+
+test("connected single bulbs stay distinct and a join cannot sink below ground", () => {
+  // Given a single bulb at ground level and a connected single bulb.
+  const anchor = { ...up, end: 1, height: 0, finish: 0 };
+  const next = { ...anchor, start: 2, end: 2, join: { end: 1, height: true } };
+  const runs = [anchor, next];
+  arrange(runs);
+  near(next.x, 1);
+  assert.equal(heightLimited(runs, next), false);
+  // When the second section becomes a downhill run.
+  next.end = 8;
+  setSlope(next, "Downhill", 30);
+  arrange(runs);
+  // Then the lower bulb stays at ground level until there is enough clearance.
+  assert.equal(next.finish, 0);
+  assert.equal(heightLimited(runs, next), true);
+  setLow(anchor, 4);
+  arrange(runs);
+  assert.equal(heightLimited(runs, next), false);
+  near(next.finish, 0.75);
 });

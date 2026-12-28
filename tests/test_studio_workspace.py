@@ -930,6 +930,48 @@ def section(start=1, end=8, **options):
     }
 
 
+async def test_section_measurements_and_connections(workspace, vendor):
+    # Given a measured layout with a reversed anchor and a second run.
+    (key,) = (await workspace())["controllers"]
+    anchor = section(8, 1)
+    joined = section(9, 12, join={"end": 1, "height": True})
+    layout = {
+        "counts": [12, 8],
+        "runs": [anchor, joined],
+        "measure": {"unit": "ft", "spacing": 8.5},
+    }
+    await workspace("save", section="maps", key=key, value=layout, revision=0)
+    # When the join points at a start, a hidden end, itself or a later section.
+    for runs in (
+        [anchor, {**joined, "join": {"end": 8, "height": False}}],
+        [{**anchor, "hidden": True}, joined],
+        [anchor, {**joined, "join": {"end": 12, "height": True}}],
+        [joined, anchor],
+        [anchor, {**joined, "hidden": True}],
+        [anchor, {**joined, "automatic": True}],
+    ):
+        await workspace(
+            "save",
+            section="maps",
+            key=key,
+            value={**layout, "runs": runs},
+            revision=1,
+            error="studio_error",
+        )
+    for measure in ({"unit": "m", "spacing": 0}, {"unit": "yards", "spacing": 1}):
+        await workspace(
+            "save",
+            section="maps",
+            key=key,
+            value={**layout, "measure": measure},
+            revision=1,
+            error="invalid_format",
+        )
+    # Then only the original, resolvable layout persists. Saving never writes to hardware.
+    assert (await workspace())["maps"][key] == layout
+    assert not vendor.writes
+
+
 async def test_section_ownership_and_hidden_members(workspace, vendor):
     # Given a reversed section, an excluded bulb and a separate hidden cable.
     (key,) = (await workspace())["controllers"]
