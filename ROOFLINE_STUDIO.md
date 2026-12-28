@@ -9,6 +9,20 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
+## Designer changes after RC5
+
+The installation instructions below describe the published RC5 package.
+The designer instructions describe the development branch. Multi-selection
+groups, private favourites, percentage fields, interactive bulb editing and
+duplication are pending release.
+
+Opening an existing show keeps its groups separate. A group with one
+selection still saves in the original format. A group with several
+selections uses a new format that RC5 cannot read. Take a full backup
+before upgrading. If you save multi-selection shows or drafts, restore the
+pre-upgrade backup along with the previous package when rolling back.
+Keep a separate backup of later work if you want to return to it.
+
 ## Upgrade to RC5
 
 Use this procedure for RC1 through RC4. [Setup](#setup) replaces Mapping.
@@ -113,8 +127,8 @@ zones and renamed entities remain available. Verify the original automation
 targets after the switch. Create Studio shows and schedules in the panel
 and use their IDs in any new HA actions.
 
-Studio keeps its library in a separate versioned HA store. Maps and drafts
-belong to the signed-in admin. Shared shows and schedules are visible to all
+Studio keeps its library in a separate versioned HA store. Maps, favourites and
+drafts belong to the signed-in admin. Shared shows and schedules are visible to all
 Studio admins. Maps and groups refer to HA device registry IDs, so renaming a
 light does not break those links. Rolling back to upstream leaves the Studio
 library on disk. Stop playback and confirm restoration on every controller
@@ -136,13 +150,14 @@ before changing packages or restoring a backup.
 4. Set positions in **Layout** and heights in **Elevation**. Rotate the 3D
    preview to check the joins. Choose **Save** per controller.
    Partial maps are supported.
-5. In **Shows → New show**, name the show and tap **+ Group**. Each group uses
-   one controller. Under **Zones & bulbs**, choose a run or enter numbers such as
-   `1–4, 7, 10`. Static palettes repeat in selection order. A saved show
-   keeps its selected bulbs even when a map changes later. Multiple groups
-   can span controllers. A bulb may appear once per controller in a show.
-6. Animated groups need an exact controller-defined zone and Hub2 firmware
-   1.1.5 for LAN playback. Use at most four per controller. HA-only ranges
+5. In **Shows → New show**, name the show and tap **+ Group**. Under
+   **Zones & bulbs**, choose Show Zones on one or more controllers.
+   Open **Edit selection** for a track section or numbers such as
+   `1–4, 7, 10`. These tools appear directly when there are no Show Zones.
+   A physical bulb may appear once in a show.
+6. Each animated selection needs an exact controller-defined zone and Hub2
+   firmware 1.1.5 for LAN playback. Use at most four animated zones per
+   controller across all groups in the show. HA-only ranges
    work for static colours. The drawing previews the palette, with actual
    animation left to the controller. Relative group brightness is independent
    of the master. HA overrides are optional and default to off for each show.
@@ -274,23 +289,35 @@ of a window under one name while leaving out the bulbs above the window.
 **Check again** reads the selected controller's zone list through the configured
 Gemstone account. A failed read keeps the last known list. Local-only users
 can build static Show Zones without an account. Native effects still require
-Hub2 firmware 1.1.5 and allow up to four animated groups per controller.
+Hub2 firmware 1.1.5 and allow up to four animated zones per controller.
 
-In a show's group, open **Zones & bulbs → Show Zone**. A static group copies
-the bulbs in the order you chose. You can also choose the zone as the
-**Pattern area** under **Spacing and symmetry**. Selections may overlap in the
-map, but two groups in the same show cannot use the same bulb. Shared shows
-store their actual selections and any native effect IDs. To apply later
-map changes to an existing group, select the updated zone and save the show.
+In **Zones & bulbs**, tap **Choose Show Zones**, tick the zones you want and
+tap **Add**. Use **+ Show Zones** to add more. Zones can overlap in a map.
+The picker disables choices that reuse a physical bulb. Static colours
+follow each zone's selected order. Native effects use the controller's order.
+
+Shared shows store the bulb addresses and native IDs they need to play.
+Private map names stay private. After a map change, use **Editing selection**
+to switch to the affected selection, then **Edit selection → Show Zone**
+to replace its bulbs. Save the show to keep the change.
 
 ## Show designer
 
 New shows, drafts and saved shows open on **Full show**. This view shows
 the entire mapped layout in 3D. Set the show name, master brightness and
 permissions for Home Assistant to override brightness or speed here.
-The group list shows each group's colours, controller, bulb count and
-native zone when applicable. Tap a row to edit **Zones & bulbs**, or
+A group shares a palette, relative brightness and animation across its
+selections. Each selection has its own controller, bulb order and static
+brightness overrides or native zone. The palette and any mirroring start
+over for each selection. The group list summarizes these assignments. Tap a row to edit **Zones & bulbs**, or
 choose **+ Group** to start an empty group.
+
+To make a variation, tap the copy icon on a shared show or private draft.
+This opens an independent copy with the same groups and settings. Saving
+creates a new item. The original and its schedules stay unchanged. To reuse
+a group's appearance, tap its copy icon on **Full show** or **Duplicate
+group** in **Zones & bulbs**. Assign fresh bulbs or zones to the new group.
+Individual bulb overrides belong to the original selection.
 
 The arrows above the preview cycle through **Full show** and each group.
 Tap the name between the arrows to jump directly to one. Groups use
@@ -299,7 +326,7 @@ your edits and leaves playback alone. **Save draft**, **Share show** and
 **Preview live** always apply to the whole show.
 
 The preview stays in view as you scroll. While editing a group, use the
-lower-right switch to choose a view. **Editing** shows the group's bulbs
+lower-right switch to choose a view. **Editing** shows the active selection
 in selection order, even without a map. Bulb numbers appear when
 there is room. **Full 3D** draws every mapped run and colours the mapped
 bulbs in the whole show. Rotate and zoom to check placement. Set positions
@@ -313,25 +340,36 @@ Select a group, then expand the sections you need. Collapsed sections
 summarize the current settings.
 
 - **Colours & brightness** edits the RGBW palette, the group's relative
-  level and any individual static bulb levels.
+  level and any individual static bulb levels. Pick a preset or set RGB
+  and the dedicated **White** channel (0–255). Tap the star to save up to
+  24 private favourites. Tap a saved swatch to apply it, then the filled
+  star to remove it from favourites. Removing a favourite leaves the show
+  colour intact. The preview approximates the combined emitters on an RGB
+  screen. Playback uses the actual RGBW channels.
 - **Animation** offers **Static** for fixed colours, **Stationary** for
   effects such as Pulse and Fade, and **Moving** for effects such as Wave
   and Chase. Selecting a native effect reveals its speed, direction and
   RGBW background in this section. Each effect determines how it uses them.
-- **Zones & bulbs** selects a controller and either individual bulbs, a
-  pattern or a native zone. This section opens automatically for a new group.
+- **Zones & bulbs** opens automatically for a new group. To combine custom
+  ranges use **+ Selection** after choosing the first set of bulbs. Where
+  Show Zones exist, open **Edit selection** to reach these controls.
   For static lighting, **Copy bulbs from zone** takes a one-time copy of a
   native zone's bulb numbers. Edit the selection freely. The native zone
   stays unchanged.
 
 ### Individual brightness
 
-For a static group, choose the bulbs first. Under **Colours & brightness →
-Individual bulbs**, pick a bulb number and enter a level from 0 to 255.
-That level replaces the group default for this bulb. For example, leave
-the group at 100, raise a peak to 255 and set a nearby bulb to 0. The show
-master still dims all three levels together. **Use group level** removes
-the selected override.
+In **Editing**, tap a static bulb, or tap the bulb icon to see numbered
+pages for the selected controller. Jump to a number, check **Include bulb**
+or clear it, and adjust brightness. A dot marks a brightness override.
+Hidden bulbs and bulbs assigned elsewhere are unavailable. **Done** keeps
+the changes in the editor. **Cancel** discards them.
+
+You can also choose an assigned bulb under **Colours & brightness →
+Individual bulbs**. Levels run from 0 to 100%. For example, set the group
+to 40%, a peak to 100% and a nearby bulb to 0%. The master dims all three
+together. **Use group level** removes the selected override. Percentage
+fields round for display. Unedited values retain their original precision.
 
 An override stays with its physical bulb when the selection is reordered.
 Mirroring the palette changes colours only. Removing a bulb or changing
@@ -356,15 +394,16 @@ Select **Wired in reverse** if the destination starts at
 the opposite end. Check the heights and 3D view, then save. This copies the
 placement once. The destination retains its own addresses and skipped bulbs.
 
-In a static group, open **Zones & bulbs → Spacing and symmetry**. Choose
-a mapped run or an output. A run follows its visible wire order, including reversed runs
+In a static group, open **Zones & bulbs**, expand **Edit selection** if
+shown, then choose **Spacing and symmetry**. Select a Show Zone, mapped
+run or output. A run follows its visible wire order, including reversed runs
 and skips. An output follows visible addresses in ascending order. For example, choose **Both
 ends inward**, spacing 6, group size 2 and offset 1 to leave the first bulb
 at each end dark, then light two bulbs every six positions toward the centre.
 **Centre outward** starts with the middle bulb or middle pair. **Mirror
 selected bulbs** reflects existing picks within the chosen area.
 
-Inspect the proposed bulb numbers. **Use pattern** replaces this group's
+Inspect the proposed bulb numbers. **Use pattern** replaces the active
 selection and **Add to selection** appends new picks. Adjust individual
 numbers as needed. **Mirror colours from both ends** repeats the palette
 from the two ends of the selection toward its middle. Saving the show
@@ -443,9 +482,12 @@ script or automation.
 ```
 
 `studio.shows` and `studio.schedules` are dictionaries keyed by ID. Shows
-include brightness, override permissions and group summaries. Presets
+include brightness, override permissions and group summaries. Each group
+lists controller light entities in `controllers`. The original `controller`
+field contains the single entity or `null` for multiple controllers.
+The bulb count sums all selections. Presets
 include ordered show IDs, minutes, order, date range, annual recurrence,
-enabled state and eligibility. Private drafts, maps, session tokens and
+enabled state and eligibility. Private drafts, maps, favourites, session tokens and
 restoration data are excluded. Inspect `studio.current_schedule_id` or
 `studio.candidate_schedule_ids` before using a current action. The shortcut
 reports an error if there is no unique match. For playback across midnight,

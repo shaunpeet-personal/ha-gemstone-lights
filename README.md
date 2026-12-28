@@ -6,6 +6,11 @@ on the full layout and in its side elevation. Tap the unmapped bulb count
 to find gaps. Reserve hidden wiring and combine visible sections into
 [Show Zones](ROOFLINE_STUDIO.md#show-zones). The **?** tab opens Help.
 
+**In development after RC5** — The [show designer](ROOFLINE_STUDIO.md#show-designer)
+can share one group across controllers, pick several Show Zones, save private
+RGBW favourites, adjust individual bulbs in the preview and duplicate designs.
+Back up HA before saving a multi-selection group. RC5 cannot read that group format.
+
 [Upgrade RC1 through RC4 in place](ROOFLINE_STUDIO.md#upgrade-to-rc5).
 Existing maps open in their original positions. Back up HA first. Earlier
 versions cannot safely edit maps saved with the new section settings.
