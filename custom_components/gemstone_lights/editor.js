@@ -31,6 +31,12 @@ export const styles = `
   .zone-runs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:5px}
   .zone-runs label {padding:5px 9px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
   .zone-runs input {flex:none}
+  .zone-choices {max-height:52dvh;overflow:auto;margin:10px 0}
+  .zone-choices h3 {margin:10px 0 4px}
+  .zone-choices label:has(:disabled) {opacity:.65}
+  .zone-choices small {display:block;color:var(--muted)}
+  .selection-tools > summary {font-weight:600;padding:12px 0}
+  .selection-tools {border-top:1px solid var(--line)}
   .zone-runs label:has(:checked,:indeterminate) {border-color:var(--primary-color,#00697b)}
   .zone-status {border-left:4px solid #ba8629;background:var(--primary-background-color,#f4f6fa);
     border-radius:8px;padding:10px 12px;margin:12px 0}
@@ -472,6 +478,8 @@ export class StudioEditor {
     if (this.renderedGroup && this.main.querySelector(".fold")) {
       const open = [...this.main.querySelectorAll(".fold[open]")].map((el) => el.dataset.fold);
       this.groupFolds.set(this.renderedGroup, new Set(open));
+      this.selectionOpen = this.renderedGroup === this.item?.groups?.[this.selected] &&
+        this.main.querySelector(".selection-tools")?.open;
     }
     this.bindings = [];
     this.renderTabs();
@@ -1234,6 +1242,8 @@ export class StudioEditor {
       : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
     this.updateBulbControls(g);
     const current = this.currentZone(target);
+    const selector = this.main.querySelector(".selection-switch select");
+    if (selector) selector.selectedOptions[0].textContent = `${selector.selectedIndex + 1}. ${this.targetLabel(target)}`;
     const picker = this.main.querySelector("[data-show-zone] select");
     if (picker) picker.value = current ? String(this.groupZones(target).indexOf(current)) : "";
     summary("bulbs", escape(this.membership(g)));
@@ -1251,12 +1261,96 @@ export class StudioEditor {
     return `${group.targets.length} selections · ${count} controller${count === 1 ? "" : "s"} · ${bulbCount(bulbTotal(group))}`;
   }
 
-  selectionControls(group) {
-    const choices = group.targets.map((t, i) => [i, this.targetLabel(t)]);
-    const index = this.targetIndex.get(group) ?? 0;
-    return (choices.length > 1 ? this.field("Editing selection", index,
-      (v) => this.act("selectTarget", v), "select", { view: true, items: choices }) : "") +
-      actions(button("+ Selection", "addTarget"), choices.length > 1 ? button("Remove selection", "removeTarget", "", "remove") : "");
+  selectionSwitcher(group) {
+    if (group.targets.length < 2) return "";
+    return this.field("Editing selection", this.targetIndex.get(group) ?? 0,
+      (v) => this.act("selectTarget", v), "select", {
+        view: true, items: group.targets.map((t, i) => [i, `${i + 1}. ${this.targetLabel(t)}`]),
+      });
+  }
+
+  availableZones() {
+    return Object.entries(this.data.controllers).flatMap(([controller, device]) => {
+      const target = { controller, counts: device.counts };
+      const zones = this.groupZones(target);
+      return zones.length ? [{ device, target, zones }] : [];
+    });
+  }
+
+  chooseZones(group) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "bulb-dialog";
+    dialog.setAttribute("aria-label", "Show Zones");
+    const options = [];
+    const assigned = this.item.groups.flatMap(parts);
+    const rows = this.availableZones().map(({ device, target, zones }) => {
+      const sameDevice = assigned.filter((t) => t.controller === target.controller);
+      const occupied = new Set(sameDevice.flatMap((t) => t.bulbs));
+      const patterns = sameDevice.filter((t) => t.zone).length;
+      const labels = zones.map((zone) => {
+        const link = zoneLink(zone, device.native);
+        const reason = zone.bulbs.some((n) => occupied.has(n)) ? "In use"
+          : group.animation && (!link.key || device.firmware !== "1.1.5") ? "Static only" : "";
+        options.push({ target, zone, link, patterns, reason });
+        return `<label class="check"><input type="checkbox"><span>${escape(zone.name)}<small></small></span></label>`;
+      });
+      return `<h3>${escape(device.name)}</h3><div class="zone-runs">${labels.join("")}</div>`;
+    });
+    dialog.innerHTML = `<h2>Show Zones</h2><div class="zone-choices">${rows.join("")}</div>
+      <div class="actions"><button>Cancel</button><button class="primary">Add</button></div>`;
+    const boxes = [...dialog.querySelectorAll("input")];
+    const add = dialog.querySelector(".primary");
+    const selected = () => options.filter((_, i) => boxes[i].checked);
+    const current = this.target(group);
+    const replace = !current.bulbs.length;
+    const update = () => {
+      const picks = selected();
+      const capacity = 128 - assigned.length + Number(replace);
+      const used = new Map();
+      for (const { target, zone } of picks) {
+        if (!used.has(target)) used.set(target, { count: 0, bulbs: new Set() });
+        const entry = used.get(target);
+        entry.count++;
+        for (const bulb of zone.bulbs) entry.bulbs.add(bulb);
+      }
+      boxes.forEach((box, i) => {
+        const { target, zone, patterns, reason } = options[i];
+        const other = used.get(target);
+        const status = reason || (!box.checked && (
+          picks.length >= capacity ? "Selection limit"
+          : group.animation && patterns + (other?.count ?? 0) >= 4 ? "Zone limit"
+          : other && zone.bulbs.some((n) => other.bulbs.has(n)) ? "Overlap" : ""));
+        box.disabled = !!status;
+        box.parentElement.querySelector("small").textContent = status || bulbCount(zone.bulbs.length);
+      });
+      add.disabled = !picks.length;
+      add.textContent = picks.length ? `Add (${picks.length})` : "Add";
+    };
+    dialog.addEventListener("change", update);
+    dialog.querySelector("button").onclick = () => dialog.close();
+    add.onclick = () => {
+      const additions = selected().map(({ target, zone, link }) => {
+        const next = { ...target, bulbs: [...zone.bulbs] };
+        this.zoneChoices.set(next, zone);
+        if (group.animation) {
+          this.modeMemory.set(next, { static: { bulbs: next.bulbs } });
+          next.zone = link.key;
+          next.bulbs = [...link.native.bulbs];
+        }
+        return next;
+      });
+      const index = replace ? group.targets.indexOf(current) : group.targets.length;
+      group.targets.splice(index, Number(replace), ...additions);
+      this.targetIndex.set(group, index);
+      this.main.querySelector(".selection-tools").open = false;
+      this.markEdited();
+      dialog.close();
+      this.render();
+    };
+    this.main.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    update();
+    dialog.showModal();
   }
 
   colourFields(label, color, update, remove = "") {
@@ -1458,7 +1552,9 @@ export class StudioEditor {
     const animationOk = d?.firmware === "1.1.5" && native.length > 0;
     const animated = !!group.animation;
     const picker = this.devicePicker(target.controller, (key) => this.act("groupDevice", key));
-    const choices = this.selectionControls(group);
+    const hasZones = this.availableZones().length > 0;
+    const choices = actions(button("+ Selection", "addTarget"),
+      group.targets.length > 1 ? button("Remove selection", "removeTarget", "", "remove") : "");
     const remove = actions(button("Remove group", "removeGroup", "", "remove"));
     if (!count || !same(target.counts, d?.counts))
       return choices + picker + hint("Controller or outputs changed. Remove this group or choose a new controller.") + remove;
@@ -1481,7 +1577,7 @@ export class StudioEditor {
         return [String(i), `${item.name} · ${link.status} · ${bulbCount(item.bulbs.length)}`];
       })],
       view: true,
-    })}</div>` : hint("Create reusable selections in Setup → Show Zones.");
+    })}</div>` : "";
     let editingLevels;
     const selection = animated
       ? this.field("Native zone", target.zone ?? "", (id) => id && this.act("zone", id), "select", {
@@ -1490,7 +1586,12 @@ export class StudioEditor {
             ...native.map(([key, z]) => [key, z.name]),
           ],
         })
-      : `${runs.length ? actions(...runs.flatMap((r, i) => r.hidden ? [] : [button(runName(r, i), "fromRun", i)])) : ""}
+      : `${runs.some((r) => !r.hidden) ? this.field("Track section", "", (v) => {
+          if (v) this.act("fromRun", v);
+        }, "select", {
+          items: [["", "Choose a section…"], ...runs.flatMap((r, i) => r.hidden ? [] : [[i, runName(r, i)]])],
+          view: true,
+        }) : ""}
         ${native.length ? this.field("Copy bulbs from zone", "", (id) => {
           if (id) this.act("fromZone", id);
         }, "select", {
@@ -1508,10 +1609,13 @@ export class StudioEditor {
           this.checkConflict(target, ids);
           selectBulbs(target, ids, editingLevels);
         }, "text", { length: 400000 })}`;
-    const targets = this.fold("bulbs", "Zones &amp; bulbs",
-      choices + picker + hint(`${count} bulbs · ${native.length} native zone${native.length === 1 ? "" : "s"}`) +
+    const tools = picker + zonePicker +
       (hidden.size ? hint(`Hidden bulbs · ${bulbRanges([...hidden].sort((a, b) => a - b))}`) : "") +
-      zonePicker + selection + remove);
+      selection + choices;
+    const targets = this.fold("bulbs", "Zones &amp; bulbs", (hasZones
+      ? actions(button(bulbTotal(group) ? "+ Show Zones" : "Choose Show Zones", "chooseZones", "", "primary")) +
+        `<details class="selection-tools" ${this.selectionOpen ? "open" : ""}><summary>Edit selection</summary>${tools}</details>`
+      : tools) + remove);
     return colours + animation + targets;
   }
 
@@ -1565,7 +1669,7 @@ export class StudioEditor {
     if (group) this.expanded = this.groupFolds.get(group) ?? new Set(bulbTotal(group) ? [] : ["bulbs"]);
     const settings = group
       ? this.bind(group, "name", "Group name", "text", { placeholder: `Group ${this.selected + 1}` }) +
-        this.groupControls(group)
+        `<div class="selection-switch">${this.selectionSwitcher(group)}</div>` + this.groupControls(group)
       : this.showControls(show);
     return `<div class="designer-head">
       ${this.scopePicker()}
@@ -1590,6 +1694,7 @@ export class StudioEditor {
     this.groupFolds = new WeakMap();
     this.renderedGroup = null;
     this.targetIndex = new WeakMap();
+    this.selectionOpen = false;
     this.modeMemory = new WeakMap();
     this.zoneChoices = new WeakMap();
     this.bulbGroup = null;
@@ -1904,11 +2009,14 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
+        case "chooseZones":
+          this.chooseZones(group);
+          return;
         case "selectTarget":
           this.targetIndex.set(group, Number(arg));
           break;
         case "addTarget": {
-          if (!target.bulbs.length) throw Error("Choose bulbs first.");
+          if (group.targets.some((part) => !part.bulbs.length)) throw Error("Finish the empty selection first.");
           if (this.item.groups.flatMap(parts).length >= 128) throw Error("Selection limit reached.");
           const devices = Object.keys(this.data.controllers);
           const controller = devices.find((key) => !group.targets.some((t) => t.controller === key)) ?? target.controller;
