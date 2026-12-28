@@ -478,10 +478,7 @@ async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, free
     assert len(vendor.writes) == 3 and vendor.writes[-1][3]["colorB"]["value"] == 255
 
 
-async def test_partial_write_compensates_first_controller(
-    workspace, vendor, loaded_entry, hass
-):
-    # Given two controllers, one without any native zones.
+async def add_controller(vendor, loaded_entry, hass):
     vendor.devices.append(
         {
             "id": "aux",
@@ -495,6 +492,84 @@ async def test_partial_write_compensates_first_controller(
     loaded_entry._discovery_next = None
     await loaded_entry.async_refresh()
     await hass.async_block_till_done()
+
+
+async def test_shared_appearance_across_controllers(
+    workspace, vendor, loaded_entry, hass
+):
+    # Given the same labels on two devices and a separate RC5 group.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    value = design(one, bulbs=[2])
+    value["groups"].append(
+        {
+            "name": "Both",
+            "colors": [255],
+            "level": 128,
+            "targets": [
+                {
+                    "controller": key,
+                    "counts": [12, 8],
+                    "bulbs": [1],
+                    "bulb_levels": {"1": level},
+                }
+                for key, level in [(one, 32), (two, 64)]
+            ],
+        }
+    )
+    # When the combined group is saved and played.
+    await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    await action(hass, "start_show", show_id=SHOW)
+    # Then bulb levels stay local and the catalog exposes only the entity IDs.
+    frames = {w[1]: w[3]["architectural"]["staticColors"] for w in vendor.writes}
+    assert frames["hub"] == [
+        {"lights": [1], "color": 128},
+        {"lights": [0], "color": 32},
+    ]
+    assert frames["aux"] == [{"lights": [0], "color": 64}]
+    info = (await studio_info(hass))["shows"][SHOW]["groups"]
+    assert info[1]["controller"] is None and info[1]["bulb_count"] == 2
+    assert len(set(info[1]["controllers"])) == 2
+    assert all(entity.startswith("light.") for entity in info[1]["controllers"])
+    assert info[0]["controllers"] == [info[0]["controller"]]
+    assert "targets" not in (await workspace())["shows"][SHOW]["groups"][0]
+
+
+async def test_secondary_selection_guards(workspace, vendor, loaded_entry, hass):
+    # Given a shared selection spanning two controllers.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    value = design(one)
+    parts = [{"controller": key, "counts": [12, 8], "bulbs": [4]} for key in (one, two)]
+    value["groups"] = [
+        {"name": "Both", "colors": [255], "level": 128, "targets": parts}
+    ]
+    await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    # When the second address is hidden, double-booked, stale or given another bulb's level.
+    await workspace(
+        "save",
+        section="maps",
+        key=two,
+        revision=1,
+        error="studio_error",
+        value={"counts": [12, 8], "runs": [section(4, 4, hidden=True)]},
+    )
+    parts[1]["controller"] = one
+    await workspace("preview", value=value, error="studio_error")
+    parts[1].update(controller=two, counts=[20])
+    await workspace("preview", value=value, error="studio_error")
+    parts[1].update(counts=[12, 8], bulb_levels={"5": 40})
+    await workspace("preview", value=value, error="invalid_format")
+    # Then every failure precedes playback or mutation of the saved show.
+    assert not vendor.writes
+    assert (await workspace())["revision"] == 1
+
+
+async def test_partial_write_compensates_first_controller(
+    workspace, vendor, loaded_entry, hass
+):
+    # Given two controllers, one without any native zones.
+    await add_controller(vendor, loaded_entry, hass)
     one, two = (await workspace())["controllers"]
     value = design(one)
     # An edit must not invalidate an existing multi-show rotation.
@@ -582,7 +657,24 @@ async def test_native_limits_and_layout_drift(workspace, vendor, loaded_entry, h
     assert "four" in await workspace(
         "save", section="shows", key=SHOW, revision=0, value=value, error="studio_error"
     )
-    value["groups"].pop()
+    # The same limit applies when a single appearance drives several native zones.
+    targets = [
+        {k: group[k] for k in ("controller", "counts", "zone", "bulbs")}
+        for group in value["groups"]
+    ]
+    value["groups"] = [
+        {
+            "name": "All",
+            "colors": [255],
+            "level": 128,
+            "animation": "wave",
+            "targets": targets,
+        }
+    ]
+    assert "four" in await workspace(
+        "save", section="shows", key=SHOW, revision=0, value=value, error="studio_error"
+    )
+    targets.pop()
     await workspace("save", section="shows", key=SHOW, revision=0, value=value)
     vendor.settings["hub"]["pixelCount"] = [10, 10]
     await loaded_entry.async_refresh()

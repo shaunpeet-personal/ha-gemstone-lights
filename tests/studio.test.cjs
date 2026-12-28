@@ -1684,3 +1684,36 @@ test("the Help tab preserves unsaved work and keeps Stop available", async (t) =
   assert.equal(await page.locator(".run-label").innerText(), "New edge");
   assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
 });
+
+test("one appearance spans controllers and round trips with legacy groups", async (t) => {
+  // Given an existing two-group show and a second selection on another controller.
+  const { page, click, fold } = await designer(t);
+  const choices = page.getByRole("combobox", { name: "Editing selection" });
+  const bulbs = page.getByLabel(/Bulbs, for example/);
+  await fold("bulbs").click();
+  await click("+ Selection");
+  await bulbs.fill("6-8");
+  await choices.selectOption("0");
+  assert.equal(await bulbs.inputValue(), "1, 2, 3, 4, 5");
+  // When saved privately and reopened, the new group has a shared palette.
+  await click("Save draft");
+  const draft = await page.evaluate(() => Object.values(window.workspace.drafts)[0]);
+  const [group, motion] = draft.groups;
+  assert.deepEqual(group.targets.map((part) => part.controller), ["a".repeat(32), "b".repeat(32)]);
+  assert.deepEqual(group.targets[1].bulbs, [6, 7, 8]);
+  assert.deepEqual(group.colors, [255]);
+  assert.equal(motion.zone, "edge");
+  assert.equal(motion.targets, undefined);
+  await click("Cancel");
+  await page.getByRole("button", { name: "Open", exact: true }).last().click();
+  await click("Next group");
+  // Then removing a selection restores the single-controller representation.
+  await fold("bulbs").click();
+  await choices.selectOption("1");
+  await click("Remove selection");
+  await click("Save draft");
+  const saved = await page.evaluate(() => window.commands.filter((m) => m.op === "save").at(-1).value);
+  assert.equal(saved.groups[0].controller, "a".repeat(32));
+  assert.deepEqual(saved.groups[0].bulbs, [1, 2, 3, 4, 5]);
+  assert.equal(saved.groups[0].targets, undefined);
+});
