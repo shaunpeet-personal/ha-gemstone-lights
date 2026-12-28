@@ -817,6 +817,61 @@ test("Full 3D keeps wire addresses distinct and stays visible while scrolling", 
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 });
 
+test("the preview and group picker stay pinned inside an auto-height HA panel", async (t) => {
+  // Given a long editor in an auto-height custom panel beside the HA sidebar.
+  const { page, fold, button, capture } = await designer(t);
+  await page.evaluate(() => { document.body.style.height = "auto"; });
+  await page.addStyleTag({ content: "@media (min-width: 900px) { body { padding-left: 240px } }" });
+  await fold("colours").click();
+  await fold("bulbs").click();
+  const host = page.locator("gemstone-roofline-studio");
+  const head = page.locator(".designer-head");
+  // Hit the visible controls directly so locator clicks cannot scroll them into view.
+  const pressPinned = async (label) => {
+    const box = await button(label).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+
+  // When scrolling over the editor, let the browser choose the scroll container.
+  for (const [width, height] of [[1100, 800], [360, 700], [740, 360]]) {
+    await page.setViewportSize({ width, height });
+    await host.evaluate((el) => { el.scrollTop = 0; });
+    await page.mouse.move(width - 50, height - 60);
+    await page.mouse.wheel(0, 550);
+    await page.waitForFunction(() =>
+      window.scrollY + document.querySelector("gemstone-roofline-studio").scrollTop > 200);
+
+    // Then only Studio scrolls. Both the group picker and preview stay above the controls.
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+    assert.equal((await head.boundingBox()).y, 0);
+    assert.ok((await page.locator("#show-scope").boundingBox()).y >= 0);
+    const preview = await page.locator("#preview").boundingBox();
+    assert.ok(preview.y > 0 && preview.y + preview.height < height);
+    await capture("panel-scroll-" + width);
+  }
+
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+
+  // Changing preview mode while scrolled keeps both live actions within reach.
+  await pressPinned("Preview live");
+  const stop = await button("Stop live preview").boundingBox();
+  const apply = await button("Apply & restart").boundingBox();
+  assert.equal((await head.boundingBox()).y, 0);
+  assert.equal(stop.y, apply.y);
+  assert.ok(stop.y > 0 && stop.y + stop.height <= page.viewportSize().height);
+  await capture("panel-scroll-live");
+  await pressPinned("Stop live preview");
+  await button("Preview live").waitFor();
+
+  // Switching groups from the pinned controls returns to the first field.
+  await pressPinned("Next group");
+  const field = page.getByLabel("Group name");
+  assert.equal(await field.inputValue(), "Motion");
+  const name = await field.boundingBox();
+  assert.ok(name.y >= (await head.boundingBox()).height && name.y + name.height <= page.viewportSize().height);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load", "preview", "stop"]);
+});
+
 test("compact preview exposes only the other destination and keeps details on demand", async (t) => {
   // Given the phone designer and the local Editing view.
   const { page, button, click, capture } = await designer(t);
