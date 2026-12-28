@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { draw, reflectedRun, track } from "../custom_components/gemstone_lights/geometry.js";
 
+import { arrange, coverage, splitSection, validateRange } from "../custom_components/gemstone_lights/setup.js";
+
 const up = Object.freeze({
   start: 1, end: 6, skip: [], x: 0, y: 0, direction: 2, height: 2, finish: 5, peak: 0,
 });
@@ -98,4 +100,33 @@ test("Plan and 3D connect only matching ridges without inventing a bulb", () => 
       assert.deepEqual(lines.map((line) => line.length), [6, 6]);
     }
   }
+});
+
+test("four-sided placement reflows only automatic visible sections", () => {
+  // Given a measured section, four equal walls and a hidden cable.
+  const runs = ["Front", "Right", "Rear", "Left"].map((side, i) => ({
+    ...up, start: 7 + i * 6, end: 12 + i * 6, finish: 2, side, automatic: true,
+  }));
+  const hidden = { ...runs[0], start: 31, end: 33, hidden: true };
+  const layout = { counts: [33], runs: [up, hidden, ...runs] };
+  // When the wall positions are estimated from the viewpoint facing the front.
+  arrange(layout.runs);
+  // Then all labels are accounted for and the measured section is untouched.
+  assert.deepEqual(runs.map((r) => [r.x, r.y, r.direction]), [[0,0,2],[6,0,0],[6,6,6],[0,6,4]]);
+  assert.deepEqual(coverage(layout), { used: 33, free: [] });
+  assert.deepEqual(track(hidden), []);
+  assert.throws(() => validateRange({ start: 31, end: 31, skip: [] }, layout), /assigned/);
+});
+
+test("a split preserves reversed wiring, exclusions and measured slope endpoints", () => {
+  // Given a descending wire order with a gap.
+  const run = { ...up, start: 8, end: 1, skip: [6], name: "Edge", side: "Rear" };
+  // When split into two sections.
+  const [a, b] = splitSection(run, 4);
+  // Then the split neither frees the excluded label nor moves the new starting bulb.
+  assert.deepEqual([a.end, a.skip, b.start, b.end, b.skip], [5,[6],4,1,[]]);
+  near(track(b)[0].x, track(run)[3].x);
+  near(track(b)[0].height, track(run)[3].height);
+  assert.throws(() => splitSection(run, 6), /adjacent/);
+  assert.throws(() => validateRange(run, { counts: [4, 4], runs: [] }), /same output/);
 });

@@ -106,6 +106,7 @@ async def test_private_workspace_and_revision(
         "runs": [
             {
                 "name": "Run",
+                "side": "Front",
                 "start": 1,
                 "end": 10,
                 "skip": [2],
@@ -910,3 +911,154 @@ async def test_incomplete_group_stays_private(workspace, vendor):
     saved = await workspace()
     assert not saved["shows"] and not vendor.writes
     assert saved["drafts"][SHOW]["groups"][0]["bulbs"] == []
+
+
+def section(start=1, end=8, **options):
+    return {
+        "name": "Edge",
+        "side": "Front",
+        "start": start,
+        "end": end,
+        "skip": [],
+        "x": 0,
+        "y": 2.5,
+        "direction": 2,
+        "height": 2,
+        "finish": 3,
+        "peak": 0,
+        **options,
+    }
+
+
+async def test_section_ownership_and_hidden_members(workspace, vendor):
+    # Given a reversed section, an excluded bulb and a separate hidden cable.
+    (key,) = (await workspace())["controllers"]
+    runs = [
+        section(8, 1, skip=[2], direction=1.5),
+        section(9, 12, hidden=True, side="Right"),
+    ]
+    layout = {"counts": [12, 8], "runs": runs}
+    await workspace("save", section="maps", key=key, value=layout, revision=0)
+    # When a section overlaps a hidden label or a Show Zone includes one.
+    for label in (2, 9, 12):
+        for invalid in (
+            {**layout, "runs": [*runs, section(label, label)]},
+            {**layout, "show_zones": [{"name": "Edge", "bulbs": [1, label]}]},
+        ):
+            await workspace(
+                "save",
+                section="maps",
+                key=key,
+                value=invalid,
+                revision=1,
+                error="studio_error",
+            )
+        for collection in ("drafts", "shows"):
+            await workspace(
+                "save",
+                section=collection,
+                key=SHOW,
+                value=design(key, bulbs=[label]),
+                revision=1,
+                error="studio_error",
+            )
+        await workspace(
+            "preview", value=design(key, bulbs=[label]), error="studio_error"
+        )
+    # Then native effects cannot include hidden members either. The next output is independent.
+    await workspace(
+        "preview",
+        value=design(key, bulbs=[11, 12, 13], animation="wave", zone="front"),
+        error="studio_error",
+    )
+    saved = await workspace(
+        "save", section="shows", key=SHOW, value=design(key, bulbs=[1, 13]), revision=1
+    )
+    assert saved["revision"] == 2 and saved["maps"][key] == layout
+    assert not vendor.writes
+
+
+async def test_preserve_legacy_placement_and_protect_shared_show(
+    workspace, vendor, hass, hass_admin_user
+):
+    # Given a pre-Setup map with measured coordinates and no recorded side.
+    (key,) = (await workspace())["controllers"]
+    old = section(stride=0.75)
+    del old["side"]
+    layout = {
+        "counts": [12, 8],
+        "runs": [old],
+        "show_zones": [{"name": "Eave", "bulbs": [1, 2]}],
+    }
+    library = hass.data[PLAYER].library
+    library.data["users"][hass_admin_user.id] = {"maps": {key: layout}, "drafts": {}}
+    # When saving without editing the placement, and then trying to hide a shared bulb.
+    await workspace("save", section="maps", key=key, value=layout, revision=0)
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=1)
+    for run in ({**old, "end": 7}, section(skip=[3]), section(10, 13)):
+        await workspace(
+            "save",
+            section="maps",
+            key=key,
+            value={**layout, "runs": [run]},
+            revision=2,
+            error="studio_error",
+        )
+    # Then no migration, reassignment or partial change has taken place.
+    result = await workspace()
+    assert result["maps"][key] == layout and result["revision"] == 2
+    assert not vendor.writes
+
+
+async def test_identification_colors_and_restore(workspace, vendor, hass, freezer):
+    # Given a reversed range with one excluded bulb.
+    (key,) = (await workspace())["controllers"]
+    value = {"controller": key, "counts": [12, 8], "start": 5, "end": 1, "skip": [3]}
+
+    def colors():
+        return {
+            light + 1: item["color"]
+            for item in vendor.writes[-1][3]["architectural"]["staticColors"]
+            for light in item["lights"]
+        }
+
+    # When live edits change the section and eventually narrow it to one bulb.
+    result = await workspace("identify", value=value)
+    assert colors() == {1: 255, 2: 0xFFE6CC, 3: 0x0088FF, 4: 0xFFE6CC, 5: 0x00FF00}
+    token = result["session"]["token"]
+    freezer.tick(timedelta(seconds=3))
+    await workspace(
+        "identify", token=token, value={**value, "hidden": True, "skip": []}
+    )
+    assert colors()[2] == colors()[4] == 0x0088FF
+    freezer.tick(timedelta(seconds=3))
+    single = await workspace(
+        "identify", token=token, value={**value, "start": 1, "skip": []}
+    )
+    assert colors() == {1: 0x00FF00}
+    await elapse(hass, freezer, 3)
+    assert colors() == {1: 255}
+    await elapse(hass, freezer, 3)
+    assert colors() == {1: 0x00FF00}
+    # Then alternating does not renew the original idle deadline or lose the snapshot.
+    assert (await workspace())["session"]["due"] == single["session"]["due"]
+    await elapse(hass, freezer, 85)
+    assert (await workspace())["session"] is None
+    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
+async def test_identification_validation_and_new_owner(
+    workspace, vendor, hass, freezer
+):
+    # Given two outputs and a single-bulb identification.
+    (key,) = (await workspace())["controllers"]
+    value = {"controller": key, "counts": [12, 8], "start": 12, "end": 12}
+    for invalid in ({"end": 13}, {"skip": [12]}, {"start": 7, "skip": [9, 9]}):
+        await workspace("identify", value={**value, **invalid}, error="studio_error")
+    await workspace("identify", value=value)
+    # When another writer takes ownership before the next colour change.
+    vendor.states["hub"] = {"onState": True, "color": 42}
+    await elapse(hass, freezer, 3)
+    # Then Studio releases ownership without an extra write.
+    assert (await workspace())["session"] is None
+    assert len(vendor.writes) == 1 and vendor.states["hub"]["color"] == 42

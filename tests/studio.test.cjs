@@ -112,7 +112,7 @@ async function installPanel(page) {
     if (url.origin !== "https://studio.invalid") return route.abort();
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
-    if (!["/studio.js", "/editor.js", "/geometry.js", "/preview.js", "/show_zones.js"].includes(url.pathname))
+    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/show_zones.js"].includes(url.pathname))
       return route.abort();
     return route.fulfill({
       path: path.join(__dirname, "../custom_components/gemstone_lights", url.pathname),
@@ -125,7 +125,7 @@ async function installPanel(page) {
 
 test("map from zero zones, preview, draft, share and build a rotation", async (t) => {
   // Given two simulated controllers and no saved items.
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--disable-logging"] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
   page.setDefaultTimeout(4500);
@@ -208,19 +208,20 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
     }
   };
   // When the user walks a gable and reuses it in a multi-controller show.
-  await click("Mapping");
-  await click("+ Add run");
+  await click("Setup");
+  await click("Add section");
   await fill("Last bulb", "15");
-  await fill("Run name", "Gable");
-  await fill("Skip bulbs (optional)", "3, 6");
-  await click("Identify endpoints");
-  await click("Stop");
-  await click("Next · Plan");
-  await page.getByRole("combobox", { name: "Direction" }).selectOption({ label: "West" });
-  await click("Next · Heights");
+  await page.locator("dialog select").selectOption("Front");
+  await fill("Excluded bulbs", "3, 6");
+  await click("Identify live");
+  await click("Stop identification");
+  await click("Done");
+  await click("Rename section");
+  await fill("Description", "Gable");
+  await page.getByLabel("Position by side").uncheck();
+  await page.getByRole("combobox", { name: "Direction" }).selectOption({ label: "Left" });
   await fill("Centre rise", "6");
-  await click("Next · 3D");
-  await click("Save map");
+  await click("Save changes");
   await page.getByText("Map saved.").waitFor();
   await check("map");
   await click("New show");
@@ -305,7 +306,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
 
 test("mirrored placement and spaced accents keep real bulb addresses", async (t) => {
   // Given two equal visible runs, one reversed with a skipped bulb.
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--disable-logging"] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 760 } });
   page.setDefaultTimeout(4500);
@@ -332,14 +333,13 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   });
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   // When the second run is mirrored across X = 7 and wired in reverse.
-  await click("Mapping");
-  await page.getByRole("combobox", { name: "Mapped run" }).selectOption({ label: "Second" });
-  await click("Next · Plan");
+  await click("Setup");
+  await page.getByRole("combobox", { name: "Mapped section" }).selectOption({ label: "Second" });
   await page.getByText("Mirror another run").click();
   await page.getByLabel("Centre line").fill("7");
   await page.getByLabel("Wired in reverse").check();
   await click("Mirror placement");
-  await click("Save map");
+  await click("Save changes");
   await page.getByText("Map saved.").waitFor();
   const run = await page.evaluate(() => Object.values(window.library.maps)[0].runs[1]);
   assert.deepEqual([run.start, run.end, run.skip, run.x, run.direction, run.height, run.finish],
@@ -378,7 +378,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
 });
 
 async function designer(t, options = {}) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--disable-logging"] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 780 } });
   page.setDefaultTimeout(4500);
@@ -413,7 +413,7 @@ async function designer(t, options = {}) {
       },
       maps: unmapped ? {} : {
         [a]: { counts: [12], runs: [run] },
-        [b]: { counts: [12], runs: [{ ...run, x: 12, skip: [3] }] },
+        [b]: { counts: [12], runs: [{ ...run, x: 12, start: 2 }] },
       },
       shows: { ["e".repeat(32)]: show }, drafts: {}, schedules: {}, revision: 1,
       effects: ["wave", "chase", "pulse", "fade", "multipulse", "accent"],
@@ -428,9 +428,9 @@ async function designer(t, options = {}) {
         window.workspace.revision++;
       }
       if (op === "check_zones" && window.offline) throw Error("App offline");
-      if (op === "preview") {
+      if (op === "preview" || op === "identify") {
         window.workspace.session = {
-          kind: op, mine: true, token: "c".repeat(32), due: Date.now() / 1000 + 900,
+          kind: op, mine: true, token: "c".repeat(32), due: Date.now() / 1000 + (op === "identify" ? 90 : 900),
         };
       }
       if (op === "extend") {
@@ -475,60 +475,66 @@ function litColours(canvas) {
   return [...channels].sort();
 }
 
-test("one run picker follows the selected section through every mapping step", async (t) => {
-  // Given a narrow screen and a map with just one run.
+test("Setup follows the selected section through 3D, layout and elevation", async (t) => {
+  // Given a completed RC4 map with no recorded side on a narrow phone.
   const { page, click, button, capture } = await designer(t);
   await page.setViewportSize({ width: 320, height: 720 });
   await click("Cancel");
-  await click("Mapping");
-  const picker = page.getByRole("combobox", { name: "Mapped run" });
-  const name = page.getByLabel("Run name", { exact: true });
-  const last = page.getByLabel("Last bulb", { exact: true });
-  assert.equal(await button("Previous run").isDisabled(), true);
-  assert.equal(await button("Next run").isDisabled(), true);
+  await click("Setup");
+  const picker = page.getByRole("combobox", { name: "Mapped section" });
+  const name = page.getByLabel("Description", { exact: true });
+  assert.ok(await button("Previous section").isDisabled());
+  assert.ok(await button("Next section").isDisabled());
+  assert.ok(await button("Add section").isDisabled());
+  const side = page.getByRole("combobox", { name: "Side", exact: true });
+  assert.equal(await side.inputValue(), "");
+  assert.equal(await page.getByLabel("Centre rise").inputValue(), "5");
+  await side.selectOption("Front");
+  assert.equal(await page.getByLabel("Centre rise").inputValue(), "5");
+  assert.ok(!(await page.getByLabel("Position by side").isChecked()));
 
-  // When the user splits the run and renames both pieces in Walk.
-  await last.fill("6");
+  // When the user splits a gable and renames both pieces.
+  await click("Rename section");
   await name.fill("First edge");
-  await click("+ Add run");
-  await last.fill("12");
-  await name.fill("");
+  await page.getByText("Split section", { exact: true }).click();
+  await page.getByLabel("First bulb of second section").fill("7");
+  await click("Split here");
   const selected = picker.locator("option:checked");
-  assert.equal(await selected.textContent(), "Run 2");
+  assert.equal(await selected.textContent(), "Section 2");
   const second = "Second edge <north> & return beyond the corner";
+  await click("Rename section");
   await name.fill(second);
   assert.equal(await selected.textContent(), second);
-  await last.fill("13");
-  await picker.selectOption("0");
-  assert.equal(await selected.textContent(), second);
-  await last.fill("12");
+  await click("Edit bulbs");
+  await page.getByLabel("Last bulb", { exact: true }).fill("13");
+  await click("Done");
+  await page.getByText(/same output/).waitFor();
+  await click("Cancel");
 
-  // Then arrows wrap, the dropdown jumps directly, and each view highlights its own selection.
-  for (const stage of ["Walk", "Plan", "Heights", "3D"]) {
-    await click(stage);
-    assert.equal(await selected.textContent(), second);
-    await click("Next run");
+  // Then all views follow the same section and the picker wraps.
+  assert.equal(await page.locator("#workspace canvas").count(), 3);
+  for (const width of [320, 390, 1080]) {
+    await page.setViewportSize({ width, height: 820 });
+    await click("Next section");
     assert.equal(await selected.textContent(), "First edge");
-    const drawing = page.locator("#workspace canvas");
-    const first = stage === "Walk" ? null : await drawing.evaluate((el) => el.toDataURL());
-    await click("Previous run");
+    const drawing = page.locator(".setup-top canvas");
+    const first = await drawing.evaluate((el) => el.toDataURL());
+    await click("Previous section");
     assert.equal(await selected.textContent(), second);
     const label = page.locator(".run-label");
     assert.equal(await label.innerText(), second);
     assert.ok(await label.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
-    if (first) assert.notEqual(await drawing.evaluate((el) => el.toDataURL()), first);
+    assert.notEqual(await drawing.evaluate((el) => el.toDataURL()), first);
     assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
-    await capture("run-picker-" + stage);
+    await capture("setup-" + width);
     await picker.selectOption({ label: "First edge" });
     assert.equal(await picker.inputValue(), "0");
     await picker.selectOption({ label: second });
   }
-  await click("Walk");
-  assert.equal(await name.inputValue(), second);
-  assert.equal(await last.inputValue(), "12");
-  await click("Remove run");
+  page.on("dialog", (dialog) => dialog.accept());
+  await click("Remove section");
   assert.equal(await selected.textContent(), "First edge");
-  await click("Remove run");
+  await click("Remove section");
   assert.equal(await picker.count(), 0);
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 });
@@ -549,7 +555,7 @@ async function zoneDesigner(t, native = {}) {
     ];
   }, native);
   await click("Refresh");
-  await click("Mapping");
+  await click("Setup");
   await click("Show Zones");
   const field = (name) => page.getByLabel(name, { exact: true });
   const picker = page.getByRole("combobox", { name: "Show Zone", exact: true });
@@ -584,7 +590,7 @@ test("Show Zones suggest whole and partial runs without importing or writing aut
   await page.locator("[data-zone-count]").evaluate((el) => el.scrollIntoView({ block: "start" }));
   await capture("zones-partial");
   assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await click("Save map");
+  await click("Save changes");
   // Then only an explicit save writes the private map. The other controller is untouched.
   const commands = await page.evaluate(() => window.commands);
   assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "save"]);
@@ -630,7 +636,7 @@ test("Show Zones guide setup, match a different name and preserve native order i
   });
   await click("Check again");
   assert.match(await status.innerText(), /Linked.*Vendor label/s);
-  await click("Save map");
+  await click("Save changes");
   await click("New show");
   await field("Show name").fill("Summer");
   await click("+ Group");
@@ -663,7 +669,7 @@ test("Show Zones flag drift, preserve edits on failure and require an explicit r
     old: { name: "Original", bulbs: [1, 2] },
   });
   await page.locator(".zone-list button").click();
-  await click("Save map");
+  await click("Save changes");
   await field("Show Zone name").fill("Private name");
   await page.evaluate(() => {
     window.offline = true;
@@ -683,12 +689,12 @@ test("Show Zones flag drift, preserve edits on failure and require an explicit r
   await field("Zone bulbs").fill("2, 1");
   assert.match(await status.innerText(), /Needs attention/);
   await click("Link Replacement · 2–1");
-  await click("Save map");
+  await click("Save changes");
   // Then only the confirmed replacement is persisted. Deleting the local zone never deletes the app zone.
   assert.match(await status.innerText(), /Linked.*Replacement/s);
   page.once("dialog", (dialog) => dialog.accept());
   await click("Remove Show Zone");
-  await click("Save map");
+  await click("Save changes");
   const saves = await page.evaluate(() => window.commands.filter((msg) => msg.op === "save"));
   assert.deepEqual(saves.map((msg) => msg.value.show_zones.map((item) => item.zone)), [["old"], ["new"], []]);
   assert.match(await page.locator(".zone-list").innerText(), /Replacement/);
@@ -707,7 +713,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   assert.equal(await page.locator(".zone-list").count(), 1);
   await click("+ Show Zone");
   await field("Zone bulbs").fill("4,8");
-  await click("Save map");
+  await click("Save changes");
   await click("New show");
   await field("Show name").fill("Evening");
   await click("+ Group");
@@ -745,7 +751,7 @@ test("Show Zones need an explicit choice between two matching app zones", async 
   assert.match(await status.innerText(), /Link Left <right>/);
   // When choosing the reverse order, then saving the map.
   await click("Link Reverse · 2–1");
-  await click("Save map");
+  await click("Save changes");
   // Then keep the selected ID, the independent static order and the unselected suggestion.
   const [item] = await page.evaluate(() => window.commands.at(-1).value.show_zones);
   assert.equal(item.zone, "back");
@@ -759,22 +765,24 @@ test("Join previous end retains the exact projected position of a slope", async 
   const { page, click } = await designer(t);
   const field = (name) => page.getByLabel(name, { exact: true });
   await click("Cancel");
-  await click("Mapping");
+  await click("Setup");
+  await click("Edit bulbs");
   await field("Last bulb").fill("10");
-  await click("Heights");
+  await page.locator("dialog select").selectOption("Front");
+  await click("Done");
   await field("End height").fill("5");
   await field("Centre rise").fill("0");
 
   // When the next run starts at its projected endpoint.
-  await click("Walk");
-  await click("+ Add run");
-  await click("Plan");
+  await click("Add section");
+  await page.locator("dialog select").selectOption("Right");
+  await click("Done");
+  await field("Position by side").uncheck();
   await click("Join previous end");
 
   // Then the fractional distance and elevation survive without writing a map.
   assert.ok(Math.abs(Number(await field("Start X").inputValue()) - Math.sqrt(65)) < 1e-9);
   assert.equal(await field("Start Y").inputValue(), "0");
-  await click("Heights");
   assert.equal(await field("Start height").inputValue(), "5");
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 });
@@ -900,7 +908,7 @@ test("Editing works without maps and folds retain current values", async (t) => 
   const canvas = page.locator("#preview canvas");
   assert.deepEqual(await canvas.evaluate(litColours), ["red"]);
   await click("Full 3D");
-  await page.getByText(/Save a map in Mapping/).waitFor();
+  await page.getByText(/Save a map in Setup/).waitFor();
   await click("Editing");
   // When the selected group changes and its palette, level and native settings are edited.
   await click("Next group");
@@ -1061,7 +1069,7 @@ test("static levels stay local when trying native effects or changing controller
 });
 
 test("Full 3D keeps wire addresses distinct and stays visible while scrolling", async (t) => {
-  // Given two controller maps sharing bulb numbers and one hidden bulb.
+  // Given two controller maps sharing bulb numbers and one unmapped bulb.
   const { page, click, fold, capture } = await designer(t);
   const dock = page.locator("#preview"), canvas = dock.locator("canvas");
   const image = () => canvas.evaluate((node) => node.toDataURL());
@@ -1330,7 +1338,7 @@ test("another admin's preview cannot be replaced from the editor", async (t) => 
 
 test("switching HA accounts clears unsaved mapping work", async (t) => {
   // Given an empty library and one controller with no native zones.
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--disable-logging"] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
   page.setDefaultTimeout(5000);
@@ -1363,16 +1371,182 @@ test("switching HA accounts clears unsaved mapping work", async (t) => {
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   await page.getByText("No shows here yet").waitFor();
   // When the first admin starts a map and switches accounts before saving.
-  await click("Mapping");
-  await click("+ Add run");
-  await page.getByLabel("Run name").fill("Private edge");
+  await click("Setup");
+  await click("Add section");
+  await page.locator("dialog select").selectOption("Rear");
+  await click("Done");
+  await click("Rename section");
+  await page.getByLabel("Description").fill("Private edge");
   await page.evaluate(() => {
     window.panel.hass = { ...window.ha, user: { id: "second" } };
   });
   await page.getByRole("heading", { name: "Shows", exact: true }).waitFor();
   // Then the second admin sees an empty map and neither session issued a write.
-  await click("Mapping");
-  await page.getByText("Walk · 0 of 8 bulbs").waitFor();
-  assert.equal(await page.getByLabel("Run name").count(), 0);
+  await click("Setup");
+  await page.getByText("0 / 8 bulbs").waitFor();
+  assert.equal(await page.getByLabel("Description").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.ops), ["load", "load"]);
+});
+
+test("Setup reserves hidden ranges across zones, static bulbs and output patterns", async (t) => {
+  // Given one skipped label and a mixture of usable and incompatible native zones.
+  const { page, click, button, field, capture, fold } = await zoneDesigner(t, {
+    visible: { name: "Visible", bulbs: [1, 2] },
+    excluded: { name: "Excluded", bulbs: [2, 3] },
+    cable: { name: "Cable", bulbs: [6, 7] },
+  });
+  await click("Sections");
+  await click("Add section");
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getByLabel("First bulb", { exact: true }).inputValue(), "6");
+  await dialog.locator("select").selectOption("Rear");
+  await dialog.getByLabel("Last bulb", { exact: true }).fill("8");
+  await click("Done");
+  await dialog.getByText(/Already assigned to Return/).waitFor();
+  await click("Decrease Last bulb");
+  await dialog.getByLabel("Hidden section").check();
+  await capture("hidden");
+  await click("Done");
+  await click("Rename section");
+  await field("Description").fill("Behind trim");
+  await page.getByText("10 / 12 bulbs · 3 hidden").waitFor();
+  assert.equal(await page.locator("[data-plan]").count(), 0);
+  await click("Add section");
+  assert.equal(await dialog.getByLabel("First bulb", { exact: true }).inputValue(), "11");
+  await click("Cancel");
+  // When the user saves the map and attempts to light hidden labels through different controls.
+  await click("Show Zones");
+  assert.doesNotMatch(await page.locator(".zone-list").innerText(), /Cable|Excluded/);
+  await click("+ Show Zone");
+  assert.equal(await field("Behind trim").count(), 0);
+  await field("Zone bulbs").fill("7");
+  assert.match(await field("Zone bulbs").evaluate((el) => el.validationMessage), /hidden/);
+  await field("Zone bulbs").fill("1, 2");
+  await click("Save changes");
+  await click("New show");
+  await field("Show name").fill("Sample");
+  await click("+ Group");
+  assert.equal(await button("Behind trim").count(), 0);
+  const native = page.getByRole("combobox", { name: "Copy bulbs from zone" });
+  assert.deepEqual(await native.locator("option").allTextContents(), ["Select a zone…", "Visible"]);
+  const bulbs = page.getByLabel(/Bulbs, for example/);
+  await bulbs.fill("1,3");
+  assert.match(await bulbs.evaluate((el) => el.validationMessage), /hidden/);
+  await bulbs.fill("1");
+  await page.getByText("Spacing and symmetry", { exact: true }).click();
+  const area = page.getByRole("combobox", { name: "Pattern area" });
+  assert.doesNotMatch(await area.innerText(), /Behind trim/);
+  await area.selectOption("1");
+  await field("Spacing").fill("1");
+  await click("Use pattern");
+  // Then pattern picks and native effects also exclude hidden addresses.
+  assert.equal(await bulbs.inputValue(), "1, 2, 4, 5, 8, 9, 10, 11, 12");
+  await fold("animation").click();
+  await click("Moving");
+  assert.deepEqual(await page.getByRole("combobox", { name: "Native zone" }).locator("option").allTextContents(), ["Visible"]);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((c) => c.op)), ["load", "load", "save"]);
+});
+
+test("live identification is opt-in, coalesces edits and restores before discard", async (t) => {
+  // Given an empty map, no live commands and an unfinished section.
+  const { page, click, capture } = await designer(t, { unmapped: true });
+  await page.setViewportSize({ width: 360, height: 810 });
+  await click("Cancel");
+  await click("Setup");
+  await click("Add section");
+  const dialog = page.getByRole("dialog");
+  await click("Done");
+  await dialog.getByText(/Choose the building side/).waitFor();
+  await dialog.locator("select").selectOption("Left");
+  await dialog.getByText(/alternates green and red/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.commands.map((c) => c.op)), ["load"]);
+  // When rapid valid changes replace identification in the same session.
+  await click("Identify live");
+  await click("Increase Last bulb");
+  await dialog.getByLabel("Last bulb", { exact: true }).fill("7");
+  await dialog.getByLabel("Excluded bulbs").fill("3-4");
+  await page.waitForFunction(() => window.commands.at(-1).value?.skip.length === 2);
+  await capture("identify");
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((c) => c.op), ["load", "identify", "identify"]);
+  assert.equal(commands[2].token, "c".repeat(32));
+  assert.deepEqual(commands[2].value.skip, [3, 4]);
+  assert.equal(commands[2].value.end, 7);
+  // Then a failed restore offers a retry and the cancelled range never reaches the map.
+  await page.evaluate(() => { window.failRestore = true; });
+  await page.keyboard.press("Escape");
+  await dialog.getByText(/Restoration pending/).waitFor();
+  await page.evaluate(() => { window.failRestore = false; });
+  await click("Retry restore");
+  await click("Cancel");
+  await page.getByText("0 / 12 bulbs").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.commands.slice(3).map((c) => c.op)), ["stop", "load", "stop"]);
+});
+
+test("Setup preserves manual coordinates, Show Zones and a custom corner after saving", async (t) => {
+  // Given a partial legacy map with one reusable zone.
+  const { page, click, field, capture } = await zoneDesigner(t, {
+    native: { name: "Entry", bulbs: [1, 2, 4, 5] },
+  });
+  await page.locator(".zone-list button").click();
+  await click("Sections");
+  await page.getByRole("combobox", { name: "Side", exact: true }).selectOption("Front");
+  await field("Angle (°)").fill("72.5");
+  await page.getByText("Set a straight slope", { exact: true }).click();
+  await field("Slope (°)").fill("30");
+  await click("Apply slope");
+  assert.equal(await field("End height").inputValue(), "2.5");
+  // When a different section is placed by side and the workspace is reloaded.
+  await click("Add section");
+  await page.locator("dialog select").selectOption("Right");
+  await field("Last bulb").fill("7");
+  await click("Done");
+  await click("Save changes");
+  await click("Refresh");
+  // Then the original measured coordinates and private link are still present.
+  const map = await page.evaluate(() => Object.values(window.workspace.maps)[0]);
+  assert.deepEqual(map.show_zones, [{ name: "Entry", bulbs: [1, 2, 4, 5], zone: "native" }]);
+  const [first, second, third] = map.runs;
+  assert.deepEqual([first.start, first.end, first.x, first.y, first.peak], [1, 5, 0, 0, 0]);
+  assert.equal(second.side, undefined);
+  assert.equal(second.y, 4);
+  assert.equal(third.side, "Right");
+  assert.equal(third.direction, 0);
+  assert.equal(third.name, "Section 3");
+  assert.equal(await field("Angle (°)").inputValue(), "72.5");
+  await page.setViewportSize({ width: 390, height: 850 });
+  await capture("legacy");
+  await field("Angle (°)").scrollIntoViewIfNeeded();
+  await capture("geometry");
+});
+
+test("the Help tab preserves unsaved work and keeps Stop available", async (t) => {
+  // Given a narrow editor with live playback and an unsaved edit.
+  const { page, click, capture } = await designer(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  const nav = page.locator("nav button");
+  assert.deepEqual(await nav.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))),
+    ["Shows", "Schedules", "Setup", "Help"]);
+  const name = page.getByLabel("Group name", { exact: true });
+  await name.fill("Unsaved");
+  await click("Preview live");
+  // When opening Help and ending the preview.
+  await click("Help");
+  assert.equal(await page.locator("nav [aria-current]").getAttribute("aria-label"), "Help");
+  await page.getByText("Map a section", { exact: true }).click();
+  await capture("help");
+  await click("Stop");
+  await click("Shows");
+  // Then returning keeps the active editor and never writes the draft.
+  assert.equal(await name.inputValue(), "Unsaved");
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load", "preview", "stop"]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await click("Setup");
+  await click("Rename section");
+  await page.getByLabel("Description").fill("New edge");
+  await click("Help");
+  await click("Setup");
+  assert.equal(await page.getByLabel("Description").inputValue(), "New edge");
+  assert.equal(await page.locator(".run-label").innerText(), "New edge");
+  assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
 });

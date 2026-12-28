@@ -252,6 +252,7 @@ async def verify_library(hass, entry, identities):
                     "start": 1,
                     "end": 10,
                     "skip": [5],
+                    "side": "Front",
                     "direction": 2,
                     "x": 0,
                     "y": 0,
@@ -378,6 +379,7 @@ async def exercise(hass, phase, vendor):
         for filename in (
             "studio.js",
             "editor.js",
+            "setup.js",
             "geometry.js",
             "preview.js",
             "show_zones.js",
