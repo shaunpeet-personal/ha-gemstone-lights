@@ -1,5 +1,14 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.3
+
+- The group picker and preview stay in view as you scroll through a long
+  show editor in Home Assistant. During live preview, **Stop** and
+  **Apply & restart** stay within reach.
+- [Upgrade RC1 or RC2 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2).
+  Reload the browser after restarting Home Assistant. Controller commands
+  and the Studio storage format are unchanged.
+
 ## Roofline Studio 1.9.0-rc.2
 
 - Plan, 3D and the show preview now use the height change and visible bulb
@@ -7,7 +16,7 @@
   halves meet at the ridge, even when it falls between bulbs.
 - **Join previous end** keeps fractional coordinates. Mirrored runs use the
   corrected positions and keep their own wiring.
-- [Upgrade RC1 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1). Open existing
+- [Upgrade RC1 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2). Open existing
   maps without editing or resaving them. The storage format, controller
   commands and show selections are unchanged.
 

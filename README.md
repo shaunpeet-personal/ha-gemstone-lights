@@ -1,7 +1,8 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.2 · Prerelease for supervised testing.** This update corrects
-slopes and gable peaks in existing maps. [Upgrade RC1 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1)
+**1.9.0-rc.3 · Prerelease for supervised testing.** The preview and group
+picker stay visible as you scroll through the show designer.
+[Upgrade RC1 or RC2 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2)
 without remapping or resaving your work.
 
 For a first installation, use a disposable Home Assistant instance.
@@ -89,7 +90,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.2**. The default branch still contains
+prereleases and select **1.9.0-rc.3**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the
