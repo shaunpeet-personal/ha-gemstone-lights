@@ -1700,6 +1700,10 @@ test("one appearance spans controllers and round trips with legacy groups", asyn
   const bulbs = page.getByLabel(/Bulbs, for example/);
   await fold("bulbs").click();
   await click("+ Selection");
+  await bulbs.fill("1-5");
+  await choices.selectOption("0");
+  assert.equal(await choices.inputValue(), "1");
+  assert.match(await bulbs.evaluate((el) => el.validationMessage), /already in another group/);
   await bulbs.fill("6-8");
   await choices.selectOption("0");
   assert.equal(await bulbs.inputValue(), "1, 2, 3, 4, 5");
@@ -1937,6 +1941,9 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   assert.equal(await page.getByLabel("Group name").inputValue(), "Motion (copy)");
   const zone = page.getByRole("combobox", { name: "Native zone" });
   assert.equal(await zone.inputValue(), "");
+  await zone.selectOption("edge");
+  await page.getByText(/Bulb 1 is already in another group/).waitFor();
+  assert.equal(await zone.inputValue(), "");
   await zone.selectOption("end");
   await fold("colours").click();
   await page.getByRole("group", { name: "Colour 1 options" }).getByRole("button", { name: "Amber" }).click();
@@ -1960,4 +1967,33 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   assert.deepEqual(groups[2].bulbs, [6, 7, 8]);
   assert.deepEqual(groups[3].bulbs, [8, 9]);
   assert.equal(groups[3].name, "Outline (copy)");
+});
+
+test("five static selections stay intact when the controller cannot animate all of them", async (t) => {
+  // Given five disjoint Show Zones on one supported controller.
+  const { page, click, fold } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const key = "a".repeat(32);
+    const zones = [1, 2, 3, 4, 5].map((n) => ({ name: "Strip " + n, bulbs: [n] }));
+    window.workspace.maps[key].show_zones = zones;
+    window.workspace.controllers[key].native = Object.fromEntries(zones.map((zone) => [zone.name, zone]));
+  });
+  await click("Refresh");
+  await click("New show");
+  await page.getByLabel("Show name").fill("Five strips");
+  await click("+ Group");
+  await click("Choose Show Zones");
+  for (const box of await page.getByRole("dialog").getByRole("checkbox").all()) await box.check();
+  await click("Add (5)");
+  // When the user requests an effect that would exceed the per-controller limit.
+  await fold("animation").click();
+  await click("Moving");
+  await page.getByText(/Use at most four animated zones/).waitFor();
+  await click("Save draft");
+  // Then the switch is atomic and the draft remains static.
+  const [group] = await page.evaluate(() => window.commands.at(-1).value.groups);
+  assert.equal(group.animation, undefined);
+  assert.deepEqual(group.targets.map((t) => t.bulbs), [[1], [2], [3], [4], [5]]);
+  assert.ok(group.targets.every((t) => !t.zone));
 });
