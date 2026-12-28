@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { draw, reflectedRun, track } from "../custom_components/gemstone_lights/geometry.js";
+import { draw, pack, reflectedRun, rgb, track } from "../custom_components/gemstone_lights/geometry.js";
 
 import {
   arrange, coverage, elevation, heightLimited, placeOnSide, profile, reshape, retarget,
@@ -237,4 +237,16 @@ test("connected single bulbs stay distinct and a join cannot sink below ground",
   arrange(runs);
   assert.equal(heightLimited(runs, next), false);
   near(next.finish, 0.75);
+});
+
+test("bright RGBW mixes retain their tint without changing controller channels", () => {
+  // Given white added to warm RGB channels that would otherwise all clip.
+  const warm = pack("#ffcc99", 255);
+  // When shown at full and half brightness, the same channel ratios survive.
+  assert.equal(rgb(warm), "#ffe6cc");
+  assert.equal(rgb(warm, .5), "#807366");
+  // Then the original packed colour, dedicated white and off remain exact.
+  assert.equal(warm, 0xff99ccff);
+  assert.equal(rgb(pack("#000000", 128)), "#808080");
+  assert.equal(rgb(warm, 0), "#000000");
 });

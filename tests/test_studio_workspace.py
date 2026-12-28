@@ -138,6 +138,41 @@ async def test_private_workspace_and_revision(
     assert not vendor.writes
 
 
+async def test_favourite_colours_stay_private(workspace, vendor, hass):
+    # Given an existing workspace with a private draft and a packed RGBW colour.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="drafts", key=SHOW, value=design(key), revision=0)
+    colour = {"color": 0xFF123456}
+    # When one admin saves a favourite and another opens the designer.
+    saved = await workspace(
+        "save", section="favourites", key=SECOND, value=colour, revision=1
+    )
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+    # Then the exact channels belong only to their owner and never become playback data.
+    assert saved["favourites"] == {SECOND: colour}
+    assert not (await workspace(user=other))["favourites"]
+    assert "favourites" not in await studio_info(hass)
+    await workspace(
+        "save",
+        section="favourites",
+        key=SHOW,
+        value=colour,
+        revision=2,
+        error="studio_error",
+    )
+    await workspace(
+        "save",
+        section="favourites",
+        key=SHOW,
+        value={"color": 2**32},
+        revision=2,
+        error="invalid_format",
+    )
+    after = await workspace("delete", section="favourites", key=SECOND, revision=2)
+    assert not after["favourites"] and after["drafts"] == saved["drafts"]
+    assert not vendor.writes
+
+
 async def test_private_show_zones_survive_catalog_changes(workspace, vendor, hass):
     # Given overlapping reusable zones in a partly mapped controller. Assignment
     # order for static palettes may differ from the native effect's wire order.

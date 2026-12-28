@@ -415,7 +415,7 @@ async function designer(t, options = {}) {
         [a]: { counts: [12], runs: [run] },
         [b]: { counts: [12], runs: [{ ...run, x: 12, start: 2 }] },
       },
-      shows: { ["e".repeat(32)]: show }, drafts: {}, schedules: {}, revision: 1,
+      shows: { ["e".repeat(32)]: show }, drafts: {}, schedules: {}, favourites: {}, revision: 1,
       effects: ["wave", "chase", "pulse", "fade", "multipulse", "accent"],
       session: busy ? { kind: "preview", mine: false, token: "f".repeat(32), due: Date.now() / 1000 + 300 } : null,
     };
@@ -425,6 +425,10 @@ async function designer(t, options = {}) {
       window.commands.push(structuredClone(msg));
       if (op === "save") {
         window.workspace[msg.section][msg.key] = structuredClone(msg.value);
+        window.workspace.revision++;
+      }
+      if (op === "delete") {
+        delete window.workspace[msg.section][msg.key];
         window.workspace.revision++;
       }
       if (op === "check_zones" && window.offline) throw Error("App offline");
@@ -938,7 +942,7 @@ test("Full show separates master and HA settings from per-group controls", async
   await capture("full-show");
   // When the user changes the master settings, jumps to a named group and edits its name.
   await page.getByLabel("Show name").fill("Evening");
-  await page.getByLabel("Master brightness").fill("180");
+  await page.getByLabel("Master brightness").fill("70");
   await page.getByLabel("Allow HA speed override").check();
   await page.getByLabel("Allow HA brightness override").check();
   await picker.selectOption({ label: "Motion" });
@@ -970,7 +974,7 @@ test("Full show separates master and HA settings from per-group controls", async
   assert.deepEqual(commands.map((m) => m.op), ["load", "preview", "stop"]);
   const value = commands[1].value;
   assert.deepEqual([value.name, value.brightness, value.allow_brightness, value.allow_speed],
-    ["Evening", 180, true, true]);
+    ["Evening", 179, true, true]);
   assert.deepEqual(value.groups.map((g) => g.name), ["Outline", "Edge <west>"]);
   assert.equal(value.groups[1].speed, 90);
 });
@@ -1051,7 +1055,7 @@ test("Editing works without maps and folds retain current values", async (t) => 
   await click("Next group");
   assert.deepEqual(await canvas.evaluate(litColours), ["green"]);
   await fold("colours").click();
-  await page.getByLabel("Relative brightness", { exact: false }).fill("128");
+  await page.getByLabel("Relative brightness", { exact: false }).fill("50");
   await click("+ Colour");
   await fold("colours").click();
   await fold("animation").click();
@@ -1121,23 +1125,23 @@ test("individual static levels update both previews and survive selection edits"
   const bulb = page.getByRole("combobox", { name: "Bulb number", exact: true });
   const level = page.getByLabel("Bulb brightness", { exact: true });
   await fold("colours").click();
-  await page.getByLabel("Relative brightness").fill("64");
-  assert.equal(await level.inputValue(), "64");
+  await page.getByLabel("Relative brightness").fill("25");
+  assert.equal(await level.inputValue(), "25");
   assert.deepEqual(await canvas.evaluate(litColours), []);
   await bulb.selectOption("3");
-  await level.fill("255");
+  await level.fill("100");
   await bulb.selectOption("4");
-  assert.equal(await level.inputValue(), "64");
+  assert.equal(await level.inputValue(), "25");
   await level.fill("0");
   await bulb.selectOption("3");
-  assert.equal(await level.inputValue(), "255");
+  assert.equal(await level.inputValue(), "100");
   assert.deepEqual(await canvas.evaluate(litColours), ["red"]);
   await click("Full 3D");
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
   await click("Previous group");
-  await page.getByLabel("Master brightness").fill("120");
+  await page.getByLabel("Master brightness").fill("47");
   assert.deepEqual(await canvas.evaluate(litColours), []);
-  await page.getByLabel("Master brightness").fill("255");
+  await page.getByLabel("Master brightness").fill("100");
   await click("Next group");
   await click("Editing");
   await capture("individual");
@@ -1153,9 +1157,9 @@ test("individual static levels update both previews and survive selection edits"
   await bulb.selectOption("4");
   assert.equal(await level.inputValue(), "0");
   await bulb.selectOption("3");
-  assert.equal(await level.inputValue(), "255");
+  assert.equal(await level.inputValue(), "100");
   await click("Use group level");
-  assert.equal(await level.inputValue(), "64");
+  assert.equal(await level.inputValue(), "25");
   assert.deepEqual(await canvas.evaluate(litColours), []);
   await bulb.selectOption("5");
   await level.fill("90");
@@ -1167,7 +1171,7 @@ test("individual static levels update both previews and survive selection edits"
   assert.deepEqual(writes.map((m) => m.op), ["preview"]);
   const g = writes[0].value.groups[0];
   assert.deepEqual(g.bulbs, [5, 1]);
-  assert.deepEqual(g.bulb_levels, { "5": 90 });
+  assert.deepEqual(g.bulb_levels, { "5": 230 });
   assert.equal(g.level, 64);
 });
 
@@ -1195,7 +1199,7 @@ test("static levels stay local when trying native effects or changing controller
   assert.equal(await page.getByLabel("Mirror colours from both ends").isChecked(), true);
   await page.getByRole("combobox", { name: "Controller", exact: true }).selectOption({ label: "First" });
   await selection.fill("6");
-  assert.equal(await level.inputValue(), "255");
+  assert.equal(await level.inputValue(), "100");
   await click("Preview live");
   // Then neither native playback nor the new controller receives the old bulb overrides.
   const groups = await page.evaluate(() => window.commands.filter((m) => m.op === "preview").map((m) => m.value.groups[1]));
@@ -1768,4 +1772,40 @@ test("pick Show Zones together, prevent overlap and use native order per selecti
   assert.deepEqual(saved.targets.map((t) => t.zone), ["strip", "edge", "end"]);
   assert.deepEqual(saved.targets[0].bulbs, [2, 1]);
   assert.equal(JSON.stringify(saved).includes("Trim"), false);
+});
+
+test("RGBW favourites persist separately and percentage displays preserve old raw levels", async (t) => {
+  // Given a legacy show with exact levels between the new percentage steps.
+  const { page, click, fold, capture } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const show = Object.values(window.workspace.shows)[0];
+    show.brightness = 180;
+    show.groups[0].level = 44;
+    show.groups[0].bulb_levels = { "3": 87 };
+  });
+  await click("Refresh");
+  await click("Open");
+  assert.equal(await page.getByLabel("Master brightness").inputValue(), "71");
+  await click("Next group");
+  await fold("colours").click();
+  await click("Warm white");
+  await page.getByLabel("White", { exact: true }).fill("150");
+  await click("Save favourite");
+  await capture("designer-colours");
+  // When the favourite is reused and removed, only the palette is edited.
+  await click("Cool white");
+  await click("Favourite 1");
+  await click("Remove favourite");
+  await click("Save draft");
+  // Then all four channels survive, original brightness stays exact and playback never starts.
+  const { commands, workspace } = await page.evaluate(() => ({ commands: window.commands, workspace: window.workspace }));
+  assert.deepEqual(commands.map((c) => c.op), ["load", "load", "save", "delete", "save"]);
+  assert.deepEqual(workspace.favourites, {});
+  const draft = Object.values(workspace.drafts)[0];
+  assert.equal(draft.brightness, 180);
+  assert.equal(draft.groups[0].level, 44);
+  assert.deepEqual(draft.groups[0].bulb_levels, { "3": 87 });
+  assert.deepEqual(draft.groups[0].colors, [0x965aa6ff]);
+  assert.deepEqual(Object.values(workspace.shows)[0].groups[0].colors, [255]);
 });
