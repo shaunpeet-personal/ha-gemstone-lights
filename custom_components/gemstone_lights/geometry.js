@@ -156,17 +156,12 @@ export function accents(ids, { anchor, spacing, width, offset }, selected) {
 }
 
 export function rgb(value, intensity = 1) {
+  // A dedicated white emitter adds light to all three preview channels.
+  // Scale them together so a bright RGBW mix keeps its tint on an RGB screen.
   const white = value >>> 24;
-  return (
-    "#" +
-    [0, 8, 16]
-      .map((shift) =>
-        Math.round(Math.min(255, ((value >>> shift) & 255) + white) * intensity)
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join("")
-  );
+  const channels = [0, 8, 16].map((shift) => ((value >>> shift) & 255) + white);
+  const gain = intensity * 255 / Math.max(255, ...channels);
+  return "#" + channels.map((c) => Math.round(c * gain).toString(16).padStart(2, "0")).join("");
 }
 
 export function pack(hex, white) {

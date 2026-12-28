@@ -11,6 +11,7 @@ from .coordinator import GemstoneCoordinator
 from .geometry import MAX_PIXELS
 from .storage import GemstoneStore
 from .studio_model import (
+    FAVOURITE,
     MAP,
     SCHEDULE,
     SHOW,
@@ -20,7 +21,13 @@ from .studio_model import (
     show_selections,
 )
 
-DOCUMENTS = {"maps": MAP, "drafts": SHOW, "shows": SHOW, "schedules": SCHEDULE}
+DOCUMENTS = {
+    "favourites": FAVOURITE,
+    "maps": MAP,
+    "drafts": SHOW,
+    "shows": SHOW,
+    "schedules": SCHEDULE,
+}
 
 
 @dataclass(frozen=True)
@@ -165,6 +172,7 @@ class StudioLibrary:
                 "revision": self.data["revision"],
                 "shows": self.data["shows"],
                 "schedules": self.data["schedules"],
+                "favourites": {},
                 **self.data["users"].get(user, {"maps": {}, "drafts": {}}),
             }
         )
@@ -174,10 +182,9 @@ class StudioLibrary:
             raise HomeAssistantError("The library changed. Refresh before saving.")
         next_data = deepcopy(self.data)
         section, key = msg["section"], msg["key"]
-        if section in ("drafts", "maps"):
-            collection = next_data["users"].setdefault(
-                user, {"maps": {}, "drafts": {}}
-            )[section]
+        if section in ("drafts", "maps", "favourites"):
+            private = next_data["users"].setdefault(user, {"maps": {}, "drafts": {}})
+            collection = private.setdefault(section, {})
         else:
             if active:
                 raise HomeAssistantError(
@@ -194,7 +201,14 @@ class StudioLibrary:
             del collection[key]
         else:
             value = DOCUMENTS[section](msg["value"])
-            if section == "maps":
+            if section == "favourites":
+                if key not in collection and len(collection) >= 24:
+                    raise HomeAssistantError(
+                        "Remove a favourite before adding another."
+                    )
+                if any(other == value and k != key for k, other in collection.items()):
+                    raise HomeAssistantError("This colour is already a favourite.")
+            elif section == "maps":
                 previous = collection.get(key)
                 check_map(value, devices.get(key), previous)
                 # Never silently rewrite existing shows or disable a running rotation.

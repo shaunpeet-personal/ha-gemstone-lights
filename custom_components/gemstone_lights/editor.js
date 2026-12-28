@@ -79,7 +79,20 @@ export const styles = `
   input[type=checkbox] {height:20px;width:20px;margin:0}
   input[type=color] {padding:4px;cursor:pointer}
   .swatch {display:flex;gap:7px;align-items:end}
-  .swatch label {flex:1;margin:4px 0}
+  .swatch label {flex:1;min-width:0;margin:4px 0}
+  .swatch button {margin-bottom:4px}
+  .swatch button.remove {font-size:.87rem;padding-inline:6px}
+  .colour-strip {display:flex;align-items:center;gap:2px;overflow-x:auto;margin:2px 0 8px}
+  .colour-strip button {flex:0 0 42px;height:44px;padding:5px;font-size:1.55rem}
+  .colour-strip span {display:block;width:29px;height:29px;border-radius:50%;border:1px solid #8299aa}
+  .colour-strip button[aria-pressed=true] {background:none;color:var(--primary-text-color,#10243b)}
+  .colour-strip button[aria-pressed=true] span {outline:2px solid currentColor;outline-offset:2px}
+  .colour-strip .saved {border-left:1px solid var(--line);border-radius:0}
+  .percentage {position:relative;display:block}
+  .percentage input {padding-right:32px;appearance:textfield}
+  .percentage input::-webkit-inner-spin-button {appearance:none}
+  .percentage label {position:relative}
+  .percentage label::after {content:"%";position:absolute;bottom:13px;right:12px;color:var(--muted);pointer-events:none}
   .dots {display:flex;align-items:center;gap:5px;margin:4px 0 12px;flex-wrap:wrap}
   .dots i {width:16px;height:16px;border-radius:50%;border:1px solid #7e9bab}
   canvas {width:100%;display:block;background:linear-gradient(160deg,#10243b,#153c51);border-radius:14px}
@@ -131,7 +144,16 @@ const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Statio
 const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" })[effect]
   ?? effect.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const display = (value) => Number(value.toFixed(2));
-const percent = (level) => `${Math.round(level * 100 / 255)}%`;
+const asPercent = (level) => Math.round(level * 100 / 255);
+const percent = (level) => `${asPercent(level)}%`;
+const asLevel = (value) => {
+  if (value < 0 || value > 100) throw Error("Choose a brightness from 0 to 100%.");
+  return Math.round(value * 255 / 100);
+};
+const presets = [
+  ["Warm white", pack("#ffa65a", 96)], ["White emitter", pack("#000000", 255)],
+  ["Cool white", pack("#a3cfff", 112)], ["Amber", pack("#ff8000", 0)], ["Off", 0],
+];
 const groupName = (group, index) => group.name.trim() || `Group ${index + 1}`;
 const bulbCount = (count) => `${count} bulb${count === 1 ? "" : "s"}`;
 function sectionLabels(sections, unmapped) {
@@ -434,6 +456,11 @@ export class StudioEditor {
       : "";
     const placeholder = options.placeholder ? `placeholder="${escape(options.placeholder)}"` : "";
     return `<label>${caption}<input ${attr} type="${type}" value="${escape(value)}" ${limits} ${placeholder} maxlength="${options.length ?? 80}"></label>`;
+  }
+
+  brightness(label, level, accept) {
+    return `<div class="percentage">${this.field(label, asPercent(level),
+      (v) => accept(asLevel(v)), "number", { max: 100 })}</div>`;
   }
 
   bind(object, key, label, type = "text", options = {}) {
@@ -1240,6 +1267,18 @@ export class StudioEditor {
     summary("animation", g.animation
       ? `${modeOf(g.animation)} · Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} ${dot(g.background ?? 0, "Background ")}`
       : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
+    for (const strip of this.main.querySelectorAll("[data-colour]")) {
+      const key = strip.dataset.colour;
+      const color = key === "background" ? g.background ?? 0 : g.colors[key];
+      const saved = this.favouriteKey(color);
+      const star = strip.querySelector("[data-action=favourite]");
+      const title = saved ? "Remove favourite" : "Save favourite";
+      star.title = title;
+      star.setAttribute("aria-label", title);
+      star.textContent = saved ? "★" : "☆";
+      for (const swatch of strip.querySelectorAll("[data-action=swatch]"))
+        swatch.setAttribute("aria-pressed", String(swatch.dataset.arg === `${key}/${color}`));
+    }
     this.updateBulbControls(g);
     const current = this.currentZone(target);
     const selector = this.main.querySelector(".selection-switch select");
@@ -1353,8 +1392,17 @@ export class StudioEditor {
     dialog.showModal();
   }
 
-  colourFields(label, color, update, remove = "") {
-    return `<div class="swatch">
+  favouriteKey(color) {
+    return Object.keys(this.data.favourites ?? {}).find((key) => this.data.favourites[key].color === color);
+  }
+
+  colourFields(label, color, update, key = "background", remove = "") {
+    const saved = Object.values(this.data.favourites ?? {}).map(({ color }, i) => [`Favourite ${i + 1}`, color]);
+    const swatches = [...saved, ...presets].map(([name, value], i) =>
+      `<button type="button" data-action="swatch" data-arg="${key}/${value}"
+        class="${saved.length && i === saved.length ? "saved" : ""}" aria-label="${name}" title="${name}">
+        <span style="background:${rgb(value)}"></span></button>`).join("");
+    return `<div role="group" aria-label="${label} options"><div class="swatch">
       ${this.field(label, rgb(color & 0xffffff), (hex) => {
         color = pack(hex, color >>> 24);
         update(color);
@@ -1363,22 +1411,23 @@ export class StudioEditor {
         if (v < 0 || v > 255) throw Error("White must be between 0 and 255.");
         color = pack(rgb(color & 0xffffff), v);
         update(color);
-      }, "number")}${remove}</div>`;
+      }, "number")}${remove}</div>
+      <div class="colour-strip" data-colour="${key}">
+        <button type="button" data-action="favourite" data-arg="${key}"></button>${swatches}
+      </div></div>`;
   }
 
   bulbControls(group) {
     const target = this.target(group);
     return `<div class="individual">
       <h3>Individual bulbs</h3>
-      <p class="help">Override the group level for a bulb (0–255).</p>
       <div class="form">
         ${this.field("Bulb number", "", (id) => { this.levelBulb = Number(id); },
           "select", { items: [], view: true })}
-        ${this.field("Bulb brightness", group.level, (value) => {
-          if (value < 0 || value > 255) throw Error("Choose a level between 0 and 255.");
+        ${this.brightness("Bulb brightness", group.level, (value) => {
           target.bulb_levels ??= {};
           target.bulb_levels[this.levelBulb] = value;
-        }, "number")}
+        })}
       </div>
       <div class="inline"><small></small>${button("Use group level", "resetLevel")}</div>
     </div>`;
@@ -1410,9 +1459,9 @@ export class StudioEditor {
     if (field.dataset.bulb !== select.value) {
       field.dataset.bulb = select.value;
       field.setCustomValidity("");
-      field.value = level ?? group.level;
+      field.value = asPercent(level ?? group.level);
     } else if (field !== this.root.activeElement && field.validity.valid) {
-      field.value = level ?? group.level;
+      field.value = asPercent(level ?? group.level);
     }
     controls.querySelector("small").textContent = level === undefined
       ? `Group level · ${percent(group.level)}` : `Custom · ${percent(level)}`;
@@ -1559,11 +1608,11 @@ export class StudioEditor {
     if (!count || !same(target.counts, d?.counts))
       return choices + picker + hint("Controller or outputs changed. Remove this group or choose a new controller.") + remove;
     const palette = group.colors.map((color, i) =>
-      this.colourFields(`Colour ${i + 1}`, color, (v) => { group.colors[i] = v; },
+      this.colourFields(`Colour ${i + 1}`, color, (v) => { group.colors[i] = v; }, i,
         group.colors.length > 1 ? button("Remove", "removeColor", i) : "")
     ).join("");
     const colours = this.fold("colours", "Colours &amp; brightness", `
-      ${this.bind(group, "level", "Relative brightness", "number")}
+      ${this.brightness("Relative brightness", group.level, (level) => { group.level = level; })}
       ${palette}${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}
       ${animated ? hint("Brightness applies to the entire native pattern.") :
         this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox") + this.bulbControls(group)}`);
@@ -1655,9 +1704,9 @@ export class StudioEditor {
     }).join("");
     return `<div class="show-settings">
       <div class="form">${this.bind(show, "name", "Show name")}
-        ${this.bind(show, "brightness", "Master brightness", "number")}</div>
+        ${this.brightness("Master brightness", show.brightness, (level) => { show.brightness = level; })}</div>
       ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
-      ${this.bind(show, "allow_speed", "Allow HA speed override", "checkbox")}
+      ${show.groups.some((g) => g.animation) ? this.bind(show, "allow_speed", "Allow HA speed override", "checkbox") : ""}
       </div>
       <div class="groups-heading"><h2>Groups</h2>${button("+ Group", "addGroup", "", "primary")}</div>
       ${groups ? `<div class="group-list">${groups}</div>` : hint("Add a group to choose a controller and bulbs or a native zone.")}`;
@@ -2087,6 +2136,22 @@ export class StudioEditor {
           if (!Object.keys(target.bulb_levels).length) delete target.bulb_levels;
           this.markEdited();
           break;
+        case "swatch": {
+          const [key, packed] = arg.split("/");
+          if (key === "background") group.background = Number(packed);
+          else group.colors[key] = Number(packed);
+          this.markEdited();
+          break;
+        }
+        case "favourite": {
+          const color = arg === "background" ? group.background ?? 0 : group.colors[arg];
+          const key = this.favouriteKey(color);
+          await this.command({
+            section: "favourites", revision: this.data.revision,
+            ...(key ? { op: "delete", key } : { op: "save", key: id(), value: { color } }),
+          });
+          break;
+        }
         case "addColor":
           group.colors.push(0xffffff);
           this.markEdited();

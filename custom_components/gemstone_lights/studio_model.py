@@ -29,7 +29,9 @@ def integer(low, high):
 LEVEL = integer(0, 255)
 BULB = integer(1, MAX_PIXELS)
 COUNTS = vol.All([integer(0, MAX_PIXELS)], vol.Length(min=1, max=64))
-PALETTE = vol.All([integer(0, 0xFFFFFFFF)], vol.Length(min=1, max=20))
+COLOR = integer(0, 0xFFFFFFFF)
+PALETTE = vol.All([COLOR], vol.Length(min=1, max=20))
+FAVOURITE = vol.Schema({"color": COLOR}, required=True)
 
 
 def coordinate(value):
