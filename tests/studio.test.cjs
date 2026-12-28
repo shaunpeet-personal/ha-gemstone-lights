@@ -227,7 +227,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("New show");
   await fill("Show name", "Sample");
   await click("+ Group");
-  await click("Gable");
+  await page.getByRole("combobox", { name: "Track section", exact: true }).selectOption({ label: "Gable" });
   await click("Next group");
   await click("+ Group");
   await page.getByRole("combobox", { name: "Controller" }).selectOption({ label: "Secondary" });
@@ -348,7 +348,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   await click("New show");
   await page.getByLabel("Show name").fill("Example");
   await click("+ Group");
-  await click("Second");
+  await page.getByRole("combobox", { name: "Track section", exact: true }).selectOption({ label: "Second" });
   const guide = page.getByText("Spacing and symmetry", { exact: true });
   const selection = page.getByLabel(/Bulbs, for example/);
   await guide.click();
@@ -756,6 +756,7 @@ test("Show Zones guide setup, match a different name and preserve native order i
   await click("New show");
   await field("Show name").fill("Summer");
   await click("+ Group");
+  await page.getByText("Edit selection", { exact: true }).click();
   await picker.selectOption("0");
   const members = page.getByLabel(/Bulbs, for example/);
   assert.equal(await members.inputValue(), "1, 2, 4, 5, 10, 9, 8");
@@ -833,6 +834,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   await click("New show");
   await field("Show name").fill("Evening");
   await click("+ Group");
+  await page.getByText("Edit selection", { exact: true }).click();
   await picker.selectOption("0");
   // When switching to an effect or assigning a second group would change the selection.
   await fold("animation").click();
@@ -842,6 +844,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   assert.match(await fold("bulbs").innerText(), /Steps/);
   await click("Previous group");
   await click("+ Group");
+  await page.getByText("Edit selection", { exact: true }).click();
   await picker.selectOption("1");
   await page.getByText(/Bulb 4 is already in another group/).waitFor();
   assert.equal(await picker.inputValue(), "");
@@ -1560,6 +1563,7 @@ test("Setup reserves hidden ranges across zones, static bulbs and output pattern
   await click("New show");
   await field("Show name").fill("Sample");
   await click("+ Group");
+  await page.getByText("Edit selection", { exact: true }).click();
   assert.equal(await button("Behind trim").count(), 0);
   const native = page.getByRole("combobox", { name: "Copy bulbs from zone" });
   assert.deepEqual(await native.locator("option").allTextContents(), ["Select a zone…", "Visible"]);
@@ -1716,4 +1720,52 @@ test("one appearance spans controllers and round trips with legacy groups", asyn
   assert.equal(saved.groups[0].controller, "a".repeat(32));
   assert.deepEqual(saved.groups[0].bulbs, [1, 2, 3, 4, 5]);
   assert.equal(saved.groups[0].targets, undefined);
+});
+
+async function linkedDesigner(t) {
+  const ui = await designer(t);
+  const { click, page } = ui;
+  await click("Cancel");
+  await page.evaluate(() => {
+    const [first, second] = Object.keys(window.workspace.maps);
+    window.workspace.controllers[first].native = {
+      strip: { name: "Strip", bulbs: [2, 1] },
+    };
+    window.workspace.maps[first].show_zones = [
+      { name: "Trim", bulbs: [1, 2], zone: "strip" }, { name: "Corner", bulbs: [2, 3] },
+    ];
+    window.workspace.maps[second].show_zones = [
+      { name: "Edge", bulbs: [1, 2, 3, 4, 5], zone: "edge" }, { name: "End", bulbs: [6, 7, 8], zone: "end" },
+    ];
+  });
+  await click("Refresh");
+  await click("New show");
+  await page.getByLabel("Show name").fill("Two sides");
+  await click("+ Group");
+  return ui;
+}
+
+test("pick Show Zones together, prevent overlap and use native order per selection", async (t) => {
+  // Given two controllers with private Show Zones and a new group.
+  const { page, click, fold, capture } = await linkedDesigner(t);
+  const dialog = page.getByRole("dialog");
+  assert.equal(await page.getByLabel(/Bulbs, for example/).isVisible(), false);
+  await click("Choose Show Zones");
+  await dialog.getByLabel(/Trim/).check();
+  assert.equal(await dialog.getByLabel(/Corner/).isDisabled(), true);
+  await dialog.getByLabel(/Edge/).check();
+  await dialog.getByLabel(/End/).check();
+  await capture("designer-zones");
+  await click("Add (3)");
+  // When the appearance changes to Moving, each selection uses its exact native zone.
+  assert.match(await fold("bulbs").innerText(), /3 selections · 2 controllers · 10 bulbs/);
+  await fold("animation").click();
+  await click("Moving");
+  await click("Share show");
+  // Then the group carries only hardware addresses, never the private map names.
+  const saved = await page.evaluate(() => window.commands.at(-1).value.groups[0]);
+  assert.equal(saved.animation, "wave");
+  assert.deepEqual(saved.targets.map((t) => t.zone), ["strip", "edge", "end"]);
+  assert.deepEqual(saved.targets[0].bulbs, [2, 1]);
+  assert.equal(JSON.stringify(saved).includes("Trim"), false);
 });
