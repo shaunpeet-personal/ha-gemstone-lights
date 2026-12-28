@@ -4,7 +4,9 @@ const layout = document.createElement("template");
 layout.innerHTML = `
   <style>
     :host {
-      display:block; height:100%; overflow:auto; color:var(--primary-text-color,#192537);
+      /* HA can leave the panel wrapper auto-sized. Keep scrolling and the sticky preview together. */
+      display:block; height:100%; max-height:100vh; max-height:100dvh; overflow:auto;
+      color:var(--primary-text-color,#192537);
       background:var(--primary-background-color,#f4f6fa); font: 1rem/1.5 var(--primary-font-family,system-ui);
       --muted:var(--secondary-text-color,#526277); --line:var(--divider-color,#dce4ed);
     }
