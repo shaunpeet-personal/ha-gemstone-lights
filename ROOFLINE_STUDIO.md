@@ -134,11 +134,11 @@ before changing packages or restoring a backup.
    registry and coordinator settings. If output counts are missing, check LAN
    settings and wait for a successful refresh. A preview requires current local
    hub settings and playback even when ordinary HA controls use cloud fallback.
-3. In the development branch open **Setup → Sections**. Add one section
+3. In the development branch open **Setup → Track Sections**. Add one section
    on a single output. Use **Edit bulbs** for a section's wiring and
    **Identify live** only when ready to change playback. See [Setup](#setup).
 4. Set positions in **Layout** and heights in **Elevation**. Rotate the 3D
-   preview to check the joins. Choose **Save changes** per controller.
+   preview to check the joins. Choose **Save** per controller.
    Partial maps are supported. In RC4 use **Mapping → Walk**, **Plan**,
    **Heights**, **3D** and **Save map** instead.
 5. In **Shows → New show**, name the show and tap **+ Group**. Each group uses
@@ -162,10 +162,16 @@ before changing packages or restoring a backup.
 
 On the development branch, open the gear at the right of the navigation
 bar and choose a controller. Open **?** beside Setup for help and tap it
-again to return without losing edits. The progress indicator counts every assigned
-wire address, including exclusions. The 3D drawing, Layout and Elevation are
-read-only previews. Switching sections, rotating and saving the map do not
-send lighting commands.
+again to return without losing edits. Tap **not mapped** on the 3D view for
+a list of unassigned bulb numbers grouped by output and range. The warning
+disappears once every address belongs to a section.
+
+**Layout** shows all visible sections on the controller from above.
+**Elevation** faces the selected side from outside and shows all visible
+sections on that side, even if some are wired in reverse. The active section
+is gold in both views and in 3D. Sections without a recorded side have an
+individual elevation until you assign one. Switching sections, rotating
+the preview and saving the map do not send lighting commands.
 
 1. Choose **Add section** or **+**. The initial number is the first
    unassigned bulb. Set the endpoints in either order on one output.
@@ -179,18 +185,23 @@ send lighting commands.
    start with straight slopes between their existing endpoints.
 3. **Done** keeps wiring edits on screen. **Cancel** discards the dialog
    changes. Tap the green and red boxes to reopen **Edit bulbs**. Select
-   sections with the arrows or the name menu. Use **Save changes** before
+   sections with the arrows or the name menu. Use **Save** before
    switching controllers or leaving Setup.
-4. **Position by side** gives new sections a rough rectangular footprint,
-   starting at the front left and proceeding clockwise. Turn it off for
-   measured positions. X increases rightwards and Y towards the rear.
-   Set a direction, enter an exact clockwise angle from the rear axis, or
-   join the previous visible end. Elevation accepts heights in bulb
-   spacings or a straight slope in degrees. Positive angles climb.
+4. **Start at** defaults to **Automatic** for new sections. They follow the
+   building clockwise from the front left. Choose **Side offset** to position
+   the first bulb yourself. **Along side** starts at the front left for Front,
+   front right for Right, rear right for Rear and rear left for Left. Positive
+   **Inset** moves inward. Select the direction of the wire, or enter a
+   custom angle clockwise from the rear direction.
 5. Older sections retain their positions, wire order, names, exclusions
    and Show Zones. Their side is left blank until you choose it. Choosing
    the side keeps measured coordinates. Enabling automatic placement
    replaces them after confirmation.
+6. To connect sections, choose an earlier section in **Start at**. Its last
+   bulb number distinguishes sections with similar names. Studio positions
+   both end bulbs half a spacing from the join and follows edits to the
+   earlier section. Turn off **Match height** for an independent elevation.
+   Hiding or removing the earlier section leaves the next one in place.
 
 ### Identifying a section outdoors
 
@@ -219,17 +230,25 @@ remain stored for review and must be corrected before use.
 
 ### Slopes and gables
 
-Measure heights in bulb spacings. For a straight slope, enter the first
-and last bulb heights and leave **Centre rise** at zero. For a gable in one
-run, set **Centre rise** to the height of the ridge above the average of
-the two end heights. A ridge can fall between bulbs.
+Use the ruler beside **Layout** to enter the distance between bulbs in
+inches for feet or centimetres for metres. This changes the units of the
+controls for that controller. It preserves the existing map. Leave it at
+**Bulb spacings** if you do not know that distance.
+
+In **Elevation**, choose **Level**, **Uphill**, **Downhill** or **Gable**.
+Enter the height of the **Lowest bulb**. On an uphill run this is the first
+bulb. On a downhill run it is the last. Enter a positive slope in degrees
+for either direction. A new gable uses the same angle on both sides and
+can peak between two bulbs. Use two connected sections for unequal slopes.
+Changing only the lowest height preserves a measured profile.
 
 Layout, 3D and the show preview calculate horizontal distances from the
 visible bulb count and heights. Existing maps use this correction as soon
 as the updated panel loads. There is no need to edit or save them again.
 If the rise exceeds the available wire length or both sides of a gable
 would overlap vertically, Studio keeps the original plan width. Check
-the heights and skipped bulbs in that case.
+the heights and skipped bulbs in that case. If an old profile has no
+possible angle, the slope field stays blank until you choose one.
 
 ## Show Zones
 
@@ -247,7 +266,7 @@ of a window under one name while leaving out the bulbs above the window.
    `8–5, 12, 16–18`. A dash in a checkbox means partial coverage. Rotate the
    diagram to inspect the mapped bulbs.
 3. Use the arrows or tap a zone name to switch selections. Check the link
-   status below the drawing, then choose **Save changes** (**Save map** in RC4). Zones stay private to
+   status below the drawing, then choose **Save** (**Save map** in RC4). Zones stay private to
    your HA account. Adding, editing or removing them leaves the app
    configuration and existing shows unchanged.
 
@@ -335,9 +354,10 @@ separate static group outside the native zone for fixed accents.
 
 ## Architectural accents
 
-In **Setup → Sections**, choose a manually positioned destination section. **Mirror another run**
-copies a run with the same visible bulb count across an X or Y coordinate
-in bulb spacings. Select **Wired in reverse** if the destination starts at
+In **Setup → Track Sections**, choose a manually positioned destination section. **Mirror another run**
+copies a run with the same visible bulb count. Choose **Left / right**
+or **Front / rear** and enter the centre line in the map's selected units.
+Select **Wired in reverse** if the destination starts at
 the opposite end. Check the heights and 3D view, then save. This copies the
 placement once. The destination retains its own addresses and skipped bulbs.
 
