@@ -4,7 +4,7 @@ import { cameraControls, designerStyles, icon, paintPreview } from "./preview.js
 export const styles = `
   ${designerStyles}
   [hidden] {display:none!important}
-  nav,.actions,.steps,.tiles,.choice,.inline {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  nav,.actions,.steps,.tiles,.inline {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   nav {margin:0 0 20px;gap:4px;border-bottom:1px solid var(--line)}
   nav button {border-bottom:3px solid transparent;border-radius:0}
   nav button[aria-current] {border-color:currentColor;color:var(--primary-text-color,#14283b)}
@@ -56,8 +56,13 @@ export const styles = `
   .dots {display:flex;align-items:center;gap:5px;margin:4px 0 12px;flex-wrap:wrap}
   .dots i {width:16px;height:16px;border-radius:50%;border:1px solid #7e9bab}
   canvas {width:100%;display:block;background:linear-gradient(160deg,#10243b,#153c51);border-radius:14px}
-  .choice button {border:1px solid var(--line);max-width:100%}
-  .choice {margin:10px 0}
+  .paper .scope-bar {margin:12px 0}
+  /* Keep the native menu and let long run names wrap between the arrows. */
+  #run-scope {position:absolute;inset:0;height:100%;opacity:0}
+  .run-label {display:flex;align-items:center;justify-content:center;min-height:44px;
+    background:var(--card-background-color,#fff);border:1px solid var(--line);border-radius:10px;
+    padding:7px 28px;text-align:center;font-weight:650;line-height:1.25;pointer-events:none}
+  #run-scope:focus-visible + .run-label {outline:2px solid var(--primary-color,#00697b)}
   #session:not(:empty),#message:not(:empty) {display:block;padding:12px 14px;background:#12374c;color:white;border-radius:12px;margin:10px 0 14px;overflow-wrap:anywhere}
   #message.problem:not(:empty) {background:#882c31}
   #session:not(:empty) {position:sticky;top:8px;z-index:2;box-shadow:0 6px 14px #0002}
@@ -100,6 +105,7 @@ const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" 
   ?? effect.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const percent = (level) => `${Math.round(level * 100 / 255)}%`;
 const groupName = (group, index) => group.name.trim() || `Group ${index + 1}`;
+const runName = (run, index) => run.name.trim() || `Run ${index + 1}`;
 const showDocument = (show) => ({
   ...show,
   groups: show.groups.map((group, index) => ({ ...group, name: groupName(group, index) })),
@@ -149,7 +155,7 @@ export class StudioEditor {
       }
     });
     this.main.addEventListener("change", (e) => {
-      if (e.target.id !== "show-scope") return;
+      if (!e.target.matches(".scope-menu select")) return;
       const destination = e.target.value;
       // Keep the current label if a validation error blocks navigation.
       e.target.value = String(this.selected);
@@ -533,6 +539,12 @@ export class StudioEditor {
       if (repaintPreview) this.paintDock();
       return;
     }
+    const picker = this.main.querySelector("#run-scope");
+    if (picker) {
+      const name = runName(this.layout.runs[this.selected], this.selected);
+      picker.selectedOptions[0].textContent = name;
+      this.main.querySelector(".run-label").textContent = name;
+    }
     const canvas = this.main.querySelector("canvas");
     if (!canvas || !this.drawing) return;
     const { runs, plan, index } = this.drawing;
@@ -611,7 +623,7 @@ export class StudioEditor {
       )}
       <div class="steps">${steps}</div><div class="paper">
       <h2>${stages[step]} · ${available} of ${count} bulbs</h2>${hint(instructions[step])}
-      ${runs.length ? `<div class="choice">${runs.map((r, i) => button(r.name || `Run ${i + 1}`, "select", i, "", i === this.selected)).join("")}</div>` : ""}
+      ${runs.length ? this.scopePicker() : ""}
       ${run && step !== 0 ? this.diagram(runs, step === 1, this.selected) : ""}
       ${
         run && step === 0
@@ -978,22 +990,26 @@ export class StudioEditor {
     return colours + animation + targets;
   }
 
-  scopePicker(show) {
-    const labels = ["Full show", ...show.groups.map(groupName)];
-    const step = (direction, label, delta) => {
-      const position = (this.selected + 1 + delta + labels.length) % labels.length;
-      return `<button type="button" data-action="scope" data-arg="${position - 1}"
-        aria-label="${label}" title="${escape(labels[position])}" ${show.groups.length ? "" : "disabled"}>
+  scopePicker() {
+    const mapping = this.page === "Mapping";
+    const labels = mapping ? this.layout.runs.map(runName) : ["Full show", ...this.item.groups.map(groupName)];
+    const first = mapping ? 0 : -1; // Full show precedes group zero.
+    const kind = mapping ? "run" : "group";
+    const step = (direction, delta) => {
+      const position = (this.selected - first + delta + labels.length) % labels.length;
+      const label = direction === "previous" ? "Previous" : "Next";
+      return `<button type="button" data-action="scope" data-arg="${position + first}"
+        aria-label="${label} ${kind}" title="${escape(labels[position])}" ${labels.length > 1 ? "" : "disabled"}>
         ${icon(direction)}</button>`;
     };
-    return `<div class="scope-bar" role="group" aria-label="Show designer">
-      ${step("previous", "Previous group", -1)}
+    return `<div class="scope-bar" role="group" aria-label="${mapping ? "Map runs" : "Show designer"}">
+      ${step("previous", -1)}
       <div class="scope-menu">
-        <select id="show-scope" aria-label="Show or group">
-          ${labels.map((label, i) => `<option value="${i - 1}" ${i - 1 === this.selected ? "selected" : ""}>${escape(label)}</option>`).join("")}
-        </select>${icon("chevron")}
+        <select id="${mapping ? "run" : "show"}-scope" aria-label="${mapping ? "Mapped run" : "Show or group"}">
+          ${labels.map((label, i) => `<option value="${i + first}" ${i + first === this.selected ? "selected" : ""}>${escape(label)}</option>`).join("")}
+        </select>${mapping ? '<span class="run-label" aria-hidden="true"></span>' : ""}${icon("chevron")}
       </div>
-      ${step("next", "Next group", 1)}
+      ${step("next", 1)}
     </div>`;
   }
 
@@ -1029,7 +1045,7 @@ export class StudioEditor {
         this.groupControls(group)
       : this.showControls(show);
     return `<div class="designer-head">
-      ${this.scopePicker(show)}
+      ${this.scopePicker()}
       <div id="preview" role="region" aria-label="Show preview"></div>
       </div>${settings}
       ${actions(button("Save draft", "save", "drafts"), button("Share show", "save", "shows", "primary"),
@@ -1211,9 +1227,6 @@ export class StudioEditor {
         case "stage":
           this.stage = Number(arg);
           break;
-        case "select":
-          this.selected = Number(arg);
-          break;
         case "scope":
         case "membership": {
           this.selected = Number(arg);
@@ -1393,10 +1406,12 @@ export class StudioEditor {
       }
       this.render();
       if (["scope", "membership", "removeGroup", "addGroup"].includes(action)) {
-        const host = this.root.host;
-        const offset = this.main.getBoundingClientRect().top - host.getBoundingClientRect().top;
-        if (offset < 0) host.scrollTop += offset;
-        this.main.querySelector("#show-scope").focus({ preventScroll: true });
+        if (this.page === "Editor") {
+          const host = this.root.host;
+          const offset = this.main.getBoundingClientRect().top - host.getBoundingClientRect().top;
+          if (offset < 0) host.scrollTop += offset;
+        }
+        this.main.querySelector(".scope-menu select").focus({ preventScroll: true });
       }
     } catch (err) {
       if (action === "refresh") {

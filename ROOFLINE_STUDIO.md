@@ -127,7 +127,9 @@ before changing packages or restoring a backup.
    hub settings and playback even when ordinary HA controls use cloud fallback.
 3. Open **Mapping → Walk**. Add a run on a single output. Bulbs start at 1
    across outputs. Enter first and last numbers in either direction and skip
-   internal bulbs using comma-separated numbers or ranges. **Identify endpoints**
+   internal bulbs using comma-separated numbers or ranges. Use the arrows to
+   move between runs or tap the run name to choose from the list. The same
+   run stays selected across Walk, Plan, Heights and 3D. **Identify endpoints**
    temporarily changes the whole controller, showing cyan at the start and amber
    at the end. It expires after 90 seconds. Use **Stop** to restore sooner.
 4. In **Plan**, choose positions and directions in bulb spacings. **Heights**
