@@ -18,7 +18,7 @@ from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback
 from .storage import GemstoneStore
 from .studio_library import StudioLibrary, descriptions, plan, targets
-from .studio_model import eligible, identification, schedule_selection
+from .studio_model import eligible, identification, schedule_selection, selections
 
 _LOGGER = logging.getLogger(__name__)
 PREVIEW_SECONDS = {"identify": 90, "preview": 900}
@@ -270,15 +270,20 @@ class StudioPlayer:
         for key, show in data["shows"].items():
             groups = []
             for group in show["groups"]:
-                device = devices.get(group["controller"])
+                parts = selections(group)
+                ids = dict.fromkeys(part["controller"] for part in parts)
+                entities = [
+                    devices[key]["entity_id"] if key in devices else None for key in ids
+                ]
                 groups.append(
                     {
                         "name": group["name"],
-                        "controller": device["entity_id"] if device else None,
+                        "controller": entities[0] if len(entities) == 1 else None,
+                        "controllers": entities,
                         "level": group["level"],
                         "animation": group.get("animation"),
                         "speed": group["speed"] if group.get("animation") else None,
-                        "bulb_count": len(group["bulbs"]),
+                        "bulb_count": sum(len(part["bulbs"]) for part in parts),
                     }
                 )
             shows[key] = {

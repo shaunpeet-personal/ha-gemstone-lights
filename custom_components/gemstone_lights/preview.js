@@ -192,7 +192,8 @@ function drawSelection(canvas, group, master) {
 function drawInstallation(canvas, data, show, camera) {
   const palettes = new Map();
   let missing = 0;
-  for (const group of show.groups) {
+  for (const style of show.groups) for (const target of style.targets) {
+    const group = { ...style, ...target };
     missing += group.bulbs.length;
     if (JSON.stringify(group.counts) !== JSON.stringify(data.controllers[group.controller]?.counts)) continue;
     if (!palettes.has(group.controller)) palettes.set(group.controller, new Map());

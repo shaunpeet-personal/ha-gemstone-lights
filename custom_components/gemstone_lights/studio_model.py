@@ -86,35 +86,74 @@ MAP = vol.Schema(
 )
 
 
-def check_bulb_levels(group):
-    """Overrides follow physical labels, never positions in a repeating palette."""
-    if "bulb_levels" not in group:
-        return group
-    if "animation" in group or "zone" in group:
-        raise vol.Invalid("Individual brightness is only available for static bulbs")
-    selected = {str(n) for n in group["bulbs"]}
-    if not selected.issuperset(group["bulb_levels"]):
-        raise vol.Invalid("Choose brightness only for bulbs in this group")
-    return group
+def selections(group):
+    """Read a multi-selection group or a single RC5 group without migrating it."""
+    return group.get("targets", [group])
 
 
-GROUP = vol.Schema(
-    {
-        "name": NAME,
-        "controller": KEY,
-        "counts": COUNTS,
-        "bulbs": vol.All([BULB], vol.Length(max=MAX_PIXELS)),
-        "colors": PALETTE,
-        "level": LEVEL,
-        vol.Optional("bulb_levels"): {str: LEVEL},
-        vol.Optional("mirror_colors"): bool,
-        vol.Optional("zone"): NAME,
-        vol.Optional("animation"): vol.In(EFFECTS),
-        vol.Optional("background"): integer(0, 0xFFFFFFFF),
-        vol.Optional("reverse", default=False): bool,
-        vol.Optional("speed", default=128): LEVEL,
-    },
-    required=True,
+def show_selections(show):
+    """Yield the controller-local addresses for visibility and ownership checks."""
+    for group in show["groups"]:
+        yield from selections(group)
+
+
+def playback_groups(show):
+    """Repeat a shared appearance independently in each selection's order."""
+    for group in show["groups"]:
+        if "targets" not in group:
+            yield group
+            continue
+        style = {key: value for key, value in group.items() if key != "targets"}
+        for target in group["targets"]:
+            yield {**style, **target}
+
+
+def check_groups(groups):
+    """Limit total hardware targets and keep per-bulb levels controller-local."""
+    if sum(len(selections(group)) for group in groups) > 128:
+        raise vol.Invalid("Use at most 128 selections per show")
+    for group in groups:
+        for target in selections(group):
+            if "bulb_levels" not in target:
+                continue
+            if "animation" in group or "zone" in target:
+                raise vol.Invalid(
+                    "Individual brightness is only available for static bulbs"
+                )
+            selected = {str(n) for n in target["bulbs"]}
+            if not selected.issuperset(target["bulb_levels"]):
+                raise vol.Invalid("Choose brightness only for bulbs in this selection")
+    return groups
+
+
+SELECTION = {
+    "controller": KEY,
+    "counts": COUNTS,
+    "bulbs": vol.All([BULB], vol.Length(max=MAX_PIXELS)),
+    vol.Optional("bulb_levels"): {str: LEVEL},
+    vol.Optional("zone"): NAME,
+}
+APPEARANCE = {
+    "name": NAME,
+    "colors": PALETTE,
+    "level": LEVEL,
+    vol.Optional("mirror_colors"): bool,
+    vol.Optional("animation"): vol.In(EFFECTS),
+    vol.Optional("background"): integer(0, 0xFFFFFFFF),
+    vol.Optional("reverse", default=False): bool,
+    vol.Optional("speed", default=128): LEVEL,
+}
+GROUP = vol.Any(
+    vol.Schema({**APPEARANCE, **SELECTION}, required=True),
+    vol.Schema(
+        {
+            **APPEARANCE,
+            "targets": vol.All(
+                [vol.Schema(SELECTION, required=True)], vol.Length(min=2, max=128)
+            ),
+        },
+        required=True,
+    ),
 )
 SHOW = vol.Schema(
     {
@@ -122,7 +161,7 @@ SHOW = vol.Schema(
         "brightness": LEVEL,
         "allow_brightness": bool,
         "allow_speed": bool,
-        "groups": vol.All([vol.All(GROUP, check_bulb_levels)], vol.Length(max=128)),
+        "groups": vol.All([GROUP], vol.Length(max=128), check_groups),
     },
     required=True,
 )
@@ -345,7 +384,7 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
         brightness = round(brightness_pct * 255 / 100)
     designs = {}
     used = set()
-    for group in show["groups"]:
+    for group in playback_groups(show):
         if not group["bulbs"]:
             raise HomeAssistantError(
                 "Assign bulbs to each group before sharing or playing."

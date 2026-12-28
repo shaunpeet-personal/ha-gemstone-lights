@@ -10,7 +10,15 @@ from .const import DOMAIN
 from .coordinator import GemstoneCoordinator
 from .geometry import MAX_PIXELS
 from .storage import GemstoneStore
-from .studio_model import MAP, SCHEDULE, SHOW, check_map, compile_show, hidden_bulbs
+from .studio_model import (
+    MAP,
+    SCHEDULE,
+    SHOW,
+    check_map,
+    compile_show,
+    hidden_bulbs,
+    show_selections,
+)
 
 DOCUMENTS = {"maps": MAP, "drafts": SHOW, "shows": SHOW, "schedules": SCHEDULE}
 
@@ -99,7 +107,7 @@ def check_visibility(library, show, *, owner=None):
     workspaces = [users.get(owner, {})] if owner is not None else users.values()
     for workspace in workspaces:
         masks = {}
-        for group in show["groups"]:
+        for group in show_selections(show):
             key = group["controller"]
             layout = workspace.get("maps", {}).get(key)
             if not layout or layout["counts"] != group["counts"]:
@@ -200,7 +208,7 @@ class StudioLibrary:
                         group["controller"] == key
                         and group["counts"] == value["counts"]
                         and new_hidden.intersection(group["bulbs"])
-                        for group in show["groups"]
+                        for group in show_selections(show)
                     ):
                         raise HomeAssistantError(
                             f"Remove the hidden bulbs from shared show {show['name']} before saving."
