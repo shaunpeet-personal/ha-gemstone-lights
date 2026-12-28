@@ -1809,3 +1809,84 @@ test("RGBW favourites persist separately and percentage displays preserve old ra
   assert.deepEqual(draft.groups[0].colors, [0x965aa6ff]);
   assert.deepEqual(Object.values(workspace.shows)[0].groups[0].colors, [255]);
 });
+
+test("tap a static preview bulb, adjust its level and change membership locally", async (t) => {
+  // Given an existing static group with a five-bulb preview.
+  const { page, click, capture } = await designer(t);
+  const canvas = page.locator("#preview canvas");
+  const dialog = page.getByRole("dialog");
+  const jump = dialog.getByRole("spinbutton", { name: "Bulb", exact: true });
+  const include = dialog.getByLabel("Include bulb");
+  await canvas.click();
+  assert.equal(await jump.inputValue(), "3");
+  await dialog.getByLabel("Brightness").fill("25");
+  await click("Bulb 2");
+  await include.uncheck();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  // When changes are cancelled, then applied explicitly to the same selection.
+  await click("Edit individual bulbs");
+  assert.equal(await include.isChecked(), true);
+  await click("Bulb 3");
+  assert.equal(await dialog.getByLabel("Brightness").inputValue(), "100");
+  await dialog.getByLabel("Brightness").fill("25");
+  await click("Bulb 2");
+  await include.uncheck();
+  await click("Bulb 9");
+  await include.check();
+  await capture("designer-bulbs");
+  await click("Done");
+  await click("Full 3D");
+  assert.equal(await page.locator("#preview [data-action=tuneBulb]").count(), 0);
+  await click("Editing");
+  await click("Next group");
+  assert.equal(await page.getByRole("button", { name: "Edit individual bulbs" }).isVisible(), false);
+  await canvas.click();
+  assert.equal(await dialog.count(), 0);
+  await click("Save draft");
+  // Then edits only affect the chosen static addresses. They do not start live preview.
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((m) => m.op), ["load", "save"]);
+  assert.deepEqual(commands[1].value.groups[0].bulbs, [1, 3, 4, 5, 9]);
+  assert.deepEqual(commands[1].value.groups[0].bulb_levels, { "3": 64 });
+});
+
+test("the numbered picker pages through large controllers and guards reserved addresses", async (t) => {
+  // Given hidden and occupied labels on a long controller with reversed selection order.
+  const { page, click, button } = await designer(t);
+  await click("Cancel");
+  await page.setViewportSize({ width: 320, height: 710 });
+  await page.evaluate(() => {
+    const key = "a".repeat(32);
+    window.workspace.controllers[key].counts = [150];
+    window.workspace.maps[key] = { counts: [150], runs: [{ start: 4, end: 7, hidden: true }] };
+    const show = Object.values(window.workspace.shows)[0];
+    show.groups[0].counts = [150];
+    show.groups[0].bulbs = [3, 2, 1];
+    show.groups.push({ ...show.groups[0], name: "Taken", bulbs: [9] });
+  });
+  await click("Refresh");
+  await click("Open");
+  await click("Next group");
+  await click("Edit individual bulbs");
+  assert.equal(await button("Bulb 6 · Hidden").isDisabled(), true);
+  assert.equal(await button("Bulb 9 · In use").isDisabled(), true);
+  // When a middle bulb is toggled back on and a distant bulb is added.
+  const dialog = page.getByRole("dialog");
+  const include = dialog.getByLabel("Include bulb");
+  await click("Bulb 2");
+  await include.uncheck();
+  await include.check();
+  await click("Next bulbs");
+  await click("Bulb 39");
+  await include.check();
+  const jump = dialog.getByRole("spinbutton", { name: "Bulb", exact: true });
+  await jump.fill("6");
+  await jump.press("Enter");
+  assert.equal(await dialog.getByRole("checkbox").isDisabled(), true);
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await click("Done");
+  await click("Save draft");
+  // Then order is preserved and only the valid addition is recorded.
+  const saved = await page.evaluate(() => window.commands.at(-1).value);
+  assert.deepEqual(saved.groups[0].bulbs, [3, 2, 1, 39]);
+});
