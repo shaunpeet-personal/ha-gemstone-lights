@@ -48,6 +48,7 @@ RUN = vol.Schema(
         vol.Optional("side"): vol.In(("Front", "Right", "Rear", "Left")),
         vol.Optional("hidden"): bool,
         vol.Optional("automatic"): bool,
+        vol.Optional("join"): vol.Schema({"end": BULB, "height": bool}, required=True),
         "x": coordinate,
         "y": coordinate,
         # Heading uses clockwise eighth turns from the rear axis. RC4 maps
@@ -72,6 +73,13 @@ MAP = vol.Schema(
     {
         "counts": COUNTS,
         "runs": vol.All([RUN], vol.Length(max=512)),
+        vol.Optional("measure"): vol.Schema(
+            {
+                "unit": vol.In(("ft", "m")),
+                "spacing": vol.All(coordinate, vol.Range(min=0.01, max=1000)),
+            },
+            required=True,
+        ),
         vol.Optional("show_zones"): vol.All([SHOW_ZONE], vol.Length(max=512)),
     },
     required=True,
@@ -231,11 +239,18 @@ def check_map(layout, device, previous=None):
         if "side" not in r
     }
     occupied = set()
+    ends = set()
     for run in layout["runs"]:
         span = section_span(run, layout["counts"])
         if occupied.intersection(span):
             raise HomeAssistantError("Two sections use the same bulbs.")
         occupied.update(span)
+        if "join" in run and (
+            run.get("hidden") or run.get("automatic") or run["join"]["end"] not in ends
+        ):
+            raise HomeAssistantError("Choose an earlier visible section to connect to.")
+        if not run.get("hidden"):
+            ends.add(run["end"])
         if "side" not in run and (
             (run["start"], run["end"]) not in legacy
             or run.get("automatic")

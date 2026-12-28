@@ -80,34 +80,47 @@ export function track(run, includePeak = false) {
   return points;
 }
 
-function halfStepBeyond(end, neighbour) {
-  return {
-    n: null,
-    x: end.x + (end.x - neighbour.x) / 2,
-    y: end.y + (end.y - neighbour.y) / 2,
-    height: end.height + (end.height - neighbour.height) / 2,
-  };
+// A join sits half a spacing past an end lamp. A virtual peak immediately
+// beside the lamp is already half a step away.
+export function seam(run, first, path = track(run, true)) {
+  const p = first ? path[0] : path.at(-1);
+  const neighbour = first ? path[1] : path.at(-2);
+  const result = { ...p, n: null };
+  if (neighbour) {
+    const factor = neighbour.n === null ? 1 : 0.5;
+    for (const key of ["x", "y", "height"]) result[key] += (p[key] - neighbour[key]) * factor;
+  } else {
+    // A single bulb still occupies one spacing in the configured direction.
+    const angle = run.direction * Math.PI / 4;
+    const half = first ? -0.5 : 0.5;
+    result.x += half * Math.sin(angle);
+    result.y += half * Math.cos(angle);
+  }
+  return result;
 }
 
 function outlines(runs) {
   const paths = runs.map((run) => track(run, true));
-  // Separate slopes can end half a spacing either side of a ridge. Only
-  // extend their strokes when both measured tips agree to rounding precision.
+  const strokes = paths.map((path) => [...path]);
+  const ends = new Map();
+  // Extend strokes only where both measured tips agree. Legacy split
+  // gables have no explicit join, so still recognise adjacent slopes.
   for (let i = 1; i < runs.length; i++) {
-    const a = runs[i - 1], b = runs[i];
-    if (a.controller !== b.controller || a.peak || b.peak || Math.abs(a.end - b.start) !== 1)
+    const previous = runs[i - 1], b = runs[i];
+    ends.set(`${previous.controller}/${previous.end}`, i - 1);
+    const j = b.join ? ends.get(`${b.controller}/${b.join.end}`) : i - 1;
+    const a = runs[j];
+    if (!a || a.controller !== b.controller || !paths[j].length || !paths[i].length) continue;
+    if (!b.join && (a.peak || b.peak || Math.abs(a.end - b.start) !== 1 ||
+      paths[j].length < 2 || paths[i].length < 2 || a.finish <= a.height || b.height <= b.finish))
       continue;
-    const left = paths[i - 1], right = paths[i];
-    if (left.length < 2 || right.length < 2 || a.finish <= a.height || b.height <= b.finish)
-      continue;
-    const tip = halfStepBeyond(left.at(-1), left.at(-2));
-    const other = halfStepBeyond(right[0], right[1]);
+    const tip = seam(a, false, paths[j]), other = seam(b, true, paths[i]);
     if (Math.hypot(tip.x - other.x, tip.y - other.y, tip.height - other.height) < 0.001) {
-      left.push(tip);
-      right.unshift(tip);
+      strokes[j].push(tip);
+      strokes[i].unshift(tip);
     }
   }
-  return paths;
+  return strokes;
 }
 
 // Reflect placement only. The destination retains its physical wire addresses.
@@ -191,10 +204,24 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
       return { u, v, depth, n };
     }),
   );
+  const ground = plan === "elevation" && bottom < 0 && Number.isFinite(bottom);
+  if (ground) bottom = 0;
   const scale = zoom * Math.min(
     (width - (palettes ? 40 : 92)) / Math.max(1, right - left),
     (height - (palettes ? 36 : 80)) / Math.max(1, bottom - top),
   );
+  if (ground) {
+    const y = height / 2 - top * scale / 2;
+    ctx.save();
+    ctx.setLineDash([8, 8]);
+    ctx.strokeStyle = "#46677c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(20, y);
+    ctx.lineTo(width - 20, y);
+    ctx.stroke();
+    ctx.restore();
+  }
   const dots = [];
   paths.forEach((points, i) => {
     ctx.beginPath();
@@ -204,11 +231,11 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
       ctx.lineTo(p.x, p.y);
       if (p.n !== null) dots.push({ ...p, line: i });
     }
-    ctx.strokeStyle = selected === i ? "#92d3df" : "#46677c";
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = selected === i ? "#ffda86" : "#46677c";
+    ctx.lineWidth = selected === i ? 4 : 3;
     ctx.stroke();
   });
-  for (const point of dots.sort((a, b) => b.depth - a.depth)) {
+  for (const point of dots.sort((a, b) => (a.line === selected) - (b.line === selected) || b.depth - a.depth)) {
     ctx.beginPath();
     ctx.arc(point.x, point.y, Math.max(2, Math.min(8, scale * 0.29)), 0, Math.PI * 2);
     const color = palettes?.get(runs[point.line].controller)?.get(point.n);
@@ -222,7 +249,7 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
     ctx.fillStyle = "#fff";
     ctx.font = "bold 20px system-ui";
     ctx.textAlign = "center";
-    for (const p of [points[0], points.at(-1)]) {
+    for (const p of new Set([points[0], points.at(-1)])) {
       if (p) ctx.fillText(p.n, p.x, p.y - 14);
     }
   }

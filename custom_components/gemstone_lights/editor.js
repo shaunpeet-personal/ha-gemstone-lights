@@ -1,8 +1,11 @@
-import { accents, bulbs, draw, hiddenBulbs, numbers, outputs, pack, reflectedRun, rgb, track } from "./geometry.js";
+import { accents, bulbs, draw, hiddenBulbs, numbers, outputs, pack, reflectedRun, rgb } from "./geometry.js";
 import { cameraControls, designerStyles, icon, paintPreview } from "./preview.js";
 import { bulbRanges, suggestedZones, uniqueZoneName, zoneForGroup, zoneLink, zoneSections } from "./show_zones.js";
 
-import { arrange, coverage, editBulbs, helpPage, sectionName as runName, setupStyles, sides, splitSection } from "./setup.js";
+import {
+  arrange, coverage, distanceScale, editBulbs, elevation, heightLimited, helpPage, placeOnSide, profile, reshape, retarget,
+  sectionName as runName, setLow, setSlope, setupStyles, sideOffsets, sides, splitSection,
+} from "./setup.js";
 
 export const styles = `
   ${designerStyles}
@@ -121,6 +124,7 @@ const stationary = new Set([
 const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Stationary" : "Moving";
 const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" })[effect]
   ?? effect.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const display = (value) => Number(value.toFixed(2));
 const percent = (level) => `${Math.round(level * 100 / 255)}%`;
 const groupName = (group, index) => group.name.trim() || `Group ${index + 1}`;
 const bulbCount = (count) => `${count} bulb${count === 1 ? "" : "s"}`;
@@ -398,7 +402,7 @@ export class StudioEditor {
     if (type === "checkbox")
       return `<label class="check"><input ${attr} type="checkbox" ${value ? "checked" : ""}>${escape(title)}</label>`;
     const limits = ["number", "range"].includes(type)
-      ? `min="${options.min ?? 0}" max="${options.max ?? 255}" step="${options.decimal ? "any" : 1}" required`
+      ? `min="${options.min ?? 0}" max="${options.max ?? 255}" step="${options.decimal ? "any" : 1}" ${options.optional ? "" : "required"}`
       : "";
     const placeholder = options.placeholder ? `placeholder="${escape(options.placeholder)}"` : "";
     return `<label>${caption}<input ${attr} type="${type}" value="${escape(value)}" ${limits} ${placeholder} maxlength="${options.length ?? 80}"></label>`;
@@ -570,23 +574,36 @@ export class StudioEditor {
       </div>${actions(button("Save schedule", "save", "schedules", "primary"), button("Cancel", "nav", "Schedules"))}`;
   }
 
-  overview(picker, runs, { used, free }) {
-    const visible = runs.reduce((n, r) => n + bulbs(r).length, 0);
-    const size = used + free.length;
-    const hidden = used - visible;
-    const total = `${used} / ${size} bulbs${hidden ? ` · ${hidden} hidden` : ""}`;
-    return `<div class="setup-overview">
-      <div class="setup-top"><canvas aria-label="3D bulb layout"></canvas>
-        ${!visible ? `<span class="empty">${used ? "All bulbs hidden" : "No sections yet"}</span>` : ""}
-        ${this.field("Rotate", this.angle, (v) => { this.angle = v; }, "range", { max: 360, view: true })}
+  overview(picker, free) {
+    return `<div class="setup-tools">${picker}
+      <button class="primary" data-action="save" data-arg="maps" aria-label="Save" title="Save">
+        ${icon("save")}<span>Save</span>
+      </button>
+    </div>
+    <div class="setup-top"><canvas aria-label="3D bulb layout"></canvas>
+      <div class="setup-camera">
+        ${free.length ? `<button class="unmapped" data-action="unmapped" aria-haspopup="dialog">
+          ${icon("warning")}${free.length} not mapped</button>` : ""}
+        ${this.field("Rotate", this.angle, (v) => { this.angle = v; }, "range", { max: 360, view: true, compact: true })}
       </div>
-      <div class="setup-tools">${picker}
-        <div class="setup-progress">
-          ${free.length ? `<details><summary>${total}</summary><p>Available · ${bulbRanges(free)}</p></details>` : total}
-          <progress value="${used}" max="${size}" aria-label="Mapping progress"></progress>
-        </div>
-        ${button("Save changes", "save", "maps", "primary")}
-      </div></div>`;
+    </div>`;
+  }
+
+  unmapped() {
+    const { free } = coverage(this.layout);
+    const available = new Set(free);
+    const dialog = document.createElement("dialog");
+    dialog.className = "bulb-dialog gaps";
+    dialog.setAttribute("aria-labelledby", "gaps-heading");
+    dialog.innerHTML = `<h2 id="gaps-heading">${free.length} not mapped</h2>
+      ${outputs(this.layout.counts).map((output) => {
+        const ids = bulbs(output).filter((n) => available.has(n));
+        return ids.length ? `<h3>Output ${output.index}</h3><p>${bulbRanges(ids)}</p>` : "";
+      }).join("")}
+      <form method="dialog" class="actions"><button class="primary">Close</button></form>`;
+    this.main.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
   }
 
   paint(repaintPreview = true) {
@@ -626,7 +643,6 @@ export class StudioEditor {
     if (!canvas || this.page !== "Setup") return;
     const { runs } = this.layout;
     const index = this.zonesOpen ? -1 : this.selected;
-    const run = runs[index];
     const paint = (target, list, angle, view, selected) => {
       target.width = Math.max(320, target.clientWidth * 2);
       target.height = Math.max(150, target.clientHeight * 2);
@@ -635,8 +651,11 @@ export class StudioEditor {
     draw(canvas, runs, this.angle, false, index);
     const plan = this.main.querySelector("[data-plan]");
     if (!plan) return;
+    const limit = this.main.querySelector("[data-height-limit]");
+    if (limit) limit.hidden = !heightLimited(runs, runs[index]);
     paint(plan, runs, 0, true, index);
-    paint(this.main.querySelector("[data-elevation]"), [run], run.direction * 45 - 90, "elevation", 0);
+    const { wall, angle, index: current } = elevation(runs, index);
+    paint(this.main.querySelector("[data-elevation]"), wall, angle, "elevation", current);
   }
 
   devicePicker(key, change) {
@@ -670,8 +689,9 @@ export class StudioEditor {
     return `<details class="guide"><summary>Mirror another run</summary>${guide}
       ${field("Copy from", "source", "select", { items: matches })}
       <div class="form">
-      ${field("Reflect across", "axis", "select", { items: [["x", "X coordinate"], ["y", "Y coordinate"]] })}
-      ${field("Centre line", "centre", "number", { min: -65536, max: 65536, decimal: true })}</div>
+      ${field("Reflect across", "axis", "select", { items: [["x", "Left / right"], ["y", "Front / rear"]] })}
+      ${this.field("Centre line", 0, (value) => { m.centre = value / distanceScale(this.layout); }, "number",
+        { min: -65536, max: 65536, decimal: true, view: true })}</div>
       ${field("Wired in reverse", "reverse", "checkbox")}
       ${actions(button("Mirror placement", "mirrorRun", "", "primary"))}</details>`;
   }
@@ -692,12 +712,12 @@ export class StudioEditor {
       );
     const { runs } = this.layout;
     const run = runs[this.selected];
-    const tabs = `<div class="setup-tabs">${button("Sections", "setupView", "sections", "", !this.zonesOpen)}
+    const tabs = `<div class="setup-tabs">${button("Track Sections", "setupView", "sections", "", !this.zonesOpen)}
       ${button("Show Zones", "setupView", "zones", "", this.zonesOpen)}</div>`;
-    const progress = coverage(this.layout);
-    const header = this.overview(picker, runs, progress) + tabs;
+    const { free } = coverage(this.layout);
+    const header = this.overview(picker, free) + tabs;
     if (this.zonesOpen) return header + `<div class="paper">${this.zoneEditor(device)}${button("New show", "shows")}</div>`;
-    const full = !progress.free.length || runs.length >= 512;
+    const full = !free.length || runs.length >= 512;
     const add = `<button class="primary" aria-label="Add section" title="Add section" data-action="addRun" ${full ? "disabled" : ""}>${run ? "+" : "Add section"}</button>`;
     if (!run) return header + `<div class="paper">${add}</div>`;
     const side = this.field("Side", run.side ?? "", (value) => {
@@ -714,13 +734,14 @@ export class StudioEditor {
         <button class="range-summary" data-action="editBulbs" aria-label="Edit bulbs" title="Edit bulbs"
           aria-description="First bulb ${run.start}, last bulb ${run.end}">
           <span title="First bulb">${run.start}</span><span title="Last bulb">${run.end}</span>
+          ${run.hidden ? "<small>Hidden section</small>" : run.skip.length ?
+            `<small>Excluded · ${bulbRanges([...run.skip].sort((a, b) => a - b))}</small>` : ""}
         </button>${side}
         <button class="rename" data-action="rename" aria-label="Rename section" title="Rename section"
           aria-expanded="false">${icon("pencil")}</button>
       </div>
       <div data-description hidden>${this.field("Description", run.name, (value) => { run.name = value; }, "text",
         { compact: true, placeholder: `Section ${this.selected + 1}` })}</div>
-      ${run.hidden ? hint("Hidden section") : run.skip.length ? hint(`Excluded · ${bulbRanges(run.skip)}`) : ""}
       ${run.hidden ? "" : this.placement(runs, run)}
       ${canSplit ? `<details class="guide" data-split><summary>Split section</summary>
         ${run.peak ? hint("Splitting replaces this gable with two straight slopes.") : ""}
@@ -730,59 +751,142 @@ export class StudioEditor {
       </div>`;
   }
 
+  measurements() {
+    const dialog = document.createElement("dialog");
+    const measure = this.layout.measure;
+    dialog.className = "bulb-dialog";
+    dialog.setAttribute("aria-labelledby", "units-heading");
+    dialog.innerHTML = `<form>
+      <h2 id="units-heading">Measurements</h2>
+      <label>Units<select>
+        <option value="">Bulb spacings</option><option value="ft">Feet</option><option value="m">Metres</option>
+      </select></label>
+      <label><span></span><input type="number" inputmode="decimal" min="0.01" max="1000" step="any" required></label>
+      <div class="actions"><button type="button">Cancel</button><button class="primary" type="submit">Done</button></div>
+    </form>`;
+    const unit = dialog.querySelector("select"), spacing = dialog.querySelector("input");
+    unit.value = measure?.unit ?? "";
+    const refresh = () => {
+      const feet = unit.value === "ft";
+      spacing.parentElement.hidden = spacing.disabled = !unit.value;
+      spacing.previousElementSibling.textContent = feet ? "Bulb spacing (in)" : "Bulb spacing (cm)";
+      spacing.value = measure ? measure.unit === unit.value ? measure.spacing
+        : display(measure.spacing * (feet ? 1 / 2.54 : 2.54)) : "";
+    };
+    refresh();
+    unit.onchange = refresh;
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.querySelector("form").onsubmit = (event) => {
+      event.preventDefault();
+      if (unit.value) this.layout.measure = { unit: unit.value, spacing: spacing.valueAsNumber };
+      else delete this.layout.measure;
+      dialog.close();
+      this.markEdited();
+      this.render();
+    };
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    this.main.append(dialog);
+    dialog.showModal();
+  }
+
   placement(runs, run) {
-    const geometry = (key, title, min = 0) => this.field(title, run[key], (value) => {
-      run[key] = value;
-      arrange(runs);
-    }, "number", { min, max: 65536, decimal: true });
-    const auto = this.field("Position by side", !!run.automatic, (checked, input) => {
-      if (checked && !window.confirm("Replace this section’s measured layout with automatic placement?")) {
-        input.checked = false;
+    const value = run.join ? String(run.join.end) : run.automatic ? "auto" : "manual";
+    const sources = runs.slice(0, this.selected).flatMap((other, i) =>
+      other.hidden ? [] : [[String(other.end), `${runName(other, i)} · #${other.end}`]]);
+    const placement = this.field("Start at", value, (choice, input) => {
+      if (choice === "auto" && !window.confirm("Replace this section’s placement with automatic positioning?")) {
+        input.value = value;
         return;
       }
-      if (checked && !run.side) throw Error("Choose a side first.");
-      run.automatic = checked;
+      run.automatic = choice === "auto";
+      if (choice === "manual" || run.automatic) delete run.join;
+      else run.join = { end: Number(choice), height: true };
       arrange(runs);
       this.markEdited();
       this.render();
-    }, "checkbox", { view: true });
-    const directions = ["To rear", "Rear right", "Right", "Front right", "To front", "Front left", "Left", "Rear left"];
-    const heading = this.field("Direction", Number.isInteger(run.direction) ? run.direction : "custom",
-      (value) => {
-        const input = this.main.querySelector("[data-bearing] input");
-        if (value === "custom") {
-          input.focus();
-          input.select();
-          return;
-        }
-        run.direction = Number(value);
-        input.value = run.direction * 45;
-        input.setCustomValidity("");
-      }, "select", { items: [...directions.map((name, i) => [i, name]), ["custom", "Custom angle"]] });
-    const bearing = this.field("Angle (°)", run.direction * 45, (value) => {
-      if (value < 0 || value > 360) throw Error("Choose an angle from 0 to 360 degrees.");
-      run.direction = value % 360 / 45;
-      this.main.querySelector("[data-heading] select").value =
-        Number.isInteger(run.direction) ? String(run.direction) : "custom";
-    }, "number", { max: 360, decimal: true });
-    const previous = runs.slice(0, this.selected).some((r) => !r.hidden);
+    }, "select", { view: true, items: [
+      ...(run.side ? [["auto", "Automatic"]] : []),
+      ["manual", run.side ? "Side offset" : "Current position"], ...sources,
+    ] });
+    const unit = this.layout.measure?.unit ?? "spacings";
     return `<div class="geometry-panes">
-      <div><h3>Layout</h3><canvas data-plan aria-label="Layout preview"></canvas>
-        ${run.side ? auto : ""}
-        ${run.automatic ? "" : `
-          <div class="form">${geometry("x", "Start X", -65536)}${geometry("y", "Start Y", -65536)}</div>
-          <div class="form"><div data-heading>${heading}</div><div data-bearing>${bearing}</div></div>
-          ${previous ? button("Join previous end", "join") : ""}
-          ${this.mirrorControls(runs, run)}`}
+      <div><div class="geometry-title"><h3>Layout</h3>
+        <button aria-label="Measurements" title="Measurements" data-action="measure">${icon("ruler")}${escape(unit)}</button>
+      </div><canvas data-plan aria-label="Layout preview"></canvas>
+        ${run.side || sources.length ? placement : ""}
+        ${run.automatic ? "" : this.layoutControls(runs, run)}
       </div>
-      <div><h3>Elevation</h3><canvas data-elevation aria-label="Elevation preview"></canvas>
-        <div class="form">${geometry("height", "Start height")}${geometry("finish", "End height")}</div>
-        ${geometry("peak", "Centre rise")}
-        ${bulbs(run).length > 1 ? `<details class="guide" data-slope><summary>Set a straight slope</summary>
-          ${run.peak || run.stride != null ? hint("Replaces centre rise and measured stride.") : ""}
-          ${this.field("Slope (°)", 0, () => {}, "number", { min: -90, max: 90, decimal: true, view: true })}
-          ${button("Apply slope", "slope")}</details>` : ""}
+      <div><div class="geometry-title"><h3>Elevation</h3></div>
+        <canvas data-elevation aria-label="Elevation preview"></canvas>
+        ${this.heightControls(runs, run)}
       </div></div>`;
+  }
+
+  layoutControls(runs, run) {
+    const directions = ["To rear", "Rear right", "Right", "Front right", "To front", "Front left", "Left", "Rear left"];
+    const custom = !Number.isInteger(run.direction);
+    const heading = this.field("Direction", custom ? "custom" : run.direction, (choice) => {
+      const box = this.main.querySelector("[data-bearing]");
+      const input = box.querySelector("input");
+      box.hidden = choice !== "custom";
+      if (!box.hidden) {
+        input.focus();
+        input.select();
+        return;
+      }
+      reshape(runs, run, () => { run.direction = Number(choice); });
+      input.value = run.direction * 45;
+      input.setCustomValidity("");
+      this.markEdited();
+    }, "select", { view: true, items: [...directions.map((name, i) => [i, name]), ["custom", "Custom angle"]] });
+    const bearing = this.field("Angle (°)", display(run.direction * 45), (value) => {
+      if (value < 0 || value > 360) throw Error("Choose an angle from 0 to 360 degrees.");
+      reshape(runs, run, () => { run.direction = value % 360 / 45; });
+    }, "number", { max: 360, decimal: true });
+    const scale = distanceScale(this.layout);
+    const offset = (key, label) => this.field(label, display(sideOffsets(runs, run)[key] * scale),
+      (amount) => {
+        placeOnSide(runs, run, { ...sideOffsets(runs, run), [key]: amount / scale });
+        arrange(runs);
+      }, "number", { min: -65536 * scale, max: 65536 * scale, decimal: true });
+    return `${heading}<div data-bearing ${custom ? "" : "hidden"}>${bearing}</div>
+      ${run.side && !run.join ? `<div class="form">${offset("along", "Along side")}${offset("inset", "Inset")}</div>` : ""}
+      ${this.mirrorControls(runs, run)}`;
+  }
+
+  heightControls(runs, run) {
+    const count = bulbs(run).length;
+    const { low, shape, angle } = profile(run);
+    const scale = distanceScale(this.layout);
+    const follow = run.join ? this.field("Match height", run.join.height, (enabled) => {
+      run.join.height = enabled;
+      arrange(runs);
+      this.markEdited();
+      this.render();
+    }, "checkbox", { view: true }) : "";
+    const height = this.field("Lowest bulb", display(low * scale), (value) => {
+      setLow(run, value / scale);
+      arrange(runs);
+    }, "number", { decimal: true, max: 65536 * scale });
+    const shapes = ["Level", "Uphill", "Downhill"];
+    if (count > 2 || shape === "Gable") shapes.push("Gable");
+    const type = this.field("Shape", shape, (choice) => {
+      const current = profile(run).angle;
+      const slope = choice === "Level" ? 0 : current > 0 && current < 90 ? current : 30;
+      reshape(runs, run, () => setSlope(run, choice, slope));
+      this.markEdited();
+      this.render();
+    }, "select", { view: true, items: shapes.map((name) => [name, name]) });
+    const pitch = this.field("Slope (°)", angle === null ? "" : display(angle), (value) => {
+      reshape(runs, run, () => setSlope(run, shape, value));
+    }, "number", { decimal: true, max: 90, optional: angle === null, placeholder: "Set angle" });
+    return `${count > 1 ? type : ""}
+      ${follow}
+      ${run.join?.height ? `<p class="help" role="status" data-height-limit hidden>Lowest bulb at ground level. Raise the previous section or reduce the slope to match.</p>` : ""}
+      <div class="form">
+        ${run.join?.height ? "" : height}
+        ${shape === "Level" ? "" : pitch}
+      </div>`;
   }
 
   zoneSuggestions(items, native, open) {
@@ -1480,7 +1584,7 @@ export class StudioEditor {
     const session = this.data?.session;
     const group = this.item?.groups?.[this.selected];
     const run = this.layout?.runs[this.selected];
-    const other = ["stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera"];
+    const other = ["unmapped", "stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera"];
     if (!other.includes(action)) {
       const invalid = this.main.querySelector(":invalid");
       if (invalid) {
@@ -1656,6 +1760,9 @@ export class StudioEditor {
           this.selected = 0;
           this.dirty = true;
           break;
+        case "unmapped":
+          this.unmapped();
+          return;
         case "rename": {
           const field = this.main.querySelector("[data-description]");
           field.hidden = !field.hidden;
@@ -1676,36 +1783,20 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
-        case "slope": {
-          const degrees = this.main.querySelector("[data-slope] input").valueAsNumber;
-          const rise = (bulbs(run).length - 1) * Math.sin(degrees * Math.PI / 180);
-          const finish = Math.round((run.height + rise) * 1e8) / 1e8;
-          if (finish < 0 || finish > 65536) throw Error("Adjust the start height or slope first.");
-          run.finish = finish;
-          run.peak = 0;
-          delete run.stride;
-          arrange(this.layout.runs);
-          this.markEdited();
-          break;
-        }
+        case "measure":
+          this.measurements();
+          return;
         case "mirrorRun": {
           const { source, axis, centre, reverse } = this.mirror;
           Object.assign(run, reflectedRun(this.layout.runs[source], run, axis, centre, reverse));
-          arrange(this.layout.runs);
-          this.dirty = true;
-          break;
-        }
-        case "join": {
-          const end = track(this.layout.runs.slice(0, this.selected).findLast((r) => !r.hidden)).at(-1);
-          run.x = end.x;
-          run.y = end.y;
-          run.height = end.height;
+          delete run.join;
           arrange(this.layout.runs);
           this.dirty = true;
           break;
         }
         case "removeRun":
           if (!window.confirm("Remove this section from the map?")) return;
+          retarget(this.layout.runs, run.end);
           this.layout.runs.splice(this.selected, 1);
           this.selected = Math.max(0, this.selected - 1);
           arrange(this.layout.runs);
