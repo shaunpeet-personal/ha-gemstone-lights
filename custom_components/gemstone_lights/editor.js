@@ -37,6 +37,20 @@ export const styles = `
   .zone-choices small {display:block;color:var(--muted)}
   .selection-tools > summary {font-weight:600;padding:12px 0}
   .selection-tools {border-top:1px solid var(--line)}
+  .bulb-grid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:12px 0}
+  .bulb-grid button {position:relative;border:1px solid var(--line);padding:3px;font-size:.89rem}
+  .bulb-grid [aria-current] {outline:2px solid var(--primary-color,#008279);outline-offset:1px}
+  .bulb-grid button:disabled {text-decoration:line-through}
+  .bulb-grid button[data-custom]::after {content:"";position:absolute;top:4px;right:4px;
+    width:5px;height:5px;border-radius:50%;background:#ffda86}
+  .bulb-page {display:grid;grid-template-columns:44px 1fr 44px;align-items:end;gap:8px}
+  .bulb-page label {margin:0}
+  .bulb-page input {text-align:center}
+  .bulb-page button {border:1px solid var(--line)}
+  .bulb-dialog .adjust {display:flex;align-items:end;gap:8px}
+  .adjust label {margin:0}
+  .adjust .percentage {flex:1;min-width:0}
+  .adjust button {border:1px solid var(--line)}
   .zone-runs label:has(:checked,:indeterminate) {border-color:var(--primary-color,#00697b)}
   .zone-status {border-left:4px solid #ba8629;background:var(--primary-background-color,#f4f6fa);
     border-radius:8px;padding:10px 12px;margin:12px 0}
@@ -1219,7 +1233,9 @@ export class StudioEditor {
       const overview = this.selected === -1;
       const full = overview || this.camera.full;
       dock.innerHTML = header + `<div class="scene"><canvas role="img"></canvas><span></span></div>
-        <div class="view-bar">${full ? cameraControls() : ""}
+        <div class="view-bar">${full ? cameraControls() :
+          `<button type="button" data-action="tuneBulb" aria-label="Edit individual bulbs" title="Edit individual bulbs"
+            aria-haspopup="dialog">${icon("bulbs")}</button>`}
           ${overview ? "" : `<div class="views" role="group" aria-label="On-screen view">
             ${button("Editing", "view", "editing", "", !full)}
             ${button("Full 3D", "view", "full", "", full)}
@@ -1235,7 +1251,9 @@ export class StudioEditor {
     this.root.host.style.setProperty("--preview-space", `${dock.parentElement.offsetHeight + 8}px`);
     const group = this.item.groups[this.selected];
     const active = group && { ...group, ...this.target(group) };
-    paintPreview(dock, this.data, this.item, active, this.camera, group && groupName(group, this.selected));
+    const editable = active && same(active.counts, this.data.controllers[active.controller]?.counts);
+    paintPreview(dock, this.data, this.item, active, this.camera, group && groupName(group, this.selected),
+      editable ? (n) => this.act("tuneBulb", n) : null);
   }
 
   fold(key, title, body) {
@@ -1415,6 +1433,123 @@ export class StudioEditor {
       <div class="colour-strip" data-colour="${key}">
         <button type="button" data-action="favourite" data-arg="${key}"></button>${swatches}
       </div></div>`;
+  }
+
+  tuneBulb(group, target, initial) {
+    const device = this.data.controllers[target.controller];
+    if (group.animation || !device || !same(target.counts, device.counts)) return;
+    const total = sum(target.counts);
+    if (!total) return;
+    const hidden = hiddenBulbs(this.groupRuns(target));
+    const occupied = new Set(this.item.groups.flatMap(parts)
+      .filter((t) => t !== target && t.controller === target.controller).flatMap((t) => t.bulbs));
+    // Stage edits until Done. Re-checking a bulb keeps its place in a reversed or mirrored palette.
+    const order = new Set(target.bulbs);
+    const included = new Set(target.bulbs);
+    const levels = { ...target.bulb_levels };
+    const pageSize = 20;
+    let bulb = initial ?? target.bulbs[0] ?? 1;
+    const dialog = document.createElement("dialog");
+    dialog.className = "bulb-dialog";
+    dialog.setAttribute("aria-label", "Individual bulbs");
+    dialog.innerHTML = `<h2>${escape(device.name)}</h2>
+      <div class="bulb-page">
+        <button aria-label="Previous bulbs">‹</button>
+        <label>Bulb<input type="number" required min="1" max="${total}" inputmode="numeric"></label>
+        <button aria-label="Next bulbs">›</button>
+      </div>
+      <div class="bulb-grid"></div>
+      <label class="check"><input type="checkbox"><span></span></label>
+      <div class="adjust">
+        <div class="percentage"><label>Brightness<input type="number" required min="0" max="100" inputmode="numeric"></label></div>
+        <button>Use group level</button>
+      </div>
+      <div class="actions"><button>Cancel</button><button class="primary">Done</button></div>`;
+    const [prev, next, reset, cancel, done] = dialog.querySelectorAll("button");
+    const [jump, check, brightness] = dialog.querySelectorAll("input");
+    const grid = dialog.querySelector(".bulb-grid");
+    const updateLevel = () => {
+      reset.disabled = levels[bulb] === undefined || !included.has(bulb);
+      grid.querySelector("[aria-current]")?.toggleAttribute("data-custom", !reset.disabled);
+    };
+    const refresh = () => {
+      const start = 1 + Math.floor((bulb - 1) / pageSize) * pageSize;
+      prev.disabled = start === 1;
+      next.disabled = start + pageSize > total;
+      jump.value = bulb;
+      grid.replaceChildren();
+      for (let n = start; n < start + pageSize && n <= total; n++) {
+        const cell = document.createElement("button");
+        const reason = hidden.has(n) ? "Hidden" : occupied.has(n) ? "In use" : "";
+        cell.textContent = n;
+        cell.setAttribute("aria-label", `Bulb ${n}${reason ? ` · ${reason}` : ""}`);
+        cell.setAttribute("aria-pressed", String(included.has(n)));
+        if (n === bulb) cell.setAttribute("aria-current", "true");
+        cell.toggleAttribute("data-custom", included.has(n) && levels[n] !== undefined);
+        cell.disabled = !!reason && !included.has(n);
+        cell.onclick = () => select(n);
+        grid.append(cell);
+      }
+      check.checked = included.has(bulb);
+      check.disabled = !check.checked && (hidden.has(bulb) || occupied.has(bulb));
+      check.nextElementSibling.textContent = check.disabled
+        ? hidden.has(bulb) ? "Hidden" : "In use" : "Include bulb";
+      brightness.disabled = !check.checked || check.disabled;
+      brightness.value = asPercent(levels[bulb] ?? group.level);
+      updateLevel();
+    };
+    const select = (n) => {
+      if (!brightness.reportValidity()) {
+        jump.value = bulb;
+        return;
+      }
+      bulb = n;
+      refresh();
+      grid.querySelector("[aria-current]")?.focus({ preventScroll: true });
+    };
+    prev.onclick = () => select(Math.max(1, bulb - pageSize));
+    next.onclick = () => select(Math.min(total, bulb + pageSize));
+    jump.oninput = () => {
+      if (jump.validity.valid && brightness.validity.valid) {
+        bulb = jump.valueAsNumber;
+        refresh();
+      }
+    };
+    jump.onkeydown = (e) => {
+      if (e.key === "Enter" && jump.reportValidity()) select(jump.valueAsNumber);
+    };
+    check.onchange = () => {
+      if (check.checked) {
+        order.add(bulb);
+        included.add(bulb);
+      } else included.delete(bulb);
+      refresh();
+    };
+    brightness.oninput = () => {
+      if (!brightness.validity.valid) return;
+      levels[bulb] = asLevel(brightness.valueAsNumber);
+      updateLevel();
+    };
+    reset.onclick = () => {
+      delete levels[bulb];
+      refresh();
+    };
+    cancel.onclick = () => dialog.close();
+    done.onclick = () => {
+      if (!jump.reportValidity() || !brightness.reportValidity()) return;
+      const ids = [...order].filter((n) => included.has(n));
+      selectBulbs(target, ids, levels);
+      this.levelBulb = bulb;
+      this.bulbGroup = target;
+      this.markEdited();
+      dialog.close();
+      this.render();
+    };
+    this.main.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    refresh();
+    dialog.showModal();
+    grid.querySelector("[aria-current]")?.focus({ preventScroll: true });
   }
 
   bulbControls(group) {
@@ -2058,6 +2193,9 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
+        case "tuneBulb":
+          this.tuneBulb(group, target, arg);
+          return;
         case "chooseZones":
           this.chooseZones(group);
           return;

@@ -33,7 +33,8 @@ export const designerStyles = `
   #preview .live-actions .stop .glyph {fill:currentColor;stroke:none}
   #preview .scene {height:clamp(78px,12dvh,162px);display:grid;place-items:center;position:relative}
   .scene canvas {width:100%;height:100%;background:none;position:absolute;inset:0}
-  .scene span {padding:8px;text-align:center;color:#c6dbea;font-size:.9rem}
+  .scene canvas[data-editable] {cursor:pointer}
+  .scene span {pointer-events:none;padding:8px;text-align:center;color:#c6dbea;font-size:.9rem}
   .views {margin-left:auto;gap:2px;background:#07162580;border-radius:12px;padding:2px}
   #preview .views button {min-height:36px;padding-inline:12px}
   #preview .views button[aria-pressed=true] {background:#34617a;color:white}
@@ -150,7 +151,7 @@ function addPalette(palette, group, master) {
 }
 
 // Number the actual selection, even when the output has no saved map or app zones.
-function drawSelection(canvas, group, master) {
+function drawSelection(canvas, group, master, edit) {
   const palette = new Map();
   addPalette(palette, group, master);
   const ctx = canvas.getContext("2d");
@@ -163,6 +164,16 @@ function drawSelection(canvas, group, master) {
   const digits = String(group.counts.reduce((sum, size) => sum + size, 0)).length;
   const labels = dx >= 17 * digits + 12 && dy >= 60;
   const radius = Math.max(1, Math.min(16, dx * .3, dy * .21));
+  if (edit) {
+    // Use the same centring and wrapping as the drawing, including a short last row.
+    canvas.onclick = (event) => {
+      const row = Math.floor(event.offsetY * height / canvas.clientHeight / dy);
+      const size = Math.min(columns, count - row * columns);
+      const x = event.offsetX * width / canvas.clientWidth;
+      const column = Math.round((x - width / 2) / dx + (size - 1) / 2);
+      if (column >= 0 && column < size) edit(group.bulbs[row * columns + column]);
+    };
+  }
   ctx.font = "23px system-ui";
   ctx.textAlign = "center";
   group.bulbs.forEach((n, i) => {
@@ -214,21 +225,27 @@ function drawInstallation(canvas, data, show, camera) {
   return { caption: missing ? `${missing} selected but unmapped` : "All mapped runs" };
 }
 
-export function paintPreview(dock, data, show, group, camera, name) {
+export function paintPreview(dock, data, show, group, camera, name, edit) {
   const canvas = dock.querySelector("canvas");
   if (!canvas || !canvas.clientWidth) return;
   canvas.width = canvas.clientWidth * 2;
   canvas.height = canvas.clientHeight * 2;
   let empty, caption;
   const full = !group || camera.full;
+  canvas.onclick = null;
+  const interactive = edit && !full && !group.animation;
+  canvas.toggleAttribute("data-editable", !!interactive);
+  const picker = dock.querySelector("[data-action=tuneBulb]");
+  if (picker) picker.hidden = !interactive;
   if (full) {
     ({ empty, caption } = drawInstallation(canvas, data, show, camera));
   } else if (group?.bulbs.length) {
-    drawSelection(canvas, group, show.brightness);
+    drawSelection(canvas, group, show.brightness, interactive ? edit : null);
     const count = group.bulbs.length;
     caption = `${name} · ${count} bulb${count === 1 ? "" : "s"}`;
   } else {
     empty = "Choose bulbs or a native zone to start.";
+    if (interactive) canvas.onclick = () => edit(1);
   }
   const animated = full ? show.groups.some((g) => g.animation) : group.animation;
   dock.querySelector(".scene span").textContent = empty || "";
