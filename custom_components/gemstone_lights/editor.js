@@ -139,6 +139,18 @@ const escape = (value) =>
     .replaceAll("'", "&#39;");
 const button = (label, action, arg = "", kind = "", selected = null) =>
   `<button type="button" class="${kind}" data-action="${action}" data-arg="${escape(arg)}"${selected === null ? "" : ` aria-pressed="${selected}"`}>${escape(label)}</button>`;
+const duplicateButton = (label, action, arg) =>
+  `<button class="duplicate" type="button" data-action="${action}" data-arg="${escape(arg)}"
+    title="${escape(label)}" aria-label="${escape(label)}">${icon("copy")}</button>`;
+function copyName(original, names) {
+  const taken = new Set(names.map((n) => n.toLowerCase()));
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? " (copy)" : ` (copy ${i})`;
+    const name = Array.from(original).slice(0, 80 - suffix.length).join("").trimEnd() + suffix;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+}
+
 const id = () =>
   [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const sum = (counts) => counts.reduce((a, b) => a + b, 0);
@@ -582,6 +594,8 @@ export class StudioEditor {
         ${actions(
           section === "drafts" ? "" : `<button type="button" class="primary" data-play="${section}/${escape(key)}">Play</button>`,
           button("Open", section, key),
+          section === "schedules" ? "" : duplicateButton(section === "drafts" ? "Duplicate draft" : "Duplicate show",
+            "duplicateShow", `${section}/${key}`),
           button("Delete", "delete", section + "/" + key, "remove"),
         )}</div>`;
     const tiles = (section) =>
@@ -1739,7 +1753,8 @@ export class StudioEditor {
     const hasZones = this.availableZones().length > 0;
     const choices = actions(button("+ Selection", "addTarget"),
       group.targets.length > 1 ? button("Remove selection", "removeTarget", "", "remove") : "");
-    const remove = actions(button("Remove group", "removeGroup", "", "remove"));
+    const remove = actions(button("Duplicate group", "duplicateGroup", this.selected),
+      button("Remove group", "removeGroup", "", "remove"));
     if (!count || !same(target.counts, d?.counts))
       return choices + picker + hint("Controller or outputs changed. Remove this group or choose a new controller.") + remove;
     const palette = group.colors.map((color, i) =>
@@ -1832,10 +1847,11 @@ export class StudioEditor {
     const groups = show.groups.map((group, i) => {
       const membership = this.membership(group);
       const colours = group.colors.slice(0, 3).map((c) => `<i style="background:${rgb(c)}"></i>`).join("");
-      return `<button type="button" class="group-link" data-action="membership" data-arg="${i}">
+      return `<div class="group-row"><button type="button" class="group-link" data-action="membership" data-arg="${i}">
         <span class="group-colours" aria-hidden="true">${colours}</span>
         <span><strong>${escape(groupName(group, i))}</strong><small>${escape(membership)}</small></span>
-        ${icon("next")}</button>`;
+        ${icon("next")}</button>
+        ${duplicateButton(`Duplicate ${groupName(group, i)}`, "duplicateGroup", i)}</div>`;
     }).join("");
     return `<div class="show-settings">
       <div class="form">${this.bind(show, "name", "Show name")}
@@ -2007,6 +2023,16 @@ export class StudioEditor {
           if (!this.leave()) return;
           this.go(arg);
           break;
+        case "duplicateShow": {
+          const [section, key] = arg.split("/");
+          const copy = editShow(this.data[section][key]);
+          const existing = [...Object.values(this.data.shows), ...Object.values(this.data.drafts)];
+          copy.name = copyName(copy.name, existing.map((show) => show.name));
+          this.go("Editor");
+          this.item = copy;
+          this.markEdited();
+          break;
+        }
         case "shows":
         case "drafts":
         case "schedules": {
@@ -2185,11 +2211,21 @@ export class StudioEditor {
           this.item.shows.splice(Number(arg), 1);
           this.dirty = true;
           break;
+        case "duplicateGroup":
         case "addGroup": {
-          const key = Object.keys(this.data.controllers)[0];
+          const original = action === "duplicateGroup" && this.item.groups[Number(arg)];
+          const controller = original && this.target(original).controller;
+          const key = this.data.controllers[controller] ? controller : Object.keys(this.data.controllers)[0];
           if (this.item.groups.flatMap(parts).length >= 128) throw Error("Selection limit reached.");
           if (!key) throw Error("Add a controller before creating a group.");
-          this.selected = this.item.groups.push(this.newGroup(key)) - 1;
+          const fresh = this.newGroup(key);
+          if (original) {
+            // Keep appearance only. A physical bulb cannot be assigned twice in a show.
+            const { targets, ...appearance } = original;
+            Object.assign(fresh, structuredClone(appearance));
+            fresh.name = copyName(groupName(original, Number(arg)), this.item.groups.map(groupName));
+          }
+          this.selected = this.item.groups.push(fresh) - 1;
           this.markEdited();
           break;
         }
@@ -2243,13 +2279,13 @@ export class StudioEditor {
           break;
         }
         case "groupDevice":
+          if (group.targets.length === 1 && target.bulbs.length) delete group.animation;
           Object.assign(target, {
             controller: arg,
             counts: this.data.controllers[arg].counts,
             bulbs: [],
           });
           delete target.zone;
-          if (group.targets.length === 1) delete group.animation;
           delete target.bulb_levels;
           this.modeMemory.delete(target);
           this.zoneChoices.delete(target);
@@ -2322,7 +2358,7 @@ export class StudioEditor {
           return;
       }
       this.render();
-      if (["scope", "pickZone", "membership", "removeGroup", "addGroup"].includes(action)) {
+      if (["scope", "pickZone", "membership", "removeGroup", "addGroup", "duplicateGroup"].includes(action)) {
         if (this.page === "Editor") {
           const host = this.root.host;
           const offset = this.main.getBoundingClientRect().top - host.getBoundingClientRect().top;
