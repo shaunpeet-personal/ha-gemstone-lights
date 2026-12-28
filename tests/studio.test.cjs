@@ -333,7 +333,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   // When the second run is mirrored across X = 7 and wired in reverse.
   await click("Mapping");
-  await click("Second");
+  await page.getByRole("combobox", { name: "Mapped run" }).selectOption({ label: "Second" });
   await click("Next · Plan");
   await page.getByText("Mirror another run").click();
   await page.getByLabel("Centre line").fill("7");
@@ -469,6 +469,64 @@ function litColours(canvas) {
   }
   return [...channels].sort();
 }
+
+test("one run picker follows the selected section through every mapping step", async (t) => {
+  // Given a narrow screen and a map with just one run.
+  const { page, click, button, capture } = await designer(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await click("Cancel");
+  await click("Mapping");
+  const picker = page.getByRole("combobox", { name: "Mapped run" });
+  const name = page.getByLabel("Run name", { exact: true });
+  const last = page.getByLabel("Last bulb", { exact: true });
+  assert.equal(await button("Previous run").isDisabled(), true);
+  assert.equal(await button("Next run").isDisabled(), true);
+
+  // When the user splits the run and renames both pieces in Walk.
+  await last.fill("6");
+  await name.fill("First edge");
+  await click("+ Add run");
+  await last.fill("12");
+  await name.fill("");
+  const selected = picker.locator("option:checked");
+  assert.equal(await selected.textContent(), "Run 2");
+  const second = "Second edge <north> & return beyond the corner";
+  await name.fill(second);
+  assert.equal(await selected.textContent(), second);
+  await last.fill("13");
+  await picker.selectOption("0");
+  assert.equal(await selected.textContent(), second);
+  await last.fill("12");
+
+  // Then arrows wrap, the dropdown jumps directly, and each view highlights its own selection.
+  for (const stage of ["Walk", "Plan", "Heights", "3D"]) {
+    await click(stage);
+    assert.equal(await selected.textContent(), second);
+    await click("Next run");
+    assert.equal(await selected.textContent(), "First edge");
+    const drawing = page.locator("#workspace canvas");
+    const first = stage === "Walk" ? null : await drawing.evaluate((el) => el.toDataURL());
+    await click("Previous run");
+    assert.equal(await selected.textContent(), second);
+    const label = page.locator(".run-label");
+    assert.equal(await label.innerText(), second);
+    assert.ok(await label.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+    if (first) assert.notEqual(await drawing.evaluate((el) => el.toDataURL()), first);
+    assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await capture("run-picker-" + stage);
+    await picker.selectOption({ label: "First edge" });
+    assert.equal(await picker.inputValue(), "0");
+    await picker.selectOption({ label: second });
+  }
+  await click("Walk");
+  assert.equal(await name.inputValue(), second);
+  assert.equal(await last.inputValue(), "12");
+  await click("Remove run");
+  assert.equal(await selected.textContent(), "First edge");
+  await click("Remove run");
+  assert.equal(await picker.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
 
 test("Join previous end retains the exact projected position of a slope", async (t) => {
   // Given a run with nine spacings and a rise of four.
