@@ -463,6 +463,9 @@ export class StudioEditor {
               : input.value;
         if (typeof v === "number" && !(options.decimal ? Number.isFinite(v) : Number.isInteger(v)))
           throw Error("Check this number.");
+        // Navigation and assignment actions may be blocked by another invalid field
+        // or an address conflict. Only their successful render changes the selection.
+        if (options.actionPicker) input.value = String(value);
         accept(v, input);
         if (!options.view) this.markEdited();
       }) - 1;
@@ -747,7 +750,7 @@ export class StudioEditor {
     return this.field("Controller", key, change, "select", {
       items: Object.entries(this.data.controllers).map(([id, d]) => [id, d.name]),
       compact: this.page === "Setup",
-      view: true,
+      actionPicker: true, view: true,
     });
   }
 
@@ -1336,7 +1339,7 @@ export class StudioEditor {
     if (group.targets.length < 2) return "";
     return this.field("Editing selection", this.targetIndex.get(group) ?? 0,
       (v) => this.act("selectTarget", v), "select", {
-        view: true, items: group.targets.map((t, i) => [i, `${i + 1}. ${this.targetLabel(t)}`]),
+        actionPicker: true, view: true, items: group.targets.map((t, i) => [i, `${i + 1}. ${this.targetLabel(t)}`]),
       });
   }
 
@@ -1359,7 +1362,7 @@ export class StudioEditor {
       const occupied = new Set(sameDevice.flatMap((t) => t.bulbs));
       const patterns = sameDevice.filter((t) => t.zone).length;
       const labels = zones.map((zone) => {
-        const link = zoneLink(zone, device.native);
+        const link = zoneLink(zone, device.native ?? {});
         const reason = zone.bulbs.some((n) => occupied.has(n)) ? "In use"
           : group.animation && (!link.key || device.firmware !== "1.1.5") ? "Static only" : "";
         options.push({ target, zone, link, patterns, reason });
@@ -1723,6 +1726,13 @@ export class StudioEditor {
     if (!group.animation) {
       // Resolve every destination before changing any part of the group.
       const zones = group.targets.map((t) => this.nativeSelection(t, group.targets.length > 1));
+      const animated = this.item.groups.filter((g) => g.animation).flatMap(parts);
+      group.targets.forEach((t, i) => {
+        this.checkConflict(t, zones[i].bulbs);
+        const onDevice = (part) => part.controller === t.controller;
+        if (animated.filter(onDevice).length + group.targets.filter(onDevice).length > 4)
+          throw Error("Use at most four animated zones on each controller.");
+      });
       memory.mirror = group.mirror_colors;
       delete group.mirror_colors;
       group.targets.forEach((target, index) => {
@@ -1780,6 +1790,7 @@ export class StudioEditor {
     let editingLevels;
     const selection = animated
       ? this.field("Native zone", target.zone ?? "", (id) => id && this.act("zone", id), "select", {
+          actionPicker: true, view: true,
           items: [
             ...(!target.zone ? [["", "Choose a native zone…"]] : !allowed[target.zone] ? [[target.zone, "Missing zone · choose a replacement"]] : []),
             ...native.map(([key, z]) => [key, z.name]),
@@ -1788,12 +1799,14 @@ export class StudioEditor {
       : `${runs.some((r) => !r.hidden) ? this.field("Track section", "", (v) => {
           if (v) this.act("fromRun", v);
         }, "select", {
+          actionPicker: true,
           items: [["", "Choose a section…"], ...runs.flatMap((r, i) => r.hidden ? [] : [[i, runName(r, i)]])],
           view: true,
         }) : ""}
         ${native.length ? this.field("Copy bulbs from zone", "", (id) => {
           if (id) this.act("fromZone", id);
         }, "select", {
+          actionPicker: true,
           items: [["", "Select a zone…"], ...native.map(([key, z]) => [key, z.name])],
           view: true,
         }) : ""}
