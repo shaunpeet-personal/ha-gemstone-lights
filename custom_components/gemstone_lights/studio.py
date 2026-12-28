@@ -12,7 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
-from .studio_library import DOCUMENTS, descriptions, targets
+from .studio_library import DOCUMENTS, check_visibility, descriptions, targets
 from .studio_model import EFFECTS, KEY, compile_show, identification, integer
 from .studio_player import PLAYER
 
@@ -32,6 +32,7 @@ async def async_setup_studio(hass: HomeAssistant, _component: str) -> None:
             for name in (
                 "studio.js",
                 "editor.js",
+                "setup.js",
                 "geometry.js",
                 "preview.js",
                 "show_zones.js",
@@ -176,10 +177,17 @@ async def websocket_workspace(hass, connection, msg):
                 )
             elif op in ("preview", "identify"):
                 builder = compile_show if op == "preview" else identification
+                commands = builder(msg["value"], devices)
+                blink = None
+                if op == "preview":
+                    check_visibility(player.library.data, msg["value"], owner=user)
+                elif msg["value"]["start"] == msg["value"]["end"]:
+                    blink = {"section": msg["value"], "alternate": False}
                 await player.apply(
                     op,
-                    builder(msg["value"], devices),
+                    commands,
                     resolved,
+                    options=blink,
                     user=user,
                     token=msg.get("token"),
                 )

@@ -105,6 +105,10 @@ export const designerStyles = `
 `;
 
 const symbols = {
+  help: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4.4 2.65c-1.1.6-1.4 1.1-1.4 2.35 M12 17v.25",
+  pencil: "M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1z M14 6l4 4",
+  calendar: "M4 5h16v16H4z M4 10h16 M8 3v4m8-4v4 M8 14h1m3 0h1m3 0h1m-9 3h1m3 0h1",
+  settings: "M10 2h4l.6 2.6 2 .9 2.4-1.3 2.8 3-1.4 2.3.8 2.1 2 .4v3l-2.5.5-1 2 1 2-2.8 2.1-2-1.5-2 .7-.5 2h-3.2l-.6-2.6-2-.9-2.3 1.2-2.5-2.9 1.3-2.3-.8-2L1 13V10l2.7-.6.9-2-1.2-2L6 3.2l2.1 1.5 1.4-.5z M15.6 12a3.6 3.6 0 1 0-7.2 0 3.6 3.6 0 1 0 7.2 0",
   previous: "M15 5l-7 7 7 7",
   next: "M9 5l7 7-7 7",
   info: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 7v.25M11 11h1v6m-1 0h2",
@@ -197,11 +201,12 @@ function drawInstallation(canvas, data, show, camera) {
     if (JSON.stringify(map.counts) !== JSON.stringify(data.controllers[controller]?.counts)) continue;
     const palette = palettes.get(controller);
     for (const run of map.runs) {
+      if (run.hidden) continue;
       runs.push({ ...run, controller });
       if (palette) for (const n of bulbs(run)) if (palette.has(n)) missing--;
     }
   }
-  if (!runs.length) return { empty: "Save a map in Mapping to see the full layout." };
+  if (!runs.length) return { empty: "Save a map in Setup to see the full layout." };
   draw(canvas, runs, camera.angle, false, -1, palettes, camera.zoom);
   return { caption: missing ? `${missing} selected but unmapped` : "All mapped runs" };
 }

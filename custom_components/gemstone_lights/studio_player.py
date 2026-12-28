@@ -18,7 +18,7 @@ from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback
 from .storage import GemstoneStore
 from .studio_library import StudioLibrary, descriptions, plan, targets
-from .studio_model import eligible, schedule_selection
+from .studio_model import eligible, identification, schedule_selection
 
 _LOGGER = logging.getLogger(__name__)
 PREVIEW_SECONDS = {"identify": 90, "preview": 900}
@@ -153,7 +153,35 @@ class StudioPlayer:
             delay = max(0, due - timestamp())
         else:
             return
+        if self.blinking() and not self.session["restoring"]:
+            delay = min(2, delay)
         self.cancel = async_call_later(self.hass, delay, self.timer)
+
+    def blinking(self):
+        return self.session["kind"] == "identify" and bool(self.session.get("options"))
+
+    async def alternate_endpoint(self):
+        """Use the existing conditional write and journal, without renewing the timeout."""
+        session = self.session
+        options = session["options"]
+        alternate = not options["alternate"]
+        resolved = targets(self.hass)
+        try:
+            commands = identification(
+                options["section"], descriptions(resolved), alternate=alternate
+            )
+            await self.apply(
+                "identify",
+                commands,
+                resolved,
+                user=session["user"],
+                token=session["token"],
+                options={**options, "alternate": alternate},
+                advance_blink=True,
+            )
+        except HomeAssistantError:
+            if self.session and not self.session["restoring"]:
+                await self.restore(resolved)
 
     async def timer(self, now):
         async with self.lock:
@@ -162,6 +190,9 @@ class StudioPlayer:
             if session["restoring"]:
                 self.retry_delay = min(900, self.retry_delay * 2)
                 await self.restore(targets(self.hass))
+                return
+            if self.blinking() and session["due"] > now.timestamp():
+                await self.alternate_endpoint()
                 return
             if not session.get("due") or session["due"] > now.timestamp():
                 self.arm()
@@ -327,6 +358,7 @@ class StudioPlayer:
         remaining=None,
         seconds=None,
         continuing=False,
+        advance_blink=False,
     ):
         """Acquire every snapshot and journal old and new identities before sending."""
         if token is not None:
@@ -347,6 +379,9 @@ class StudioPlayer:
         if token and self.session["due"] <= timestamp():
             raise HomeAssistantError("This preview has expired.")
         seconds = PREVIEW_SECONDS.get(kind, seconds)
+        due = timestamp() + seconds if seconds else None
+        if advance_blink:
+            due = self.session["due"]
         session = {
             "kind": kind,
             "token": self.session["token"] if continuing else uuid4().hex,
@@ -354,7 +389,7 @@ class StudioPlayer:
             "key": key,
             "options": options,
             "index": index,
-            "due": timestamp() + seconds if seconds else None,
+            "due": due,
             "restoring": False,
             "claims": {},
         }

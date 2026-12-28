@@ -10,7 +10,7 @@ from .const import DOMAIN
 from .coordinator import GemstoneCoordinator
 from .geometry import MAX_PIXELS
 from .storage import GemstoneStore
-from .studio_model import MAP, SCHEDULE, SHOW, check_map, compile_show
+from .studio_model import MAP, SCHEDULE, SHOW, check_map, compile_show, hidden_bulbs
 
 DOCUMENTS = {"maps": MAP, "drafts": SHOW, "shows": SHOW, "schedules": SCHEDULE}
 
@@ -93,10 +93,31 @@ def descriptions(resolved):
     return {key: target.details for key, target in resolved.items()}
 
 
+def check_visibility(library, show, *, owner=None):
+    """Private drafts use the editor's map. Shared playback must work for every admin."""
+    users = library["users"]
+    workspaces = [users.get(owner, {})] if owner is not None else users.values()
+    for workspace in workspaces:
+        masks = {}
+        for group in show["groups"]:
+            key = group["controller"]
+            layout = workspace.get("maps", {}).get(key)
+            if not layout or layout["counts"] != group["counts"]:
+                continue
+            if key not in masks:
+                masks[key] = hidden_bulbs(layout)
+            if masks[key].intersection(group["bulbs"]):
+                raise HomeAssistantError(
+                    "This selection includes hidden bulbs. Review the controller map and group."
+                )
+
+
 def plan(library, kind, key, devices, **overrides):
     """Check every rotation member before playing the first one."""
     try:
         ids = [key] if kind == "show" else library["schedules"][key]["shows"]
+        for item in ids:
+            check_visibility(library, library["shows"][item])
         frames = [
             compile_show(library["shows"][item], devices, **overrides) for item in ids
         ]
@@ -166,7 +187,28 @@ class StudioLibrary:
         else:
             value = DOCUMENTS[section](msg["value"])
             if section == "maps":
-                check_map(value, devices.get(key), collection.get(key))
+                previous = collection.get(key)
+                check_map(value, devices.get(key), previous)
+                # Never silently rewrite existing shows or disable a running rotation.
+                new_hidden = hidden_bulbs(value)
+                if previous and previous["counts"] == value["counts"]:
+                    new_hidden -= hidden_bulbs(previous)
+                if new_hidden and active and key in active["claims"]:
+                    raise HomeAssistantError("Stop playback before hiding bulbs.")
+                for show in next_data["shows"].values():
+                    if any(
+                        group["controller"] == key
+                        and group["counts"] == value["counts"]
+                        and new_hidden.intersection(group["bulbs"])
+                        for group in show["groups"]
+                    ):
+                        raise HomeAssistantError(
+                            f"Remove the hidden bulbs from shared show {show['name']} before saving."
+                        )
+            elif section in ("shows", "drafts"):
+                check_visibility(
+                    next_data, value, owner=user if section == "drafts" else None
+                )
             collection[key] = value
             if section == "shows":
                 compile_show(value, devices)

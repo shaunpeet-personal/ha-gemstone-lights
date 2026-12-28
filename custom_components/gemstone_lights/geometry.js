@@ -28,13 +28,19 @@ export function numbers(text, size) {
   return [...seen];
 }
 
-export function bulbs(run) {
-  const hidden = new Set(run.skip);
+export function span(run) {
   const delta = Math.sign(run.end - run.start);
-  return Array.from(
-    { length: Math.abs(run.end - run.start) + 1 },
-    (_, i) => run.start + delta * i,
-  ).filter((n) => !hidden.has(n));
+  return Array.from({ length: Math.abs(run.end - run.start) + 1 }, (_, i) => run.start + delta * i);
+}
+
+export function hiddenBulbs(runs) {
+  return new Set(runs.flatMap((run) => run.hidden ? span(run) : run.skip));
+}
+
+export function bulbs(run) {
+  if (run.hidden) return [];
+  const hidden = new Set(run.skip);
+  return span(run).filter((n) => !hidden.has(n));
 }
 
 // Heights and wire length are in bulb spacings. Each half of a gable
@@ -174,9 +180,10 @@ export function draw(canvas, runs, yaw, plan, selected, palettes = null, zoom = 
     bottom = -Infinity;
   const paths = outlines(runs).map((path) =>
     path.map(({ x, y, height, n }) => {
-      const u = plan ? x : x * c - y * s;
+      const elevation = plan === "elevation";
+      const u = plan && !elevation ? x : x * c - y * s;
       const depth = x * s + y * c;
-      const v = plan ? -y : -depth * 0.43 - height * 0.9;
+      const v = elevation ? -height : plan ? -y : -depth * 0.43 - height * 0.9;
       left = Math.min(left, u);
       top = Math.min(top, v);
       right = Math.max(right, u);

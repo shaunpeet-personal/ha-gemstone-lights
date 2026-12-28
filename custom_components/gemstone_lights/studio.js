@@ -55,10 +55,11 @@ layout.innerHTML = `
     <nav aria-label="Studio"></nav>
     <aside id="session"></aside>
     <p id="message" role="status"></p>
+    <div id="help"></div>
     <div id="workspace"></div>
     <div class="library" hidden>
       <h2>No shows here yet</h2>
-      <p>Map your first run or start a show with bulb numbers. Save private drafts until you’re ready to share.</p>
+
       <svg aria-hidden="true" viewBox="0 0 640 160" preserveAspectRatio="xMidYMax slice">
         <defs>
           <linearGradient id="dusk" gradientUnits="userSpaceOnUse" x2="0" y2="160">

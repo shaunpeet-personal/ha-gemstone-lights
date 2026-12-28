@@ -45,9 +45,14 @@ RUN = vol.Schema(
         "start": BULB,
         "end": BULB,
         "skip": [BULB],
+        vol.Optional("side"): vol.In(("Front", "Right", "Rear", "Left")),
+        vol.Optional("hidden"): bool,
+        vol.Optional("automatic"): bool,
         "x": coordinate,
         "y": coordinate,
-        "direction": integer(0, 7),
+        # Heading uses clockwise eighth turns from the rear axis. RC4 maps
+        # use integers. Fractional values permit measured non-square corners.
+        "direction": vol.All(coordinate, vol.Range(min=0, max=8, max_included=False)),
         "height": vol.All(coordinate, vol.Range(min=0)),
         "finish": vol.All(coordinate, vol.Range(min=0)),
         "peak": vol.All(coordinate, vol.Range(min=0)),
@@ -172,7 +177,15 @@ SCHEDULE = vol.All(
     check_dates,
 )
 IDENTIFY = vol.Schema(
-    {"controller": KEY, "counts": COUNTS, "start": BULB, "end": BULB}, required=True
+    {
+        "controller": KEY,
+        "counts": COUNTS,
+        "start": BULB,
+        "end": BULB,
+        vol.Optional("skip", default=list): [BULB],
+        vol.Optional("hidden", default=False): bool,
+    },
+    required=True,
 )
 
 
@@ -183,30 +196,54 @@ def check_counts(counts, device):
         )
 
 
+def section_span(run, counts):
+    """Reserve the entire wire span, even when a bulb cannot be seen."""
+    low, high = sorted((run["start"], run["end"]))
+    end = 0
+    for count in counts:
+        if end < low <= high <= end + count:
+            break
+        end += count
+    else:
+        raise HomeAssistantError("Each section must fit on one output.")
+    skipped = run["skip"]
+    if len(set(skipped)) != len(skipped) or any(not low < n < high for n in skipped):
+        raise HomeAssistantError("Only interior bulbs of this section can be excluded.")
+    return range(low, high + 1)
+
+
+def hidden_bulbs(layout):
+    """Return physical labels unavailable to Studio zones and groups."""
+    hidden = set()
+    for run in layout["runs"]:
+        hidden.update(
+            section_span(run, layout["counts"]) if run.get("hidden") else run["skip"]
+        )
+    return hidden
+
+
 def check_map(layout, device, previous=None):
-    """Validate physical wire ranges, including skipped positions, by output."""
+    """Accept unmigrated RC4 sections without inferring the front of a building."""
     check_counts(layout["counts"], device)
+    legacy = {
+        (r["start"], r["end"])
+        for r in (previous or {}).get("runs", [])
+        if "side" not in r
+    }
     occupied = set()
     for run in layout["runs"]:
-        low, high = sorted((run["start"], run["end"]))
-        end = 0
-        for count in layout["counts"]:
-            if end < low <= high <= end + count:
-                break
-            end += count
-        else:
-            raise HomeAssistantError("Each run must fit on one output.")
-        span = range(low, high + 1)
+        span = section_span(run, layout["counts"])
         if occupied.intersection(span):
-            raise HomeAssistantError("Two runs use the same bulbs.")
+            raise HomeAssistantError("Two sections use the same bulbs.")
         occupied.update(span)
-        if len(set(run["skip"])) != len(run["skip"]) or any(
-            n not in span or n in (low, high) for n in run["skip"]
+        if "side" not in run and (
+            (run["start"], run["end"]) not in legacy
+            or run.get("automatic")
+            or run.get("hidden")
         ):
-            raise HomeAssistantError("Only interior bulbs of this run can be skipped.")
+            raise HomeAssistantError("Choose the building side for each new section.")
 
-    # A map can be partial. Zone members are physical addresses, independent
-    # of later changes to run names, ordering, placement or skipped positions.
+    hidden = hidden_bulbs(layout)
     names = set()
     size = sum(layout["counts"])
     existing = {
@@ -222,6 +259,10 @@ def check_map(layout, device, previous=None):
         members = frozenset(item["bulbs"])
         if len(members) != len(item["bulbs"]) or max(members) > size:
             raise HomeAssistantError("Choose distinct bulbs on this controller.")
+        if members & hidden:
+            raise HomeAssistantError(
+                f"Remove hidden bulbs from Show Zone {item['name']} before saving."
+            )
         if "zone" in item:
             native = device["native"].get(item["zone"])
             # Keep a broken link visible for review. Never accept a new wrong link.
@@ -233,10 +274,30 @@ def check_map(layout, device, previous=None):
                 )
 
 
-def identification(value, devices):
-    """Use an explicit pair of static pixels, even with no app zones."""
+def identification(value, devices, *, alternate=False):
+    """Illuminate the edited section independently of saved masks and app zones."""
     item = IDENTIFY(value)
+    key = item["controller"]
+    check_counts(item["counts"], devices.get(key))
     start, end = item["start"], item["end"]
+    span = section_span(item, item["counts"])
+    # Controller colour words are packed WBBGGRR. Group by colour to keep
+    # long sections within the local payload limit.
+    green, red, cool_white, amber = 0x00FF00, 0x0000FF, 0xFFE6CC, 0x0088FF
+    skipped = set(item["skip"])
+    by_color = {}
+    for bulb in span:
+        if start == end:
+            color = red if alternate else green
+        elif bulb == start:
+            color = green
+        elif bulb == end:
+            color = red
+        elif item["hidden"] or bulb in skipped:
+            color = amber
+        else:
+            color = cool_white
+        by_color.setdefault(color, []).append(bulb)
     return compile_show(
         {
             "name": "Identify",
@@ -245,13 +306,14 @@ def identification(value, devices):
             "allow_speed": False,
             "groups": [
                 {
-                    "controller": item["controller"],
+                    "controller": key,
                     "counts": item["counts"],
                     "level": 255,
-                    "bulbs": [start] if start == end else [start, end],
-                    "name": "Endpoints",
-                    "colors": [0xFFFF00, 0x88FF],
+                    "bulbs": members,
+                    "name": "Section",
+                    "colors": [color],
                 }
+                for color, members in by_color.items()
             ],
         },
         devices,
