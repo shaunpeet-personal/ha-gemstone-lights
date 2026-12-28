@@ -112,7 +112,7 @@ async function installPanel(page) {
     if (url.origin !== "https://studio.invalid") return route.abort();
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
-    if (!["/studio.js", "/editor.js", "/geometry.js", "/preview.js"].includes(url.pathname))
+    if (!["/studio.js", "/editor.js", "/geometry.js", "/preview.js", "/show_zones.js"].includes(url.pathname))
       return route.abort();
     return route.fulfill({
       path: path.join(__dirname, "../custom_components/gemstone_lights", url.pathname),
@@ -423,6 +423,11 @@ async function designer(t, options = {}) {
     panel.hass = { states: {}, async callWS(msg) {
       const { op } = msg;
       window.commands.push(structuredClone(msg));
+      if (op === "save") {
+        window.workspace[msg.section][msg.key] = structuredClone(msg.value);
+        window.workspace.revision++;
+      }
+      if (op === "check_zones" && window.offline) throw Error("App offline");
       if (op === "preview") {
         window.workspace.session = {
           kind: op, mine: true, token: "c".repeat(32), due: Date.now() / 1000 + 900,
@@ -526,6 +531,227 @@ test("one run picker follows the selected section through every mapping step", a
   await click("Remove run");
   assert.equal(await picker.count(), 0);
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
+
+async function zoneDesigner(t, native = {}) {
+  const ui = await designer(t);
+  const { page, click } = ui;
+  await click("Cancel");
+  await page.evaluate((native) => {
+    const key = "a".repeat(32);
+    const device = window.workspace.controllers[key];
+    device.native = native;
+    device.zones = Object.keys(native).length;
+    const [run] = window.workspace.maps[key].runs;
+    window.workspace.maps[key].runs = [
+      { ...run, name: "Porch", start: 1, end: 5, skip: [3] },
+      { ...run, name: "Return", start: 10, end: 8, y: 4 },
+    ];
+  }, native);
+  await click("Refresh");
+  await click("Mapping");
+  await click("Show Zones");
+  const field = (name) => page.getByLabel(name, { exact: true });
+  const picker = page.getByRole("combobox", { name: "Show Zone", exact: true });
+  return { ...ui, field, picker, status: page.locator(".zone-status") };
+}
+
+test("Show Zones suggest whole and partial runs without importing or writing automatically", async (t) => {
+  // Given app selections spanning a skipped bulb, a reversed run and an unmapped address.
+  const { page, click, field, picker, status, capture } = await zoneDesigner(t, {
+    lower: { name: "Trim", bulbs: [1, 2, 4, 5, 10, 9, 8] },
+    extra: { name: "Trim", bulbs: [2, 8, 12] },
+  });
+  await page.setViewportSize({ width: 320, height: 760 });
+  const suggestions = page.locator(".zone-list");
+  assert.match(await suggestions.innerText(), /Porch · Return/);
+  assert.match(await suggestions.innerText(), /1 unmapped/);
+  assert.equal(await picker.count(), 0);
+  await suggestions.scrollIntoViewIfNeeded();
+  await capture("zones-suggest");
+  // When adopting the suggested zones and renaming one, Studio retains both native IDs.
+  await click("Add all suggestions");
+  assert.equal(await field("Zone bulbs").inputValue(), "1–2, 4–5, 10–8");
+  assert.ok(await field("Porch").isChecked());
+  assert.ok(await field("Return").isChecked());
+  await field("Show Zone name").fill("Entry lights");
+  assert.match(await status.innerText(), /Linked.*Gemstone · Trim/s);
+  await picker.selectOption({ label: "Trim 2" });
+  assert.equal(await field("Zone bulbs").inputValue(), "2, 8, 12");
+  assert.ok(await field("Porch").evaluate((el) => el.indeterminate));
+  assert.match(await page.locator("[data-zone-count]").innerText(), /1 unmapped/);
+  assert.equal(await suggestions.count(), 0);
+  await page.locator("[data-zone-count]").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await capture("zones-partial");
+  assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await click("Save map");
+  // Then only an explicit save writes the private map. The other controller is untouched.
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "save"]);
+  assert.equal(commands.at(-1).section, "maps");
+  assert.deepEqual(commands.at(-1).value.show_zones, [
+    { name: "Entry lights", zone: "lower", bulbs: [1, 2, 4, 5, 10, 9, 8] },
+    { name: "Trim 2", zone: "extra", bulbs: [2, 8, 12] },
+  ]);
+  await click("Previous Show Zone");
+  assert.equal(await field("Show Zone name").inputValue(), "Entry lights");
+  await page.evaluate(() => { delete window.workspace.controllers["a".repeat(32)].native.extra; });
+  await click("Check again");
+  await click("Needs attention · Review Trim 2");
+  assert.equal(await picker.inputValue(), "1");
+  assert.match(await status.innerText(), /disappeared/);
+  await click("Next Show Zone");
+  assert.equal(await picker.inputValue(), "0");
+  await page.getByRole("combobox", { name: "Controller" }).selectOption({ label: "Second" });
+  await click("Show Zones");
+  assert.equal(await picker.count(), 0);
+  assert.match(await suggestions.innerText(), /Edge/);
+});
+
+test("Show Zones guide setup, match a different name and preserve native order in the designer", async (t) => {
+  // Given an app with no zones and a two-section selection.
+  const { page, click, field, picker, status, capture, fold } = await zoneDesigner(t);
+  await click("+ Show Zone");
+  await field("Show Zone name").fill("Entrance");
+  const canvas = page.locator("#workspace canvas");
+  const empty = await canvas.evaluate((el) => el.toDataURL());
+  await field("Porch").check();
+  await field("Return").check();
+  assert.notEqual(await canvas.evaluate((el) => el.toDataURL()), empty);
+  assert.match(await status.innerText(), /Static only.*Entrance.*1–2, 4–5, 8–10/s);
+  await page.locator("[data-zone-count]").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await capture("zones-static");
+  // When a later catalog refresh finds exactly those bulbs in a different order.
+  await page.evaluate(() => {
+    window.workspace.controllers["a".repeat(32)].native = {
+      other: { name: "Entrance", bulbs: [1] },
+      match: { name: "Vendor label", bulbs: [8, 9, 10, 1, 2, 4, 5] },
+    };
+  });
+  await click("Check again");
+  assert.match(await status.innerText(), /Linked.*Vendor label/s);
+  await click("Save map");
+  await click("New show");
+  await field("Show name").fill("Summer");
+  await click("+ Group");
+  await picker.selectOption("0");
+  const members = page.getByLabel(/Bulbs, for example/);
+  assert.equal(await members.inputValue(), "1, 2, 4, 5, 10, 9, 8");
+  await page.getByText("Spacing and symmetry", { exact: true }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Pattern area" }).inputValue(), "zone/0");
+  await fold("animation").click();
+  await click("Moving");
+  assert.equal(await page.getByRole("combobox", { name: "Native zone" }).inputValue(), "match");
+  await click("Static");
+  assert.equal(await members.inputValue(), "1, 2, 4, 5, 10, 9, 8");
+  await click("Stationary");
+  await click("Share show");
+  // Then the group has the native ID, native ordering and no private map dependencies.
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "check_zones", "save", "save"]);
+  assert.equal(commands[2].key, "a".repeat(32));
+  assert.equal(commands[3].value.show_zones[0].zone, "match");
+  const group = commands.at(-1).value.groups[0];
+  assert.equal(group.zone, "match");
+  assert.deepEqual(group.bulbs, [8, 9, 10, 1, 2, 4, 5]);
+  assert.ok(!JSON.stringify(group).includes("Entrance"));
+});
+
+test("Show Zones flag drift, preserve edits on failure and require an explicit replacement", async (t) => {
+  // Given a saved app link that disappears and is replaced by a different ID.
+  const { page, click, field, status } = await zoneDesigner(t, {
+    old: { name: "Original", bulbs: [1, 2] },
+  });
+  await page.locator(".zone-list button").click();
+  await click("Save map");
+  await field("Show Zone name").fill("Private name");
+  await page.evaluate(() => {
+    window.offline = true;
+    window.workspace.controllers["a".repeat(32)].native = {
+      new: { name: "Replacement", bulbs: [2, 1] },
+    };
+  });
+  // When a check fails, then succeeds, the editor preserves unsaved work and flags the old link.
+  await click("Check again");
+  await page.getByText("App offline").waitFor();
+  assert.match(await status.innerText(), /Original/);
+  await page.evaluate(() => { window.offline = false; });
+  await click("Check again");
+  assert.match(await status.innerText(), /Needs attention/);
+  assert.equal(await field("Show Zone name").inputValue(), "Private name");
+  await field("Zone bulbs").fill("");
+  await field("Zone bulbs").fill("2, 1");
+  assert.match(await status.innerText(), /Needs attention/);
+  await click("Link Replacement · 2–1");
+  await click("Save map");
+  // Then only the confirmed replacement is persisted. Deleting the local zone never deletes the app zone.
+  assert.match(await status.innerText(), /Linked.*Replacement/s);
+  page.once("dialog", (dialog) => dialog.accept());
+  await click("Remove Show Zone");
+  await click("Save map");
+  const saves = await page.evaluate(() => window.commands.filter((msg) => msg.op === "save"));
+  assert.deepEqual(saves.map((msg) => msg.value.show_zones.map((item) => item.zone)), [["old"], ["new"], []]);
+  assert.match(await page.locator(".zone-list").innerText(), /Replacement/);
+});
+
+test("Show Zones keep overlapping presets separate and block unrelated native effects", async (t) => {
+  // Given a static selection and an overlapping one on a controller with an unrelated app zone.
+  const { page, click, field, picker, fold } = await zoneDesigner(t, {
+    edge: { name: "Side", bulbs: [2] },
+  });
+  await click("+ Show Zone");
+  await field("Show Zone name").fill("Steps");
+  await field("Zone bulbs").fill("2");
+  assert.equal(await page.locator(".zone-list").count(), 0);
+  await field("Zone bulbs").fill("1,4");
+  assert.equal(await page.locator(".zone-list").count(), 1);
+  await click("+ Show Zone");
+  await field("Zone bulbs").fill("4,8");
+  await click("Save map");
+  await click("New show");
+  await field("Show name").fill("Evening");
+  await click("+ Group");
+  await picker.selectOption("0");
+  // When switching to an effect or assigning a second group would change the selection.
+  await fold("animation").click();
+  await click("Moving");
+  await page.getByText(/This Show Zone needs a matching/).waitFor();
+  assert.match(await fold("animation").innerText(), /Static/);
+  assert.match(await fold("bulbs").innerText(), /Steps/);
+  await click("Previous group");
+  await click("+ Group");
+  await picker.selectOption("1");
+  await page.getByText(/Bulb 4 is already in another group/).waitFor();
+  assert.equal(await picker.inputValue(), "");
+  await page.getByLabel(/Bulbs, for example/).fill("8");
+  await click("Share show");
+  // Then only the original static membership and the corrected group are shared.
+  const commands = await page.evaluate(() => window.commands);
+  assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "save", "save"]);
+  const groups = commands.at(-1).value.groups;
+  assert.deepEqual(groups.map((g) => g.bulbs), [[1, 4], [8]]);
+  assert.ok(groups.every((g) => !g.zone && !g.animation));
+});
+
+test("Show Zones need an explicit choice between two matching app zones", async (t) => {
+  // Given two native zones containing the same pixels in different orders.
+  const { page, click, field, status } = await zoneDesigner(t, {
+    forward: { name: "Left <right>", bulbs: [1, 2] },
+    back: { name: "Reverse", bulbs: [2, 1] },
+  });
+  await click("+ Show Zone");
+  await field("Zone bulbs").fill("1-2");
+  assert.match(await status.innerText(), /Needs attention/);
+  assert.match(await status.innerText(), /Link Left <right>/);
+  // When choosing the reverse order, then saving the map.
+  await click("Link Reverse · 2–1");
+  await click("Save map");
+  // Then keep the selected ID, the independent static order and the unselected suggestion.
+  const [item] = await page.evaluate(() => window.commands.at(-1).value.show_zones);
+  assert.equal(item.zone, "back");
+  assert.deepEqual(item.bulbs, [1, 2]);
+  assert.equal(await page.locator(".zone-list button").count(), 1);
+  assert.match(await page.locator(".zone-list button").textContent(), /Left <right>/);
 });
 
 test("Join previous end retains the exact projected position of a slope", async (t) => {

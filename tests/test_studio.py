@@ -133,4 +133,11 @@ async def test_late_frontend_serves_bundled_panel(hass, loaded_entry, vendor):
     # Then HA serves the bundled module without a dashboard or device request.
     assert response.status == 200
     assert response._path.name == "studio.js" and response._path.is_file()
+    request = make_mocked_request(
+        "GET", url.replace("studio.js", "show_zones.js"), app=hass.http.app
+    )
+    match = await hass.http.app.router.resolve(request)
+    response = await match.handler(request)
+    assert response.status == 200
+    assert response._path.name == "show_zones.js" and response._path.is_file()
     assert not vendor.writes

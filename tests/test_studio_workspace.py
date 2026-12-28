@@ -137,6 +137,89 @@ async def test_private_workspace_and_revision(
     assert not vendor.writes
 
 
+async def test_private_show_zones_survive_catalog_changes(workspace, vendor, hass):
+    # Given overlapping reusable zones in a partly mapped controller. Assignment
+    # order for static palettes may differ from the native effect's wire order.
+    (key,) = (await workspace())["controllers"]
+    linked = {"name": "Canopy", "zone": "front", "bulbs": [13, 11, 12]}
+    static = {"name": "Accent", "bulbs": [1, 11]}
+    layout = {"counts": [12, 8], "runs": [], "show_zones": [linked, static]}
+    await workspace("save", section="maps", key=key, value=layout, revision=0)
+    # When a native zone changes, a check must not rewrite or discard the map.
+    vendor.zones["hub"][0]["lights"] = [0, 1]
+    result = await workspace("check_zones", key=key)
+    assert result["controllers"][key]["native"]["front"]["bulbs"] == [1, 2]
+    assert result["revision"] == 1 and result["maps"][key] == layout
+    linked["name"] = "Upper canopy"
+    await workspace("save", section="maps", key=key, value=layout, revision=1)
+    # Then the old reference remains private and available for explicit repair.
+    assert (await workspace())["maps"][key] == layout
+    other = await hass.auth.async_create_user("Peer", group_ids=["system-admin"])
+    assert not (await workspace(user=other))["maps"]
+    assert not vendor.writes
+
+
+async def test_reject_invalid_show_zones(workspace, vendor):
+    # Given one valid native zone.
+    (key,) = (await workspace())["controllers"]
+    zone = {"name": "North", "bulbs": [11, 12, 13]}
+    # When a client submits invalid addresses, names, or an unrelated zone.
+    for items, code in (
+        ([zone, {**zone, "name": " north "}], "studio_error"),
+        ([{**zone, "bulbs": [11, 11]}], "studio_error"),
+        ([{**zone, "bulbs": [21]}], "studio_error"),
+        ([{**zone, "bulbs": []}], "invalid_format"),
+        ([{**zone, "bulbs": [True]}], "invalid_format"),
+        ([{**zone, "zone": "back"}], "studio_error"),
+        ([{**zone, "zone": "missing"}], "studio_error"),
+        ([{**zone, "host": "example.invalid"}], "invalid_format"),
+    ):
+        await workspace(
+            "save",
+            section="maps",
+            key=key,
+            value={"counts": [12, 8], "runs": [], "show_zones": items},
+            revision=0,
+            error=code,
+        )
+    # Then the library and lights have not changed.
+    assert not (await workspace())["maps"] and not vendor.writes
+
+
+async def test_check_app_zones_is_scoped_and_retains_last_good_catalog(
+    workspace, vendor, hass_read_only_user, http
+):
+    # Given a known controller and a new zone created in the vendor app.
+    (key,) = (await workspace())["controllers"]
+    vendor.zones["hub"] = [{"id": "trim", "name": "New", "lights": [2, 0, 1]}]
+    http.requests.clear()
+    # When checking zones, reject unauthorised and unregistered targets.
+    await workspace(
+        "check_zones", key=key, user=hass_read_only_user, error="unauthorized"
+    )
+    await workspace("check_zones", error="invalid_format")
+    await workspace("check_zones", key=SHOW, error="invalid_format")
+    await workspace(
+        "check_zones", key=key, host="example.invalid", error="invalid_format"
+    )
+    assert not http.requests
+    updated = await workspace("check_zones", key=key)
+    assert [(method, url.path) for method, url in http.requests] == [
+        ("GET", "/prod/deviceControl/zone/list")
+    ]
+    # Then a later outage keeps that exact ordered selection, while a successful
+    # empty result removes it. Neither action starts playback.
+    vendor.cloud_offline = True
+    await workspace("check_zones", key=key, error="studio_error")
+    expected = {"trim": {"name": "New", "bulbs": [3, 1, 2]}}
+    assert updated["controllers"][key]["native"] == expected
+    assert (await workspace())["controllers"][key]["native"] == expected
+    vendor.cloud_offline = False
+    vendor.zones["hub"] = []
+    assert not (await workspace("check_zones", key=key))["controllers"][key]["native"]
+    assert not vendor.writes
+
+
 async def test_invalid_layouts_fail_before_play(workspace, vendor):
     # Given valid controller metadata.
     (key,) = (await workspace())["controllers"]
