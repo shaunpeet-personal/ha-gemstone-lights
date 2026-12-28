@@ -1,13 +1,11 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.3 · Prerelease for supervised testing.** The preview and group
-picker stay visible as you scroll through the show designer.
-[Upgrade RC1 or RC2 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2)
-without remapping or resaving your work.
-
-**On the development branch after RC3**, [Show Zones](ROOFLINE_STUDIO.md#show-zones)
-let you combine mapped runs and individual bulbs under a reusable name.
-Review suggestions from the Gemstone app or start with an empty controller.
+**1.9.0-rc.4 · Prerelease for supervised testing.** Use the arrows or tap a
+run name to switch sections in Walk, Plan, Heights and 3D. In
+[Show Zones](ROOFLINE_STUDIO.md#show-zones), combine runs and individual
+bulbs for reuse in shows, or review suggestions from the Gemstone app.
+[Upgrade RC1, RC2 or RC3 in place](ROOFLINE_STUDIO.md#upgrade-to-rc4)
+without remapping. Back up HA before saving Show Zones.
 
 For a first installation, use a disposable Home Assistant instance.
 Studio and upstream Gemstone Lights share `custom_components/gemstone_lights`.
@@ -94,7 +92,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.3**. The default branch still contains
+prereleases and select **1.9.0-rc.4**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the

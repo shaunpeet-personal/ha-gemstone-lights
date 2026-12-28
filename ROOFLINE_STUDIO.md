@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.3
+# Roofline Studio 1.9.0-rc.4
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,31 +9,34 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade from RC1 or RC2
+## Upgrade to RC4
+
+Use this procedure for RC1, RC2 or RC3. Existing maps open without conversion.
 
 1. Finish any playback or live preview and verify restoration. Pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the **installed** Roofline Studio repository in HACS or Marketplace.
    Confirm the owner is **shaunpeet-personal**. Enable prereleases and select
-   **1.9.0-rc.3**. Keep the installation, HA config entry and controller
-   registrations in place. If RC3 is missing, refresh the repository and
+   **1.9.0-rc.4**. Keep the installation, HA config entry and controller
+   registrations in place. If RC4 is missing, refresh the repository and
    check the version again before downloading.
 3. Restart HA, confirm the version, then reload the browser. Use the same
-   admin account to check private maps and drafts. Inspect **Mapping → 3D**
-   and open a saved show in **Full show**. Select a group, expand its
-   controls and scroll down. The preview and group picker should stay
-   visible. No live preview, edits or saves are needed. Check shared shows,
+   admin account to check private maps and drafts. Choose a run in **Walk**
+   and follow it through **Plan**, **Heights** and **3D**. Open
+   [Show Zones](#show-zones) to review the suggestions for each controller.
+   These checks require no saves or live playback. Check shared shows,
    schedules and entity IDs before resuming automations.
-4. To roll back, select your previous version (**1.9.0-rc.2** or
-   **1.9.0-rc.1**) from the same repository, restart HA and repeat the
-   library checks. If the installation or library is incomplete, keep
-   playback paused and restore the pre-upgrade backup.
+4. To roll back before saving Show Zones, select your previous prerelease in
+   the same repository, restart HA and reload the browser. Older releases
+   cannot save maps containing the new Show Zone data. If you saved Show
+   Zones or the library is incomplete, keep playback paused and restore
+   the pre-upgrade backup. This also reverts later changes in that backup's scope.
 
 ## Fresh installation
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.3**, restart HA and confirm the installed version.
+download **1.9.0-rc.4**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -41,8 +44,9 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.3` and that the directory contains `studio.js`, `editor.js`,
-   `geometry.js` and `preview.js`. Keep `LICENSE` and the guides with the ZIP.
+   reports `1.9.0-rc.4` and that the directory contains `studio.js`, `editor.js`,
+   `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE` and the guides
+   with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
    directory. Restart. Follow [First use](#first-use) only after confirming
@@ -72,7 +76,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 or RC2, use the [in-place upgrade](#upgrade-from-rc1-or-rc2) instead.
+HACS 2.0.5. For RC1, RC2 or RC3, use the [in-place upgrade](#upgrade-to-rc4).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -168,11 +172,6 @@ would overlap vertically, Studio keeps the original plan width. Check
 the heights and skipped bulbs in that case.
 
 ## Show Zones
-
-This feature is on the development branch after RC3. The panel includes
-`show_zones.js` alongside the other JavaScript files. Existing maps open
-without conversion. Back up HA before testing a newer build. If you return
-to RC3, restore your pre-test backup before editing maps with Show Zones.
 
 Open **Mapping → Show Zones** for one controller. A run describes how bulbs
 are wired and placed. A Show Zone gives any selection of those bulbs a name

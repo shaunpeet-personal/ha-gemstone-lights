@@ -1,11 +1,23 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.4
+
+- Use one run picker across Walk, Plan, Heights and 3D. Tap a name to jump
+  to a section or use the arrows to follow the wiring.
+- Build private [Show Zones](ROOFLINE_STUDIO.md#show-zones) from mapped runs,
+  partial sections or individual bulbs. Review suggestions from existing
+  Gemstone app zones and resolve missing or ambiguous links.
+- Choose a Show Zone for a group or use it for spacing and symmetry.
+  Changing a zone leaves saved shows and the Gemstone app unchanged.
+- [Upgrade RC1, RC2 or RC3 in place](ROOFLINE_STUDIO.md#upgrade-to-rc4).
+  Back up HA first. Earlier versions cannot save maps containing Show Zones.
+
 ## Roofline Studio 1.9.0-rc.3
 
 - The group picker and preview stay in view as you scroll through a long
   show editor in Home Assistant. During live preview, **Stop** and
   **Apply & restart** stay within reach.
-- [Upgrade RC1 or RC2 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2).
+- [Upgrade RC1 or RC2 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.3/ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2).
   Reload the browser after restarting Home Assistant. Controller commands
   and the Studio storage format are unchanged.
 
@@ -16,7 +28,7 @@
   halves meet at the ridge, even when it falls between bulbs.
 - **Join previous end** keeps fractional coordinates. Mirrored runs use the
   corrected positions and keep their own wiring.
-- [Upgrade RC1 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2). Open existing
+- [Upgrade RC1 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.2/ROOFLINE_STUDIO.md#upgrade-from-rc1). Open existing
   maps without editing or resaving them. The storage format, controller
   commands and show selections are unchanged.
 
