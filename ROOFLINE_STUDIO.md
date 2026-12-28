@@ -167,6 +167,49 @@ If the rise exceeds the available wire length or both sides of a gable
 would overlap vertically, Studio keeps the original plan width. Check
 the heights and skipped bulbs in that case.
 
+## Show Zones
+
+This feature is on the development branch after RC3. The panel includes
+`show_zones.js` alongside the other JavaScript files. Existing maps open
+without conversion. Back up HA before testing a newer build. If you return
+to RC3, restore your pre-test backup before editing maps with Show Zones.
+
+Open **Mapping → Show Zones** for one controller. A run describes how bulbs
+are wired and placed. A Show Zone gives any selection of those bulbs a name
+you can use across shows. For example, combine two runs on opposite sides
+of a window under one name while leaving out the bulbs above the window.
+
+1. **Suggested from Gemstone** lists confirmed app zones from the controller
+   catalog. Review the matching sections and any unmapped bulbs. Tap a
+   suggestion or **Add all suggestions**. Rename the selections freely.
+2. Or tap **+ Show Zone**. Check sections to include their visible bulbs.
+   Edit **Zone bulbs** to select part of a run, span outputs, or include
+   individual addresses even before mapping. Use one-based numbers such as
+   `8–5, 12, 16–18`. A dash in a checkbox means partial coverage. Rotate the
+   diagram to inspect the mapped bulbs.
+3. Use the arrows or tap a zone name to switch selections. Check the link
+   status below the drawing, then choose **Save map**. Zones stay private to
+   your HA account. Adding, editing or removing them leaves the app
+   configuration and existing shows unchanged.
+
+| Status | What to do |
+| --- | --- |
+| **Linked** | The app zone contains exactly those bulbs. Its name can differ. Native effects use the app's order. |
+| **Static only** | Use the zone right away for fixed colours. For effects, create a zone in the Gemstone app using the suggested name and displayed bulb numbers. Choose **Check again** and save the map. |
+| **Needs attention** | A link changed or several app zones match. Compare the bulb orders and select the intended app zone. If it disappeared, repair it in the app or forget the link to keep a static selection. |
+
+**Check again** reads the selected controller's zone list through the configured
+Gemstone account. A failed read keeps the last known list. Local-only users
+can build static Show Zones without an account. Native effects still require
+Hub2 firmware 1.1.5 and allow up to four animated groups per controller.
+
+In a show's group, open **Zones & bulbs → Show Zone**. A static group copies
+the bulbs in the order you chose. You can also choose the zone as the
+**Pattern area** under **Spacing and symmetry**. Selections may overlap in the
+map, but two groups in the same show cannot use the same bulb. Shared shows
+store their actual selections and any native effect IDs. To apply later
+map changes to an existing group, select the updated zone and save the show.
+
 ## Show designer
 
 New shows, drafts and saved shows open on **Full show**. This view shows

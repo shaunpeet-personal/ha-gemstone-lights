@@ -165,10 +165,10 @@ class StudioLibrary:
             del collection[key]
         else:
             value = DOCUMENTS[section](msg["value"])
-            collection[key] = value
             if section == "maps":
-                check_map(value, devices.get(key))
-            elif section == "shows":
+                check_map(value, devices.get(key), collection.get(key))
+            collection[key] = value
+            if section == "shows":
                 compile_show(value, devices)
                 for schedule_id, schedule in next_data["schedules"].items():
                     if key in schedule["shows"]:

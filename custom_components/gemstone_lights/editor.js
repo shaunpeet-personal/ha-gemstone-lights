@@ -1,5 +1,6 @@
 import { accents, bulbs, draw, numbers, outputs, pack, reflectedRun, rgb, track } from "./geometry.js";
 import { cameraControls, designerStyles, icon, paintPreview } from "./preview.js";
+import { bulbRanges, suggestedZones, uniqueZoneName, zoneForGroup, zoneLink, zoneSections } from "./show_zones.js";
 
 export const styles = `
   ${designerStyles}
@@ -19,6 +20,27 @@ export const styles = `
   .actions button,.steps button {border:1px solid var(--line)}
   .steps {flex-wrap:nowrap;margin:14px 0}
   .steps button {padding:7px 5px;flex:auto;font-size:.88rem}
+  .zone-list {margin:12px 0}
+  .zone-list button {width:100%;justify-content:space-between;text-align:left;gap:12px}
+  .zone-list button > span:last-child {flex:none;white-space:nowrap}
+  .zone-list small {font-size:.85rem;color:var(--muted);font-weight:400;display:block}
+  .zone-list button + button {border-top:1px solid var(--line)}
+  .zone-runs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:5px}
+  .zone-runs label {padding:5px 9px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+  .zone-runs input {flex:none}
+  .zone-runs label:has(:checked,:indeterminate) {border-color:var(--primary-color,#00697b)}
+  .zone-status {border-left:4px solid #ba8629;background:var(--primary-background-color,#f4f6fa);
+    border-radius:8px;padding:10px 12px;margin:12px 0}
+  .zone-status[data-state="Linked"] {border-color:#159879}
+  .zone-status[data-state="Static only"] {border-color:#428ec2}
+  .zone-status p {margin:3px 0 0}
+  .zone-status code {display:block;user-select:all;margin-top:5px;overflow-wrap:anywhere}
+  .zone-status .actions {margin-bottom:0}
+  .zone-summary {font-size:.91rem;font-weight:550;margin-bottom:8px}
+  @media (max-width:540px) {
+    .steps {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+    .steps button:last-child {grid-column:1/-1}
+  }
   .paper,.tile {background:var(--card-background-color,#fff);border-radius:16px;border:1px solid var(--line);padding:16px;margin-bottom:12px}
   .tile {margin:0;flex:1 1 230px;min-width:0}
   .paper h2,.tile h3 {margin-bottom:6px}
@@ -57,12 +79,12 @@ export const styles = `
   .dots i {width:16px;height:16px;border-radius:50%;border:1px solid #7e9bab}
   canvas {width:100%;display:block;background:linear-gradient(160deg,#10243b,#153c51);border-radius:14px}
   .paper .scope-bar {margin:12px 0}
-  /* Keep the native menu and let long run names wrap between the arrows. */
-  #run-scope {position:absolute;inset:0;height:100%;opacity:0}
+  /* Keep the native menu and let long map labels wrap between the arrows. */
+  .paper .scope-menu select {position:absolute;inset:0;height:100%;opacity:0}
   .run-label {display:flex;align-items:center;justify-content:center;min-height:44px;
     background:var(--card-background-color,#fff);border:1px solid var(--line);border-radius:10px;
     padding:7px 28px;text-align:center;font-weight:650;line-height:1.25;pointer-events:none}
-  #run-scope:focus-visible + .run-label {outline:2px solid var(--primary-color,#00697b)}
+  .scope-menu select:focus-visible + .run-label {outline:2px solid var(--primary-color,#00697b)}
   #session:not(:empty),#message:not(:empty) {display:block;padding:12px 14px;background:#12374c;color:white;border-radius:12px;margin:10px 0 14px;overflow-wrap:anywhere}
   #message.problem:not(:empty) {background:#882c31}
   #session:not(:empty) {position:sticky;top:8px;z-index:2;box-shadow:0 6px 14px #0002}
@@ -94,7 +116,7 @@ const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
 const idleWarning = () => `<button type="button" class="idle-warning" data-action="extend" hidden
   title="Preview ending soon. Extend for 15 minutes." aria-label="Extend">${icon("warning")}Extend</button>`;
 const tabs = ["Shows", "Mapping", "Schedules"];
-const stages = ["Walk", "Plan", "Heights", "3D"];
+const stages = ["Walk", "Plan", "Heights", "3D", "Show Zones"];
 // Categories are for browsing only. Saved groups retain the original native effect ID.
 const stationary = new Set([
   "accent", "eyeball", "fade", "flicker", "glitch", "glitter", "isofade",
@@ -106,6 +128,16 @@ const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" 
 const percent = (level) => `${Math.round(level * 100 / 255)}%`;
 const groupName = (group, index) => group.name.trim() || `Group ${index + 1}`;
 const runName = (run, index) => run.name.trim() || `Run ${index + 1}`;
+const bulbCount = (count) => `${count} bulb${count === 1 ? "" : "s"}`;
+function sectionLabels(sections, unmapped) {
+  const labels = [];
+  for (const [i, { run, count, all }] of sections.entries()) {
+    if (count) labels.push(runName(run, i) + (all ? "" : ` (${bulbCount(count)})`));
+  }
+  if (unmapped) labels.push(`${unmapped} unmapped`);
+  return labels.join(" · ");
+}
+
 const showDocument = (show) => ({
   ...show,
   groups: show.groups.map((group, index) => ({ ...group, name: groupName(group, index) })),
@@ -157,9 +189,10 @@ export class StudioEditor {
     this.main.addEventListener("change", (e) => {
       if (!e.target.matches(".scope-menu select")) return;
       const destination = e.target.value;
+      const zone = e.target.id === "zone-scope";
       // Keep the current label if a validation error blocks navigation.
-      e.target.value = String(this.selected);
-      this.act("scope", destination);
+      e.target.value = String(zone ? this.zoneIndex : this.selected);
+      this.act(zone ? "pickZone" : "scope", destination);
     });
     this.main.addEventListener("input", (e) => {
       const input = e.target;
@@ -546,6 +579,10 @@ export class StudioEditor {
       this.main.querySelector(".run-label").textContent = name;
     }
     const canvas = this.main.querySelector("canvas");
+    if (this.main.querySelector("[data-zone-editor]")) {
+      this.paintZone(canvas);
+      return;
+    }
     if (!canvas || !this.drawing) return;
     const { runs, plan, index } = this.drawing;
     draw(canvas, runs, this.angle, plan, index);
@@ -562,6 +599,7 @@ export class StudioEditor {
     this.device = key;
     const d = this.data.controllers[key];
     this.layout = structuredClone(this.data.maps[key] || { counts: d?.counts || [], runs: [] });
+    this.zoneIndex = 0;
     this.stage = 0;
     this.selected = 0;
   }
@@ -622,6 +660,7 @@ export class StudioEditor {
           .join("   /   "),
       )}
       <div class="steps">${steps}</div><div class="paper">
+      ${step === 4 ? this.zoneEditor(device) : `
       <h2>${stages[step]} · ${available} of ${count} bulbs</h2>${hint(instructions[step])}
       ${runs.length ? this.scopePicker() : ""}
       ${run && step !== 0 ? this.diagram(runs, step === 1, this.selected) : ""}
@@ -652,8 +691,142 @@ export class StudioEditor {
           : ""
       }
       ${run && step === 2 ? `<div class="form">${geometry("height", "Start height")}${geometry("finish", "End height")}${geometry("peak", "Centre rise")}</div>` : ""}
-      ${step === 0 ? actions(button("+ Add run", "addRun", "", "primary")) : ""}
-      </div>${actions(button("Save map", "save", "maps"), step < 3 ? button("Next · " + stages[step + 1], "stage", step + 1, "primary") : button("New show", "shows", "", "primary"))}`;
+      ${step === 0 ? actions(button("+ Add run", "addRun", "", "primary")) : ""}`}
+      </div>${actions(button("Save map", "save", "maps"),
+        step < stages.length - 1 ? button("Next · " + stages[step + 1], "stage", step + 1, "primary") : "",
+        step >= 3 ? button("New show", "shows", "", step === 4 ? "primary" : "") : "")}`;
+  }
+
+  zoneSuggestions(items, native, open) {
+    const suggestions = suggestedZones(items, native);
+    return suggestions.length ? `<details class="guide" ${open ? "open" : ""}>
+      <summary>Suggested from Gemstone · ${suggestions.length}</summary>
+      ${hint("Review app zones before adding them to your map. You can rename each one here.")}
+      ${suggestions.length > 1 ? button("Add all suggestions", "suggestAll", "", "primary") : ""}
+      <div class="zone-list">${suggestions.map((zone) => {
+        const { sections, unmapped } = zoneSections(this.layout.runs, zone.bulbs);
+        return `<button type="button" data-action="suggest" data-arg="${escape(zone.zone)}">
+          <span>${escape(zone.name)} · ${bulbCount(zone.bulbs.length)}<small>${escape(sectionLabels(sections, unmapped))}</small></span>
+          <span>Add</span></button>`;
+      }).join("")}</div></details>` : "";
+  }
+
+  zoneEditor(device) {
+    const { runs, show_zones: items = [] } = this.layout;
+    const item = items[this.zoneIndex];
+    const native = device.native ?? {};
+    const suggested = this.zoneSuggestions(items, native, !items.length);
+    const header = `<h2>Show Zones</h2>
+      ${hint("Combine sections or individual bulbs for reuse in shows. Save the map to keep your zones private.")}
+      ${actions(button("+ Show Zone", "addShowZone", "", "primary"), button("Check again", "checkZones"))}
+      <div data-zone-suggestions>${suggested}</div>`;
+    if (!item) return header + (suggested ? "" : hint("You can create static Show Zones without any Gemstone app zones."));
+    const refreshSuggestions = () => {
+      const list = this.main.querySelector("[data-zone-suggestions]");
+      list.innerHTML = this.zoneSuggestions(items, native, list.querySelector("details")?.open);
+    };
+    // Retyping a range can temporarily empty the field. Keep the explicit ID
+    // if the final selection still contains the original set of bulbs.
+    const original = { key: item.zone, bulbs: new Set(item.bulbs) };
+    const setMembers = (members) => {
+      item.bulbs = members;
+      if (original.key && members.length === original.bulbs.size && members.every((n) => original.bulbs.has(n)))
+        item.zone = original.key;
+      else delete item.zone;
+      refreshSuggestions();
+    };
+    const review = items.findIndex((zone) =>
+      zone !== item && zoneLink(zone, native).status === "Needs attention");
+    return header + `<div data-zone-editor>
+      ${review < 0 ? "" : actions(button(`Needs attention · Review ${items[review].name}`, "pickZone", review))}
+      ${this.scopePicker(items)}
+      ${this.field("Show Zone name", item.name, (value) => {
+        item.name = value;
+        refreshSuggestions();
+      })}
+      <div class="zone-summary" data-zone-count></div>
+      ${runs.length ? this.diagram(runs) : ""}
+      <div class="zone-status" role="status"></div>
+      ${runs.length ? `<h3>Sections</h3>${hint("Select entire runs or adjust the bulb list below. A dash means part of the run is selected.")}
+        <div class="zone-runs">${runs.map((run, i) => this.field(runName(run, i), false, (checked) => {
+          const next = new Set(item.bulbs);
+          for (const n of bulbs(run)) {
+            if (checked) next.add(n);
+            else next.delete(n);
+          }
+          setMembers([...next]);
+          const field = this.main.querySelector("[data-zone-members] input");
+          field.value = bulbRanges(item.bulbs);
+          field.setCustomValidity("");
+        }, "checkbox")).join("")}</div>` : ""}
+      <div data-zone-members>${this.field("Zone bulbs", bulbRanges(item.bulbs), (value) => {
+        setMembers(numbers(value, sum(device.counts)));
+      }, "text", { length: 400000, placeholder: "1–5, 8, 12" })}</div>
+      ${hint("Add or remove individual bulb numbers or ranges, separated by commas. Static colours follow this order.")}
+      ${actions(button("Remove Show Zone", "removeShowZone", "", "remove"))}
+    </div>`;
+  }
+
+  paintZone(canvas) {
+    const { runs, show_zones: items } = this.layout;
+    const item = items[this.zoneIndex];
+    const device = this.data.controllers[this.device];
+    const { sections, unmapped } = zoneSections(runs, item.bulbs);
+    const picker = this.main.querySelector("#zone-scope");
+    const name = item.name.trim() || "Unnamed zone";
+    picker.selectedOptions[0].textContent = name;
+    this.main.querySelector(".run-label").textContent = name;
+    this.main.querySelectorAll(".zone-runs input").forEach((input, i) => {
+      input.checked = sections[i].all;
+      input.indeterminate = sections[i].count > 0 && !sections[i].all;
+    });
+    this.main.querySelector("[data-zone-count]").textContent =
+      [bulbCount(item.bulbs.length), sectionLabels(sections, unmapped)].filter(Boolean).join(" · ");
+    if (canvas) {
+      const lit = new Map(item.bulbs.map((n) => [n, "#ffda86"]));
+      const mapped = runs.map((run) => ({ ...run, controller: this.device }));
+      draw(canvas, mapped, this.angle, false, -1, new Map([[this.device, lit]]));
+    }
+    const status = this.main.querySelector(".zone-status");
+    const link = zoneLink(item, device.native ?? {});
+    status.dataset.state = link.status;
+    let detail = "";
+    if (!item.bulbs.length) {
+      status.textContent = "Pick sections or enter bulb numbers below.";
+      return;
+    }
+    if (link.key) {
+      detail = `<p>Gemstone · ${escape(link.native.name)}</p>` +
+        hint(device.firmware === "1.1.5" ? "Native effects follow the app zone’s bulb order."
+          : "Static lighting is available. Native effects require Hub2 firmware 1.1.5.");
+    } else if (item.zone) {
+      detail = hint("The linked app zone changed or disappeared. Check its bulbs before linking again.") +
+        (link.matches.length ? "" : button("Forget link", "unlinkZone"));
+    }
+    if (link.matches.length > 1 || (!link.key && link.matches.length)) {
+      detail += hint("Choose the Gemstone zone with the intended animation order.") +
+        actions(...link.matches.map(([key, zone]) =>
+          button(`Link ${zone.name} · ${bulbRanges(zone.bulbs)}`, "linkZone", key, "", key === link.key)));
+    } else if (!link.matches.length) {
+      detail += `<p>For effects, create a zone in the Gemstone app, then choose Check again.</p>
+        <p>Suggested name · <strong>${escape(item.name)}</strong></p>
+        <code>${bulbRanges([...item.bulbs].sort((a, b) => a - b))}</code>`;
+    }
+    status.innerHTML = `<strong>${link.status}</strong>${detail}`;
+  }
+
+  mapDocument() {
+    const layout = structuredClone(this.layout);
+    const names = new Set();
+    for (const item of layout.show_zones ?? []) {
+      const name = item.name.trim().toLowerCase();
+      if (!name || names.has(name)) throw Error("Give each Show Zone a unique name.");
+      names.add(name);
+      if (!item.bulbs.length) throw Error(`Choose bulbs for “${item.name}” or remove the empty Show Zone.`);
+      const link = zoneLink(item, this.data.controllers[this.device].native ?? {});
+      if (link.key) item.zone = link.key;
+    }
+    return layout;
   }
 
   newGroup(key) {
@@ -673,9 +846,10 @@ export class StudioEditor {
   accentSelection() {
     const group = this.item.groups[this.selected];
     const { source } = this.pattern;
-    const ids = source.startsWith("run/")
-      ? bulbs(this.data.maps[group.controller].runs[Number(source.slice(4))])
-      : bulbs(outputs(group.counts).find((r) => r.index === Number(source)));
+    let ids;
+    if (source.startsWith("zone/")) ids = this.groupZones(group)[Number(source.slice(5))].bulbs;
+    else if (source.startsWith("run/")) ids = bulbs(this.data.maps[group.controller].runs[Number(source.slice(4))]);
+    else ids = bulbs(outputs(group.counts).find((r) => r.index === Number(source)));
     const picks = accents(ids, this.pattern, group.bulbs);
     if (!picks.length) throw Error("No bulbs match. Check the selection and offset.");
     const occupied = new Set(this.item.groups
@@ -686,12 +860,17 @@ export class StudioEditor {
   }
 
   patternControls(group, runs) {
+    const zones = this.groupZones(group);
     const items = [
+      ...zones.map((zone, i) => [`zone/${i}`, `Show Zone · ${zone.name}`]),
       ...runs.map((r, i) => [`run/${i}`, r.name]),
       ...outputs(group.counts).map((r) => [String(r.index), `Output ${r.index} · ${r.start}–${r.end}`]),
     ];
-    if (this.pattern?.group !== group || this.pattern.controller !== group.controller)
-      this.pattern = { group, controller: group.controller, source: items[0][0], anchor: "ends", spacing: 4, width: 1, offset: 0 };
+    if (this.pattern?.group !== group || this.pattern.controller !== group.controller) {
+      const index = zones.indexOf(this.currentZone(group));
+      const source = items[index < 0 ? 0 : index][0];
+      this.pattern = { group, controller: group.controller, source, anchor: "ends", spacing: 4, width: 1, offset: 0 };
+    }
     const p = this.pattern;
     const field = (title, key, type, options) =>
       this.field(title, p[key], (v) => { p[key] = v; }, type, { ...options, view: true });
@@ -818,7 +997,10 @@ export class StudioEditor {
       ? `${modeOf(g.animation)} · Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} ${dot(g.background ?? 0, "Background ")}`
       : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
     this.updateBulbControls(g);
-    const zone = g.animation ? ` · ${d?.native[g.zone]?.name ?? "Missing zone"}` : "";
+    const current = this.currentZone(g);
+    const picker = this.main.querySelector("[data-show-zone] select");
+    if (picker) picker.value = current ? String(this.groupZones(g).indexOf(current)) : "";
+    const zone = current ? ` · ${current.name}` : g.animation ? ` · ${d?.native[g.zone]?.name ?? "Missing zone"}` : "";
     const count = g.bulbs.length;
     summary("bulbs", escape(`${d?.name ?? "Missing controller"}${zone} · ${count} bulb${count === 1 ? "" : "s"}`));
   }
@@ -913,6 +1095,44 @@ export class StudioEditor {
     return this.fold("animation", "Animation", modes + help + settings);
   }
 
+  groupZones(group) {
+    const map = this.data.maps[group.controller];
+    const d = this.data.controllers[group.controller];
+    return map && same(map.counts, d?.counts) && same(map.counts, group.counts) ? map.show_zones ?? [] : [];
+  }
+
+  currentZone(group) {
+    const zones = this.groupZones(group);
+    const native = this.data.controllers[group.controller]?.native ?? {};
+    const preferred = this.zoneChoices.get(group);
+    if (preferred && zones.includes(preferred) && zoneForGroup([preferred], group, native)) return preferred;
+    return zoneForGroup(zones, group, native);
+  }
+
+  useShowZone(group, index) {
+    const item = this.groupZones(group)[index];
+    const d = this.data.controllers[group.controller];
+    const link = zoneLink(item, d.native ?? {});
+    if (group.animation && (!link.key || d.firmware !== "1.1.5"))
+      throw Error("Choose Static or link this Show Zone to a supported app zone in Mapping.");
+    const occupied = new Set(this.item.groups
+      .filter((g) => g !== group && g.controller === group.controller).flatMap((g) => g.bulbs));
+    const conflict = item.bulbs.find((n) => occupied.has(n));
+    if (conflict) throw Error(`Bulb ${conflict} is already in another group.`);
+    this.zoneChoices.set(group, item);
+    if (group.animation) {
+      group.zone = link.key;
+      group.bulbs = [...link.native.bulbs];
+      const memory = this.modeMemory.get(group) ?? {};
+      memory.static = { bulbs: [...item.bulbs] };
+      this.modeMemory.set(group, memory);
+    } else {
+      selectBulbs(group, [...item.bulbs]);
+      this.pattern.source = `zone/${index}`;
+    }
+    this.markEdited();
+  }
+
   changeMode(group, mode) {
     const memory = this.modeMemory.get(group) ?? {};
     this.modeMemory.set(group, memory);
@@ -921,20 +1141,28 @@ export class StudioEditor {
       memory.zone = group.zone;
     }
     if (mode === "Static") {
+      const item = this.currentZone(group);
       delete group.zone;
       delete group.animation;
       if (memory.static) Object.assign(group, memory.static);
+      else if (item) group.bulbs = [...item.bulbs];
       return;
     }
     const native = this.data.controllers[group.controller].native;
     if (!group.animation) {
+      const item = this.currentZone(group);
+      const link = item && zoneLink(item, native);
+      if (!item && this.groupZones(group).some((zone) => same(zone.bulbs, group.bulbs)))
+        throw Error("Several Show Zones use those bulbs. Choose one under Zones & bulbs before using effects.");
+      if (item && !link.key)
+        throw Error("This Show Zone needs a matching Gemstone zone. Check Mapping → Show Zones before using effects.");
       memory.static = { bulbs: group.bulbs };
       if (group.mirror_colors) memory.static.mirror_colors = true;
       if (group.bulb_levels) memory.static.bulb_levels = group.bulb_levels;
       delete group.mirror_colors;
       delete group.bulb_levels;
       const matching = Object.keys(native).find((id) => same(native[id].bulbs, group.bulbs));
-      group.zone = native[memory.zone] ? memory.zone : matching ?? Object.keys(native)[0];
+      group.zone = link?.key ?? (native[memory.zone] ? memory.zone : matching ?? Object.keys(native)[0]);
       group.bulbs = [...native[group.zone].bulbs];
     }
     const effects = this.effectsFor(mode);
@@ -964,10 +1192,23 @@ export class StudioEditor {
       ${animated ? hint("Brightness applies to the entire native pattern.") :
         this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox") + this.bulbControls(group)}`);
     const animation = this.animationControls(group, animationOk);
+    const zones = this.groupZones(group);
+    const zonePicker = zones.length ? `<div data-show-zone>${this.field("Show Zone", "", (v) => {
+      if (v) this.act("useShowZone", v);
+    }, "select", {
+      items: [["", "Choose a Show Zone…"], ...zones.map((item, i) => {
+        const link = zoneLink(item, d.native ?? {});
+        return [String(i), `${item.name} · ${link.status} · ${bulbCount(item.bulbs.length)}`];
+      })],
+      view: true,
+    })}</div>` : hint("Create reusable selections in Mapping → Show Zones.");
     let editingLevels;
     const selection = animated
       ? this.field("Native zone", group.zone, (id) => this.act("zone", id), "select", {
-          items: native.map(([key, z]) => [key, z.name]),
+          items: [
+            ...(!d.native[group.zone] ? [[group.zone, "Missing zone · choose a replacement"]] : []),
+            ...native.map(([key, z]) => [key, z.name]),
+          ],
         })
       : `${runs.length ? actions(...runs.map((r, i) => button(r.name, "fromRun", i))) : ""}
         ${native.length ? this.field("Copy bulbs from zone", "", (id) => {
@@ -986,27 +1227,30 @@ export class StudioEditor {
           selectBulbs(group, numbers(v, count), editingLevels);
         }, "text", { length: 400000 })}`;
     const targets = this.fold("bulbs", "Zones &amp; bulbs",
-      picker + hint(`${count} bulbs · ${native.length} native zone${native.length === 1 ? "" : "s"}`) + selection + remove);
+      picker + hint(`${count} bulbs · ${native.length} native zone${native.length === 1 ? "" : "s"}`) +
+      zonePicker + selection + remove);
     return colours + animation + targets;
   }
 
-  scopePicker() {
+  scopePicker(zones) {
     const mapping = this.page === "Mapping";
-    const labels = mapping ? this.layout.runs.map(runName) : ["Full show", ...this.item.groups.map(groupName)];
+    const selected = zones ? this.zoneIndex : this.selected;
+    const labels = zones ? zones.map((item) => item.name.trim() || "Unnamed zone")
+      : mapping ? this.layout.runs.map(runName) : ["Full show", ...this.item.groups.map(groupName)];
     const first = mapping ? 0 : -1; // Full show precedes group zero.
-    const kind = mapping ? "run" : "group";
+    const kind = zones ? "Show Zone" : mapping ? "run" : "group";
     const step = (direction, delta) => {
-      const position = (this.selected - first + delta + labels.length) % labels.length;
+      const position = (selected - first + delta + labels.length) % labels.length;
       const label = direction === "previous" ? "Previous" : "Next";
-      return `<button type="button" data-action="scope" data-arg="${position + first}"
+      return `<button type="button" data-action="${zones ? "pickZone" : "scope"}" data-arg="${position + first}"
         aria-label="${label} ${kind}" title="${escape(labels[position])}" ${labels.length > 1 ? "" : "disabled"}>
         ${icon(direction)}</button>`;
     };
-    return `<div class="scope-bar" role="group" aria-label="${mapping ? "Map runs" : "Show designer"}">
+    return `<div class="scope-bar" role="group" aria-label="${zones ? "Show Zones" : mapping ? "Map runs" : "Show designer"}">
       ${step("previous", -1)}
       <div class="scope-menu">
-        <select id="${mapping ? "run" : "show"}-scope" aria-label="${mapping ? "Mapped run" : "Show or group"}">
-          ${labels.map((label, i) => `<option value="${i + first}" ${i + first === this.selected ? "selected" : ""}>${escape(label)}</option>`).join("")}
+        <select id="${zones ? "zone" : mapping ? "run" : "show"}-scope" aria-label="${zones ? "Show Zone" : mapping ? "Mapped run" : "Show or group"}">
+          ${labels.map((label, i) => `<option value="${i + first}" ${i + first === selected ? "selected" : ""}>${escape(label)}</option>`).join("")}
         </select>${mapping ? '<span class="run-label" aria-hidden="true"></span>' : ""}${icon("chevron")}
       </div>
       ${step("next", 1)}
@@ -1016,7 +1260,7 @@ export class StudioEditor {
   showControls(show) {
     const groups = show.groups.map((group, i) => {
       const d = this.data.controllers[group.controller];
-      const zone = group.animation ? d?.native[group.zone]?.name ?? "Missing zone" : "";
+      const zone = this.currentZone(group)?.name ?? (group.animation ? d?.native[group.zone]?.name ?? "Missing zone" : "");
       const count = group.bulbs.length;
       const membership = [d?.name ?? "Missing controller", zone,
         count ? `${count} bulb${count === 1 ? "" : "s"}` : "Choose bulbs"].filter(Boolean).join(" · ");
@@ -1065,6 +1309,7 @@ export class StudioEditor {
     this.groupFolds = new WeakMap();
     this.renderedGroup = null;
     this.modeMemory = new WeakMap();
+    this.zoneChoices = new WeakMap();
     this.bulbGroup = null;
     this.displayedBulbs = null;
     this.dirty = false;
@@ -1090,6 +1335,8 @@ export class StudioEditor {
       if (payload.op === "preview") this.previewToken = result.session?.token;
       if (["save", "delete", "load"].includes(payload.op)) this.data = result;
       else {
+        // A zone check must not replace unsaved map edits or adopt another tab's revision.
+        if (payload.op === "check_zones") this.data.controllers = result.controllers;
         this.data.session = result.session;
         this.data.notice = result.notice;
       }
@@ -1118,7 +1365,7 @@ export class StudioEditor {
     const session = this.data?.session;
     const group = this.item?.groups?.[this.selected];
     const run = this.layout?.runs[this.selected];
-    const other = ["stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "view", "camera"];
+    const other = ["stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera"];
     if (!other.includes(action)) {
       const invalid = this.main.querySelector(":invalid");
       if (invalid) {
@@ -1202,7 +1449,7 @@ export class StudioEditor {
         }
         case "save": {
           const key = arg === "maps" ? this.device : this.saved[arg] || id();
-          const value = arg === "maps" ? this.layout : this.page === "Editor" ? showDocument(this.item) : this.item;
+          const value = arg === "maps" ? this.mapDocument() : this.page === "Editor" ? showDocument(this.item) : this.item;
           if (
             arg === "shows" &&
             this.saved.shows &&
@@ -1227,6 +1474,44 @@ export class StudioEditor {
         case "stage":
           this.stage = Number(arg);
           break;
+        case "checkZones":
+          await this.command({ op: "check_zones", key: this.device });
+          this.message("Gemstone zones checked. Save the map to keep new links.");
+          break;
+        case "pickZone":
+          this.zoneIndex = Number(arg);
+          break;
+        case "addShowZone":
+        case "suggest":
+        case "suggestAll": {
+          const items = this.layout.show_zones ??= [];
+          const native = this.data.controllers[this.device].native ?? {};
+          const additions = action === "addShowZone"
+            ? [{ name: uniqueZoneName(items, "Show Zone"), bulbs: [] }]
+            : suggestedZones(items, native).filter((zone) => action === "suggestAll" || zone.zone === arg);
+          if (!additions.length) throw Error("This app zone is already represented. Check the Show Zone list.");
+          if (items.length + additions.length > 512) throw Error("A map can have up to 512 Show Zones.");
+          this.zoneIndex = items.length;
+          items.push(...additions);
+          this.markEdited();
+          break;
+        }
+        case "removeShowZone": {
+          const items = this.layout.show_zones;
+          if (!window.confirm(`Remove “${items[this.zoneIndex].name}” from this map? Saved shows and app zones will stay unchanged.`)) return;
+          items.splice(this.zoneIndex, 1);
+          this.zoneIndex = Math.max(0, Math.min(this.zoneIndex, items.length - 1));
+          this.markEdited();
+          break;
+        }
+        case "linkZone":
+        case "unlinkZone": {
+          const item = this.layout.show_zones[this.zoneIndex];
+          if (action === "linkZone") item.zone = arg;
+          else delete item.zone;
+          this.markEdited();
+          break;
+        }
         case "scope":
         case "membership": {
           this.selected = Number(arg);
@@ -1329,6 +1614,9 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
+        case "useShowZone":
+          this.useShowZone(group, Number(arg));
+          break;
         case "fromZone": {
           const zone = this.data.controllers[group.controller].native[arg];
           selectBulbs(group, [...zone.bulbs]);
@@ -1405,7 +1693,7 @@ export class StudioEditor {
           return;
       }
       this.render();
-      if (["scope", "membership", "removeGroup", "addGroup"].includes(action)) {
+      if (["scope", "pickZone", "membership", "removeGroup", "addGroup"].includes(action)) {
         if (this.page === "Editor") {
           const host = this.root.host;
           const offset = this.main.getBoundingClientRect().top - host.getBoundingClientRect().top;

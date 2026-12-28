@@ -55,8 +55,21 @@ RUN = vol.Schema(
     },
     required=True,
 )
+SHOW_ZONE = vol.Schema(
+    {
+        "name": NAME,
+        "bulbs": vol.All([BULB], vol.Length(min=1, max=MAX_PIXELS)),
+        vol.Optional("zone"): NAME,
+    },
+    required=True,
+)
 MAP = vol.Schema(
-    {"counts": COUNTS, "runs": vol.All([RUN], vol.Length(max=512))}, required=True
+    {
+        "counts": COUNTS,
+        "runs": vol.All([RUN], vol.Length(max=512)),
+        vol.Optional("show_zones"): vol.All([SHOW_ZONE], vol.Length(max=512)),
+    },
+    required=True,
 )
 
 
@@ -170,7 +183,7 @@ def check_counts(counts, device):
         )
 
 
-def check_map(layout, device):
+def check_map(layout, device, previous=None):
     """Validate physical wire ranges, including skipped positions, by output."""
     check_counts(layout["counts"], device)
     occupied = set()
@@ -191,6 +204,33 @@ def check_map(layout, device):
             n not in span or n in (low, high) for n in run["skip"]
         ):
             raise HomeAssistantError("Only interior bulbs of this run can be skipped.")
+
+    # A map can be partial. Zone members are physical addresses, independent
+    # of later changes to run names, ordering, placement or skipped positions.
+    names = set()
+    size = sum(layout["counts"])
+    existing = {
+        (item["zone"], frozenset(item["bulbs"]))
+        for item in (previous or {}).get("show_zones", [])
+        if "zone" in item
+    }
+    for item in layout.get("show_zones", []):
+        name = item["name"].casefold()
+        if name in names:
+            raise HomeAssistantError("Use a different name for each Show Zone.")
+        names.add(name)
+        members = frozenset(item["bulbs"])
+        if len(members) != len(item["bulbs"]) or max(members) > size:
+            raise HomeAssistantError("Choose distinct bulbs on this controller.")
+        if "zone" in item:
+            native = device["native"].get(item["zone"])
+            # Keep a broken link visible for review. Never accept a new wrong link.
+            if (item["zone"], members) not in existing and (
+                not native or members != set(native["bulbs"])
+            ):
+                raise HomeAssistantError(
+                    "The Gemstone zone changed. Check again before linking."
+                )
 
 
 def identification(value, devices):

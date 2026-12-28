@@ -5,6 +5,10 @@ picker stay visible as you scroll through the show designer.
 [Upgrade RC1 or RC2 in place](ROOFLINE_STUDIO.md#upgrade-from-rc1-or-rc2)
 without remapping or resaving your work.
 
+**On the development branch after RC3**, [Show Zones](ROOFLINE_STUDIO.md#show-zones)
+let you combine mapped runs and individual bulbs under a reusable name.
+Review suggestions from the Gemstone app or start with an empty controller.
+
 For a first installation, use a disposable Home Assistant instance.
 Studio and upstream Gemstone Lights share `custom_components/gemstone_lights`.
 Installing, updating or removing either package can overwrite or delete

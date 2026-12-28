@@ -29,7 +29,13 @@ async def async_setup_studio(hass: HomeAssistant, _component: str) -> None:
             StaticPathConfig(
                 f"/{DOMAIN}/{name}", str(Path(__file__).with_name(name)), False
             )
-            for name in ("studio.js", "editor.js", "geometry.js", "preview.js")
+            for name in (
+                "studio.js",
+                "editor.js",
+                "geometry.js",
+                "preview.js",
+                "show_zones.js",
+            )
         ]
     )
     websocket_api.async_register_command(hass, websocket_controllers)
@@ -90,6 +96,7 @@ def websocket_controllers(hass, connection, msg):
         vol.Required("op"): vol.In(
             (
                 "load",
+                "check_zones",
                 "save",
                 "delete",
                 "play",
@@ -116,6 +123,19 @@ async def websocket_workspace(hass, connection, msg):
     player = hass.data[PLAYER]
     user = connection.user.id
     op = msg["op"]
+    if op == "check_zones":
+        # A slow catalog read must never hold up Stop or automatic restoration.
+        target = targets(hass).get(msg.get("key"))
+        if target is None:
+            connection.send_error(
+                msg["id"], "invalid_format", "Choose a registered controller."
+            )
+            return
+        try:
+            await target.coordinator.async_refresh_native_zones(target.device)
+        except HomeAssistantError as err:
+            connection.send_error(msg["id"], "studio_error", str(err))
+            return
     async with player.lock:
         await player.library.load()
         if op == "status":

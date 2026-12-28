@@ -495,6 +495,37 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Share command serialization with Studio's multi-controller transactions."""
         return self._device_lock(device_id)
 
+    async def async_refresh_native_zones(self, device_id: str) -> None:
+        """Read just this controller's app zones without polling or operating lights."""
+        if not self.api or self._reauth_started:
+            raise HomeAssistantError("Checking app zones requires a Gemstone account.")
+        previous = self._zones.get(device_id)
+        try:
+            zones = await self.api.async_get_zones(device_id)
+        except GemstoneError as err:
+            self._handle_cloud_error(err)
+            raise HomeAssistantError(
+                "Could not check Gemstone zones. The last known list is unchanged."
+            ) from err
+        if not isinstance(zones, list) or any(not isinstance(z, dict) for z in zones):
+            raise HomeAssistantError("Could not read the Gemstone zone list.")
+        if (
+            device_id not in self._device_ids
+            or self._zones.get(device_id) is not previous
+        ):
+            raise HomeAssistantError("The controller catalog changed. Check again.")
+        self._zones[device_id] = zones
+        try:
+            await self._async_save_cache()
+        except OSError as err:
+            if self._zones.get(device_id) is zones:
+                if previous is None:
+                    self._zones.pop(device_id)
+                else:
+                    self._zones[device_id] = previous
+            raise HomeAssistantError("Could not cache the Gemstone zones.") from err
+        self.async_update_listeners()
+
     def native_zone_pixels(self, device_id: str) -> dict[str, tuple[int, ...]]:
         """Exclude local overrides and unconfirmed zone geometry."""
         native = self._zone_pixels(

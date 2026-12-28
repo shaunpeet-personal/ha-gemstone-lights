@@ -375,7 +375,13 @@ async def exercise(hass, phase, vendor):
         assert (
             panel.config["_panel_custom"]["module_url"] == "/gemstone_lights/studio.js"
         )
-        for filename in ("studio.js", "editor.js", "geometry.js", "preview.js"):
+        for filename in (
+            "studio.js",
+            "editor.js",
+            "geometry.js",
+            "preview.js",
+            "show_zones.js",
+        ):
             assert (COMPONENT / filename).is_file()
         await verify_library(hass, entry, identities)
     if phase == "rollback":
