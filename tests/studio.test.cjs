@@ -1890,3 +1890,74 @@ test("the numbered picker pages through large controllers and guards reserved ad
   const saved = await page.evaluate(() => window.commands.at(-1).value);
   assert.deepEqual(saved.groups[0].bulbs, [3, 2, 1, 39]);
 });
+
+test("duplicate shared shows and private drafts under independent keys without changing schedules", async (t) => {
+  // Given a scheduled show with both legacy and multi-controller groups.
+  const { page, click, capture } = await designer(t);
+  await click("Cancel");
+  const source = await page.evaluate(() => {
+    const library = window.workspace;
+    const [key] = Object.keys(library.shows);
+    const group = library.shows[key].groups[0];
+    const { controller, counts, bulbs, ...style } = group;
+    library.shows[key].groups[0] = { ...style, targets: [
+      { controller, counts, bulbs, bulb_levels: { "2": 38 } },
+      { controller: "b".repeat(32), counts, bulbs: [9, 10] },
+    ] };
+    library.schedules["d".repeat(32)] = { name: "Example", shows: [key], minutes: 10 };
+    return structuredClone(library);
+  });
+  await click("Refresh");
+  await click("Duplicate show");
+  assert.equal(await page.getByLabel("Show name").inputValue(), "Demo (copy)");
+  await capture("designer-copy");
+  await click("Save draft");
+  await click("Cancel");
+  // When the draft is duplicated and the new copy gets its own brightness and identity.
+  await click("Duplicate draft");
+  await page.getByLabel("Show name").fill("Variation");
+  await page.getByLabel("Master brightness").fill("40");
+  await click("Share show");
+  // Then neither source is overwritten and the schedule keeps its original ID.
+  const { workspace, commands } = await page.evaluate(() => ({ workspace: window.workspace, commands: window.commands }));
+  const [original, shared] = Object.values(workspace.shows);
+  const [draft] = Object.values(workspace.drafts);
+  assert.deepEqual(original, Object.values(source.shows)[0]);
+  assert.deepEqual(draft, { ...original, name: "Demo (copy)" });
+  assert.deepEqual(shared, { ...original, name: "Variation", brightness: 102 });
+  assert.deepEqual(workspace.schedules, source.schedules);
+  assert.deepEqual(commands.map((m) => m.op), ["load", "load", "save", "save"]);
+  assert.equal(new Set([...Object.keys(workspace.shows), ...Object.keys(workspace.drafts)]).size, 3);
+});
+
+test("duplicate group reuses the appearance and requires new bulb ownership", async (t) => {
+  // Given one native group and one static group.
+  const { page, click, fold } = await designer(t, { overview: true });
+  await click("Duplicate Motion");
+  assert.equal(await page.getByLabel("Group name").inputValue(), "Motion (copy)");
+  const zone = page.getByRole("combobox", { name: "Native zone" });
+  assert.equal(await zone.inputValue(), "");
+  await zone.selectOption("end");
+  await fold("colours").click();
+  await page.getByRole("group", { name: "Colour 1 options" }).getByRole("button", { name: "Amber" }).click();
+  // When the existing static group is also duplicated from its own editor.
+  await click("Next group");
+  await click("Next group");
+  await fold("bulbs").click();
+  await click("Duplicate group");
+  const bulbs = page.getByLabel(/Bulbs, for example/);
+  assert.equal(await bulbs.inputValue(), "");
+  await bulbs.fill("1");
+  assert.match(await bulbs.evaluate((el) => el.validationMessage), /already in another group/);
+  await bulbs.fill("8, 9");
+  await click("Save draft");
+  // Then each copy has its own selection and palette, with no mutation of the original.
+  const groups = await page.evaluate(() => window.commands.at(-1).value.groups);
+  assert.deepEqual(groups[1].colors, [65280]);
+  assert.equal(groups[2].animation, "wave");
+  assert.equal(groups[2].zone, "end");
+  assert.deepEqual(groups[2].colors, [0x0080ff]);
+  assert.deepEqual(groups[2].bulbs, [6, 7, 8]);
+  assert.deepEqual(groups[3].bulbs, [8, 9]);
+  assert.equal(groups[3].name, "Outline (copy)");
+});
