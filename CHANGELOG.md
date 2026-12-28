@@ -1,5 +1,19 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.5
+
+- Use [Setup](ROOFLINE_STUDIO.md#setup) for Track Sections and Show Zones.
+  Follow the highlighted section in 3D, the full layout and the selected
+  side's elevation. Tap the warning to find unmapped bulb ranges by output.
+- Place sections by side or connect them to an earlier section. Set the
+  lowest bulb and slope. Optional measurements show distances in feet or metres.
+- Mark concealed wiring as hidden. Excluded and hidden bulbs count towards
+  coverage and stay out of Show Zones and show selections.
+- Open **Edit bulbs** for optional live identification. This changes real
+  playback. Use **?** for instructions and restoration behaviour.
+- [Upgrade RC1 through RC4 in place](ROOFLINE_STUDIO.md#upgrade-to-rc5).
+  Back up HA before saving maps with new section settings.
+
 ## Roofline Studio 1.9.0-rc.4
 
 - Use one run picker across Walk, Plan, Heights and 3D. Tap a name to jump
@@ -9,7 +23,7 @@
   Gemstone app zones and resolve missing or ambiguous links.
 - Choose a Show Zone for a group or use it for spacing and symmetry.
   Changing a zone leaves saved shows and the Gemstone app unchanged.
-- [Upgrade RC1, RC2 or RC3 in place](ROOFLINE_STUDIO.md#upgrade-to-rc4).
+- [Upgrade RC1, RC2 or RC3 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.4/ROOFLINE_STUDIO.md#upgrade-to-rc4).
   Back up HA first. Earlier versions cannot save maps containing Show Zones.
 
 ## Roofline Studio 1.9.0-rc.3

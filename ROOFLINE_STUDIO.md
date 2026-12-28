@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.4
+# Roofline Studio 1.9.0-rc.5
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,39 +9,35 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-The installation instructions describe the **RC4 tag**. The development
-branch replaces Mapping with [Setup](#setup). Back up HA before saving a
-map with the new fields. If returning to RC4 after saving, restore that
-backup so the older map editor can validate the original documents.
+## Upgrade to RC5
 
-## Upgrade to RC4
+Use this procedure for RC1 through RC4. [Setup](#setup) replaces Mapping.
+Existing maps and Show Zones open without conversion. Assign sides when
+you are ready to view neighbouring sections together in Elevation.
 
-Use this procedure for RC1, RC2 or RC3. Existing maps open without conversion.
-
-1. Finish any playback or live preview and verify restoration. Pause competing
+1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
-2. Open the **installed** Roofline Studio repository in HACS or Marketplace.
-   Confirm the owner is **shaunpeet-personal**. Enable prereleases and select
-   **1.9.0-rc.4**. Keep the installation, HA config entry and controller
-   registrations in place. If RC4 is missing, refresh the repository and
-   check the version again before downloading.
-3. Restart HA, confirm the version, then reload the browser. Use the same
-   admin account to check private maps and drafts. Choose a run in **Walk**
-   and follow it through **Plan**, **Heights** and **3D**. Open
-   [Show Zones](#show-zones) to review the suggestions for each controller.
-   These checks require no saves or live playback. Check shared shows,
-   schedules and entity IDs before resuming automations.
-4. To roll back before saving Show Zones, select your previous prerelease in
-   the same repository, restart HA and reload the browser. Older releases
-   cannot save maps containing the new Show Zone data. If you saved Show
-   Zones or the library is incomplete, keep playback paused and restore
-   the pre-upgrade backup. This also reverts later changes in that backup's scope.
+2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.5**.
+   Refresh the repository if needed. Keep the installation, HA config entry
+   and controller registrations in place.
+3. Restart HA, confirm the version and reload the browser. Sign in as the
+   same admin. In **Setup → Track Sections**, check the section names, wiring
+   and positions for each controller. Review **Show Zones**, drafts, shared
+   shows, schedules and entity IDs before resuming automations. You can do
+   these checks without saving or starting playback.
+4. Before saving changes in RC5, you can roll back by reinstalling the previous
+   prerelease in the same repository, restarting HA and reloading the browser.
+   Older editors cannot save maps with new fields such as hidden sections,
+   sides, joins or measurements. If you have saved changes or the library
+   is incomplete, keep playback paused and restore the pre-upgrade backup.
+   This also reverts later changes covered by that backup.
 
 ## Fresh installation
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.4**, restart HA and confirm the installed version.
+download **1.9.0-rc.5**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -49,9 +45,9 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.4` and that the directory contains `studio.js`, `editor.js`,
-   `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE` and the guides
-   with the ZIP. A development checkout after RC4 also requires `setup.js`.
+   reports `1.9.0-rc.5` and that the directory contains `studio.js`, `editor.js`,
+   `setup.js`, `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE`
+   and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
    directory. Restart. Follow [First use](#first-use) only after confirming
@@ -81,7 +77,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1, RC2 or RC3, use the [in-place upgrade](#upgrade-to-rc4).
+HACS 2.0.5. For RC1 through RC4, use the [in-place upgrade](#upgrade-to-rc5).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -134,13 +130,12 @@ before changing packages or restoring a backup.
    registry and coordinator settings. If output counts are missing, check LAN
    settings and wait for a successful refresh. A preview requires current local
    hub settings and playback even when ordinary HA controls use cloud fallback.
-3. In the development branch open **Setup → Track Sections**. Add one section
+3. Open **Setup → Track Sections**. Add one section
    on a single output. Use **Edit bulbs** for a section's wiring and
    **Identify live** only when ready to change playback. See [Setup](#setup).
 4. Set positions in **Layout** and heights in **Elevation**. Rotate the 3D
    preview to check the joins. Choose **Save** per controller.
-   Partial maps are supported. In RC4 use **Mapping → Walk**, **Plan**,
-   **Heights**, **3D** and **Save map** instead.
+   Partial maps are supported.
 5. In **Shows → New show**, name the show and tap **+ Group**. Each group uses
    one controller. Under **Zones & bulbs**, choose a run or enter numbers such as
    `1–4, 7, 10`. Static palettes repeat in selection order. A saved show
@@ -160,7 +155,7 @@ before changing packages or restoring a backup.
 
 ## Setup
 
-On the development branch, open the gear at the right of the navigation
+Open the gear at the right of the navigation
 bar and choose a controller. Open **?** beside Setup for help and tap it
 again to return without losing edits. Tap **not mapped** on the 3D view for
 a list of unassigned bulb numbers grouped by output and range. The warning
@@ -252,7 +247,7 @@ possible angle, the slope field stays blank until you choose one.
 
 ## Show Zones
 
-Open **Setup → Show Zones** (**Mapping** in RC4) for one controller. A run describes how bulbs
+Open **Setup → Show Zones** for one controller. A run describes how bulbs
 are wired and placed. A Show Zone gives any selection of those bulbs a name
 you can use across shows. For example, combine two runs on opposite sides
 of a window under one name while leaving out the bulbs above the window.
@@ -266,7 +261,7 @@ of a window under one name while leaving out the bulbs above the window.
    `8–5, 12, 16–18`. A dash in a checkbox means partial coverage. Rotate the
    diagram to inspect the mapped bulbs.
 3. Use the arrows or tap a zone name to switch selections. Check the link
-   status below the drawing, then choose **Save** (**Save map** in RC4). Zones stay private to
+   status below the drawing, then choose **Save**. Zones stay private to
    your HA account. Adding, editing or removing them leaves the app
    configuration and existing shows unchanged.
 

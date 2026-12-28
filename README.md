@@ -1,16 +1,14 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.4 · Prerelease for supervised testing.** Use the arrows or tap a
-run name to switch sections in Walk, Plan, Heights and 3D. In
-[Show Zones](ROOFLINE_STUDIO.md#show-zones), combine runs and individual
-bulbs for reuse in shows, or review suggestions from the Gemstone app.
-[Upgrade RC1, RC2 or RC3 in place](ROOFLINE_STUDIO.md#upgrade-to-rc4)
-without remapping. Back up HA before saving Show Zones.
+**1.9.0-rc.5 · Prerelease for supervised testing.** Open
+[Setup → Track Sections](ROOFLINE_STUDIO.md#setup) to see a section in 3D,
+on the full layout and in its side elevation. Tap the unmapped bulb count
+to find gaps. Reserve hidden wiring and combine visible sections into
+[Show Zones](ROOFLINE_STUDIO.md#show-zones). The **?** tab opens Help.
 
-**Development branch after RC4.** The [Setup screen](ROOFLINE_STUDIO.md#setup)
-groups wiring, layout and elevation by section. Existing maps open in their
-original positions. A hidden section reserves wire addresses without making
-those bulbs available for shows. This change is unreleased.
+[Upgrade RC1 through RC4 in place](ROOFLINE_STUDIO.md#upgrade-to-rc5).
+Existing maps open in their original positions. Back up HA first. Earlier
+versions cannot safely edit maps saved with the new section settings.
 
 For a first installation, use a disposable Home Assistant instance.
 Studio and upstream Gemstone Lights share `custom_components/gemstone_lights`.
@@ -35,7 +33,7 @@ Opening the panel, editing and saving leave the lights alone.
 **Preview live** replaces playback on every controller in the show.
 Use **Apply & restart** to send edits and
 **Stop** or **Preview here** to restore playback.
-**Identify live** (**Identify endpoints** in RC4), **Play**, **Stop** and playback actions
+**Identify live**, **Play**, **Stop** and playback actions
 also control real hardware when connected. Studio playback requires a
 working LAN route and is still awaiting hardware verification.
 
@@ -97,7 +95,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.4**. The default branch still contains
+prereleases and select **1.9.0-rc.5**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the
