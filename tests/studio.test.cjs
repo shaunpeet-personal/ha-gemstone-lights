@@ -4,7 +4,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium } = require("playwright");
 
-test("Shows handles small screens, an outage, renamed lights and reconnects", async (t) => {
+test("Home handles small screens, an outage, renamed lights and reconnects", async (t) => {
   // Given a standalone copy of the bundled panel and synthetic HA data.
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
@@ -42,7 +42,7 @@ test("Shows handles small screens, an outage, renamed lights and reconnects", as
     document.body.style.margin = "0";
     document.body.append(panel);
   });
-  await page.getByRole("heading", { name: "Shows", exact: true }).waitFor();
+  await page.locator("[data-action=controllerStatus]").click();
   await page.getByText(/No controllers found/).waitFor();
 
   // When HA reconnects with multiple controllers, including a long untrusted name.
@@ -224,6 +224,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Save");
   await page.getByText("Map saved.").waitFor();
   await check("map");
+  await click("Shows");
   await click("New show");
   await fill("Show name", "Sample");
   await click("+ Group");
@@ -243,13 +244,17 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Stop live preview");
   await click("Share show");
   await page.getByText("Shared show saved.").waitFor();
+  await click("Home");
+  await page.locator("#play-choice").selectOption({ label: "Sample" });
   await click("Play");
-  await page.getByText("Playing · Sample").waitFor();
+  await page.locator("[data-now]").getByText("Sample").waitFor();
+  await click("Shows");
   await page.getByRole("searchbox").fill("no match");
-  assert.equal(await page.locator(".show-row[data-playing]").isHidden(), true);
-  assert.equal(await page.locator("#session").getByRole("button", { name: "Stop" }).isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: "Stop" }).count(), 0);
   await click("Clear filters");
-  await page.locator(".show-row[data-playing]").getByRole("button", { name: "Stop" }).click();
+  await click("Home");
+  await click("Stop");
+  await click("Shows");
   await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Sample" }).click();
   await fill("Show name", "Alternate");
   await click("Share show");
@@ -269,12 +274,15 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Save schedule");
   await page.getByText("Schedule saved.").waitFor();
   await check("rotation");
+  assert.equal(await page.getByRole("button", { name: "Play" }).count(), 0);
+  await click("Home");
+  await page.locator("#play-choice").selectOption({label:"Evening"});
   await click("Play");
-  await page.getByText("Evening · Alternate").waitFor();
-  await page.locator("#session").getByRole("button", { name: "Stop" }).click();
-  await click("Shows");
-  await click("Play current");
-  await page.getByText("Evening · Alternate").waitFor();
+  await page.locator("[data-now]").getByText("Alternate").waitFor();
+  await click("Stop");
+  await page.locator("#play-choice").selectOption({label:"Current · Evening"});
+  await click("Play");
+  await page.locator("[data-now]").getByText("Alternate").waitFor();
   await click("Stop");
   // Then identities, geometry, membership and the explicit playback commands survive.
   const { data, ops } = await page.evaluate(() => ({ data: window.data, ops: window.ops }));
@@ -381,10 +389,18 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   assert.deepEqual(await page.evaluate(() => window.ops), ["load", "save", "save"]);
 });
 
+async function reloadWorkspace(page) {
+  const tab = await page.locator("nav [aria-current]").getAttribute("aria-label");
+  await page.getByRole("button", {name:"Setup", exact:true}).click();
+  await page.getByRole("button", {name:"Controllers", exact:true}).click();
+  await page.getByRole("button", {name:"Refresh", exact:true}).click();
+  await page.getByRole("button", {name:tab, exact:true}).click();
+}
+
 async function designer(t, options = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--disable-logging"] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 780 } });
+  const page = await browser.newPage({ viewport: { width: 360, height: 780 }, hasTouch: true });
   page.setDefaultTimeout(4500);
   if (options.clock) await page.clock.install();
   const errors = [];
@@ -473,6 +489,7 @@ async function designer(t, options = {}) {
     if (process.env.STUDIO_SCREENSHOTS)
       await page.screenshot({ path: path.join(process.env.STUDIO_SCREENSHOTS, name + ".png") });
   };
+  await click("Shows");
   await click("Open Demo");
   if (!options.overview) await click("Next group");
   return { page, button, click, fold, capture };
@@ -493,7 +510,7 @@ test("Shows sorts full-width rows and combines search with schedule membership",
     schedules["4".repeat(32)] = { name: "Winter’s End", shows: [key], minutes: 5 };
     schedules["5".repeat(32)] = { name: "Backup", shows: [key], minutes: 5, enabled: false };
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
   const titles = () => page.locator(".show-row:visible strong").allTextContents();
   const search = page.getByRole("searchbox");
   const filter = page.getByRole("combobox", { name: "Filter by schedule" });
@@ -533,7 +550,7 @@ test("Shows sorts full-width rows and combines search with schedule membership",
   assert.equal(await page.evaluate(() => window.commands.every(({ op }) => ["load", "status"].includes(op))), true);
 });
 
-test("Shows keeps IDs and confirmed deletion in the row menu and drafts private", async (t) => {
+test("Shows keeps ID copying and confirmed deletion in the row menu and drafts private", async (t) => {
   // Given a shared show and a draft on a small phone.
   const { page, click, button } = await designer(t);
   await click("Save draft");
@@ -547,7 +564,8 @@ test("Shows keeps IDs and confirmed deletion in the row menu and drafts private"
   await more.press("Enter");
   const options = shared.getByRole("group", { name: "Actions for Demo" });
   await options.waitFor();
-  assert.equal(await options.locator("code").textContent(), "e".repeat(32));
+  assert.equal(await options.locator("code").count(), 0);
+  assert.equal(await button("Copy automation ID").isVisible(), true);
   assert.equal(await options.evaluate((el) => {
     const r = el.getBoundingClientRect();
     return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
@@ -557,7 +575,7 @@ test("Shows keeps IDs and confirmed deletion in the row menu and drafts private"
   await more.click();
   page.once("dialog", (dialog) => dialog.dismiss());
   await click("Delete");
-  assert.equal(await button("Play").isVisible(), true);
+  assert.equal(await shared.getByRole("button", {name:"Preview Demo"}).isVisible(), true);
   // Then only a confirmed delete removes the show, leaving a searchable draft without an ID.
   await more.click();
   page.once("dialog", (dialog) => dialog.accept());
@@ -571,12 +589,32 @@ test("Shows keeps IDs and confirmed deletion in the row menu and drafts private"
   assert.equal(await page.evaluate(() => window.commands.filter(({ op }) => op === "delete").length), 1);
 });
 
+test("Copy automation ID is explicit and unavailable for private drafts", async (t) => {
+  // Given an installation where the browser permits clipboard writes.
+  const { page, click } = await designer(t);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {value: {writeText: async text => { window.copied = text; }}});
+  });
+  await click("Save draft");
+  await click("Cancel");
+  // When using the overflow action on a shared show.
+  const shared = page.getByRole("list", { name: "Shows" });
+  await shared.getByRole("button", {name:"More actions for Demo"}).click();
+  await click("Copy automation ID");
+  // Then the key was copied without exposing it in the list or on a draft.
+  assert.equal(await page.evaluate(() => window.copied), "e".repeat(32));
+  const drafts = page.getByRole("list", {name:"Private drafts"});
+  await drafts.getByRole("button", {name:"More actions for Demo"}).click();
+  assert.equal(await drafts.getByRole("button", {name:"Copy automation ID"}).count(), 0);
+  assert.doesNotMatch(await page.locator("#workspace").innerText(), /e{32}/);
+});
+
 test("Setup fields are shared by profiles, schedules and shows", async (t) => {
   // Given an installation defining an optional boolean.
   const {page,click,capture}=await designer(t);
   await click("Cancel");
   await click("Setup");
-  await click("HA attributes");
+  await click("Custom Attributes");
   await click("Add attribute");
   await page.getByLabel("Attribute name").fill("Sample setting");
   await page.getByLabel("HA key").fill("sample_setting");
@@ -587,7 +625,7 @@ test("Setup fields are shared by profiles, schedules and shows", async (t) => {
   await click("New schedule");
   await page.getByLabel("Schedule name").fill("Sample");
   await page.getByLabel("Default schedule").check();
-  await page.getByText("HA attributes",{exact:true}).click();
+  await page.getByText("Custom Attributes",{exact:true}).click();
   await page.getByLabel("Sample setting").selectOption("true");
   await page.getByRole("combobox",{name:"Playback",exact:true}).selectOption("stages");
   await click("Edit profiles and stages");
@@ -602,7 +640,7 @@ test("Setup fields are shared by profiles, schedules and shows", async (t) => {
   // Then the show can inherit or explicitly override a true value.
   await click("Shows");
   await click("Open Demo");
-  await page.getByText("HA attributes",{exact:true}).click();
+  await page.getByText("Custom Attributes",{exact:true}).click();
   assert.equal(await page.getByLabel("Sample setting").inputValue(),"");
   await page.getByLabel("Sample setting").selectOption("false");
   assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
@@ -616,8 +654,12 @@ test("Everyday manages stages across profiles without changing existing assignme
     const demo = Object.values(window.workspace.shows)[0];
     window.workspace.shows["1".repeat(32)] = { ...demo, name:"Wave", allow_brightness:true, allow_speed:true };
   });
-  await click("Refresh");
-  await click("Everyday");
+  await reloadWorkspace(page);
+  await click("Schedules");
+  await click("New schedule");
+  await page.getByLabel("Schedule name").fill("Fallback");
+  await page.getByRole("combobox",{name:"Playback",exact:true}).selectOption("stages");
+  await click("Edit profiles and stages");
   await click("Add profile");
   await click("Add profile");
   await page.getByRole("combobox", {name:"Default", exact:true}).selectOption({label:"Wave"});
@@ -639,33 +681,37 @@ test("Everyday manages stages across profiles without changing existing assignme
   await click("Done");
   await page.getByLabel("Welcome speed").fill("80");
   await page.getByLabel("Welcome brightness").fill("90");
-  await click("Save");
-  await page.getByText("Everyday saved.").waitFor();
   await capture("stage-profile");
+  await click("Back to schedule");
+  await click("Save schedule");
+  await click("Open");
+  await click("Edit profiles and stages");
+  await page.getByLabel("Edit profile").selectOption("1");
   // Then the original ID and individual levels survived. The new stage plays by ID.
-  const settings = await page.evaluate(() => window.workspace.everyday);
+  const settings = await page.evaluate(() => Object.values(window.workspace.schedules)[0].lighting);
   const first = settings.stages[0].id;
   assert.deepEqual(settings.stages, [{id:first,name:"Welcome"},{id:"default",name:'Dim & "quiet"'}]);
   assert.deepEqual(settings.profiles[0].stages, { default:{show:"e".repeat(32)}, [first]:{show:"e".repeat(32)} });
   assert.deepEqual(settings.profiles[1].stages.default, {show:"1".repeat(32), speed:0, brightness_pct:25});
   assert.deepEqual(settings.profiles[1].stages[first], {show:"1".repeat(32), speed:80, brightness_pct:90});
   assert.equal(await page.getByLabel('Dim & "quiet" speed').inputValue(), "0");
-  await click("Edit stages");
-  await click("Add stage");
-  await click("Reset");
-  assert.equal(await page.locator(".stage-play").count(), 2);
+  assert.equal(await page.locator(".stage-play").count(), 0);
   await page.getByRole("combobox", {name:'Dim & "quiet"', exact:true}).selectOption({label:"No change"});
-  assert.equal(await page.locator(".stage-play").count(), 1);
+  assert.equal(await page.getByLabel('Dim & "quiet" speed').count(), 0);
   await click("Edit stages");
   await button("Move up").last().click();
-  await click("Save");
+  await click("Back to schedule");
   await page.getByText("Choose a starting show for this profile.").waitFor();
   await click("Edit stages");
   await button("Move up").last().click();
-  await click("Save");
-  await page.getByText("Everyday saved.").waitFor();
-  assert.deepEqual(await page.evaluate(() => window.workspace.everyday.profiles[1].stages.default), {hold:true});
-  await click("Play Welcome");
+  await click("Back to schedule");
+  await click("Save schedule");
+  assert.deepEqual(await page.evaluate(() => Object.values(window.workspace.schedules)[0].lighting.profiles[1].stages.default), {hold:true});
+  await click("Home");
+  await page.locator("#play-choice").selectOption({label:"Fallback"});
+  await page.getByLabel("Profile", {exact:true}).selectOption("1");
+  assert.deepEqual(await page.locator('[aria-label="Stage"] option').allTextContents(), ["Welcome"]);
+  await click("Play");
   const commands = await page.evaluate(() => window.commands.filter(m => !["status", "load", "save"].includes(m.op)));
   assert.deepEqual(commands.map(m => m.op), ["play_everyday"]);
   assert.equal(commands[0].stage, first);
@@ -683,8 +729,15 @@ test("Everyday edits RC8 stages on a phone and manual Play hands off the current
       {id:"late",name:"Late evening"}, {id:"overnight",name:"Overnight"},
     ];
   });
-  await click("Refresh");
-  await click("Everyday");
+  await page.evaluate(() => {
+    const key = "0".repeat(32);
+    window.workspace.schedules[key] = {name:"Everyday",default:true,lighting:window.workspace.everyday, shows:[]};
+    window.workspace.selection = {current:null,default:key,eligible:[key]};
+  });
+  await reloadWorkspace(page);
+  await click("Schedules");
+  await click("Open");
+  await click("Edit profiles and stages");
   await click("Add profile");
   await page.getByLabel("Profile name").fill("Evening");
   const select = (name) => page.getByRole("combobox", { name, exact: true });
@@ -697,12 +750,12 @@ test("Everyday edits RC8 stages on a phone and manual Play hands off the current
   await page.getByLabel("Twilight brightness").fill("30");
   await page.getByLabel("Twilight brightness").fill("");
   await select("On activation").selectOption("random");
-  assert.equal(await button("Play Dusk").isDisabled(), true);
-  await click("Save");
-  await page.getByText("Everyday saved.").waitFor();
+  assert.equal(await button("Play Dusk").count(), 0);
   await capture("everyday");
+  await click("Back to schedule");
+  await click("Save schedule");
   // Then editing is silent and the stage can be played explicitly after saving.
-  const config = await page.evaluate(() => window.workspace.everyday);
+  const config = await page.evaluate(() => Object.values(window.workspace.schedules)[0].lighting);
   assert.equal(config.mode, "random");
   assert.equal(config.profiles[0].stages.dusk.brightness_pct, 60);
   assert.equal(config.profiles[0].stages.twilight.brightness_pct, undefined);
@@ -711,14 +764,17 @@ test("Everyday edits RC8 stages on a phone and manual Play hands off the current
     await page.setViewportSize({width, height: 720});
     assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el => el.scrollWidth <= el.clientWidth), true);
   }
-  await click("Play Dusk");
-  await click("Shows");
+  await click("Home");
+  await page.locator("#play-choice").selectOption({label:"Everyday"});
+  await select("Profile").selectOption("0");
+  await click("Play");
   await click("Turn on lighting");
   await page.evaluate(() => {
     window.workspace.session = { kind: "schedule", name: "Mix", show_name: "Demo", token:"9".repeat(32) };
   });
-  await click("Refresh");
-  await page.locator(".show-row").first().getByRole("button", {name: "Play"}).click();
+  await reloadWorkspace(page);
+  await page.locator("#play-choice").selectOption({label:"Demo"});
+  await click("Play");
   await click("Turn off lighting");
   const playback = await page.evaluate(() => window.commands.filter(m => !["status", "load", "save"].includes(m.op)));
   assert.deepEqual(playback.map(m => m.op), ["play_everyday", "light_on", "play", "light_off"]);
@@ -823,7 +879,7 @@ test("Setup shows the footprint, the selected wall and only unassigned bulb rang
       { ...base, name: "Lead", start: 37, end: 38, skip: [], hidden: true },
     ] };
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
   await click("Setup");
   const host = page.locator("gemstone-roofline-studio");
   const region = page.locator(".setup-top");
@@ -894,7 +950,7 @@ test("Units change the displayed offsets and lowest bulb without rescaling an ex
   await click("Save");
   await page.getByText("Map saved.").waitFor();
   assert.deepEqual(await saved(), { ...original, measure: { unit: "ft", spacing: 8 } });
-  await click("Refresh");
+  await reloadWorkspace(page);
   assert.equal(await field("Lowest bulb").inputValue(), "0.67");
   // When setting a measured position and a downhill slope from its lower end.
   await select("Side").selectOption("Front");
@@ -934,13 +990,119 @@ async function zoneDesigner(t, native = {}) {
       { ...run, name: "Return", start: 10, end: 8, y: 4 },
     ];
   }, native);
-  await click("Refresh");
+  await reloadWorkspace(page);
   await click("Setup");
   await click("Show Zones");
   const field = (name) => page.getByLabel(name, { exact: true });
   const picker = page.getByRole("combobox", { name: "Show Zone", exact: true });
   return { ...ui, field, picker, status: page.locator(".zone-status") };
 }
+
+test("Home separates manual playback, schedule priority and safe show previews", async (t) => {
+  // Given an eligible annual season, an undated fallback and a shared show.
+  const { page, click, button, capture } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const data = window.workspace;
+    const key = "e".repeat(32), first = "1".repeat(32), second = "2".repeat(32);
+    const preset = { shows: [key], minutes: 10, order: "random" };
+    data.schedules[first] = { ...preset, name: "Annual", annual: true, start: "2024-01-01", end: "2024-12-30" };
+    data.schedules[second] = { ...preset, name: "Regular", default: true };
+    data.selection = { current: first, default: second, eligible: [first, second] };
+    data.session = { kind:"schedule", schedule_id:first, name:"Annual", show_name:"Demo", token:"a".repeat(32) };
+  });
+  await reloadWorkspace(page);
+  // When an operator inspects a show during playback, preview remains local.
+  assert.equal(await page.locator(".power, [data-action=play], [data-action=stop], footer:visible").count(), 0);
+  await click("Preview Demo");
+  assert.equal(await page.locator("#preview canvas").count(), 1);
+  assert.equal(await button("Preview live").isDisabled(), true);
+  assert.equal(await page.locator("[data-action=stop]").count(), 0);
+  await click("Back to shows");
+  await click("Schedules");
+  assert.deepEqual(await page.locator(".tile h3").allTextContents(), ["Regular", "Annual"]);
+  assert.equal(await page.locator(".tile").first().locator(".badge").innerText(), "Default");
+  assert.equal(await page.locator(".power, [data-action=play], [data-action=stop], code").count(), 0);
+  await capture("schedules-mobile");
+  // Then only Home offers playback, and small screens fit without horizontal scrolling.
+  await click("Home");
+  assert.equal(await page.locator("[data-now] h2").innerText(), "Demo");
+  assert.equal(await page.locator(".calendar strong").first().innerText(), "Annual");
+  assert.equal(await page.locator("#play-choice").inputValue(), "current/" + "1".repeat(32));
+  assert.equal(await button("Stop").isEnabled(), true);
+  assert.equal(await button("Turn off lighting").isEnabled(), true);
+  for (const width of [320, 390, 1050]) {
+    await page.setViewportSize({ width, height: 850 });
+    assert.ok(await page.locator("gemstone-roofline-studio").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await capture("home-" + width);
+  }
+  assert.deepEqual(await page.evaluate(() => window.commands.map(m => m.op)), ["load","load"]);
+});
+
+test("touch navigation leaves the native dropdown closed on all three pickers", async (t) => {
+  // Given a mapped phone and two full-section zone suggestions.
+  const { page, click, button, picker, capture } = await zoneDesigner(t, {
+    first: { name: "First", bulbs: [1,2,4,5] }, second: { name: "Second", bulbs: [10,9,8] },
+  });
+  await page.setViewportSize({width: 360, height: 545});
+  await click("Add all suggestions");
+  const checkArrows = async (name, control) => {
+    const initial = await control.inputValue();
+    for (const prefix of ["Next", "Previous"]) {
+      const arrow = button(prefix + " " + name);
+      await arrow.tap();
+      assert.ok(await arrow.evaluate(el => el.getRootNode().activeElement === el));
+      assert.equal(await control.evaluate(el => el.matches(":focus")), false);
+      assert.equal((await control.inputValue()) === initial, prefix === "Previous");
+    }
+  };
+  // When tapping the arrows in either map view, the name and count update in place.
+  await checkArrows("Show Zone", picker);
+  assert.ok(await page.getByLabel("Bulb ranges").isHidden());
+  assert.equal(await page.locator("[data-zone-count]").innerText(), "4 bulbs");
+  await click("Track Sections");
+  await checkArrows("section", page.locator("#run-scope"));
+  const host = page.locator("gemstone-roofline-studio");
+  await host.evaluate(el => el.scrollTop = el.scrollHeight);
+  assert.ok((await page.locator(".setup-top").boundingBox()).y < 0);
+  assert.equal(await button("New show").count(), 0);
+  await click("Save");
+  await click("Shows");
+  // Then the designer keeps its sticky preview and one tap advances a group.
+  await click("Open Demo");
+  await checkArrows("group", page.locator("#show-scope"));
+  await click("Cancel");
+  await click("Preview Demo");
+  await capture("preview-only");
+  assert.equal(await page.locator("#preview canvas").count(), 1);
+  assert.equal(await button("Share show").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.commands.map(m => m.op)), ["load","load","save"]);
+});
+
+test("Home calculates upcoming annual dates in the HA time zone and ignores disabled starts", async (t) => {
+  // Given a regular year before a leap day, in a time zone one day behind UTC.
+  const { page, click } = await designer(t, {clock:true});
+  await page.clock.setFixedTime(new Date("2027-01-01T01:00:00Z"));
+  await click("Cancel");
+  await page.evaluate(() => {
+    const panel = document.querySelector("gemstone-roofline-studio");
+    panel.hass = {...panel._hass, config:{time_zone:"America/Los_Angeles"}};
+    const data = window.workspace;
+    const preset = {shows:[], annual:true, start:"2024-02-29", end:"2024-03-01"};
+    data.schedules = {
+      a:{...preset, name:"Leap day"}, b:{...preset, name:"Today",start:"2024-01-01"},
+      c:{...preset, name:"Disabled",enabled:false,start:"2024-01-02"},
+    };
+  });
+  // When Home opens it uses the next local date, even if UTC is already a day ahead.
+  await reloadWorkspace(page);
+  await click("Home");
+  assert.match(await page.locator(".calendar").innerText(), /2027-01-01/);
+  // Then the next leap day is selected once the other annual schedule is disabled.
+  await page.evaluate(() => {window.workspace.schedules.b.enabled=false});
+  await reloadWorkspace(page);
+  assert.match(await page.locator(".calendar").innerText(), /2028-02-29/);
+});
 
 test("Show Zones suggest whole and partial runs without importing or writing automatically", async (t) => {
   // Given app selections spanning a skipped bulb, a reversed run and an unmapped address.
@@ -957,15 +1119,15 @@ test("Show Zones suggest whole and partial runs without importing or writing aut
   await capture("zones-suggest");
   // When adopting the suggested zones and renaming one, Studio retains both native IDs.
   await click("Add all suggestions");
-  assert.equal(await field("Zone bulbs").inputValue(), "1–2, 4–5, 10–8");
+  assert.equal(await field("Bulb ranges").inputValue(), "1–2, 4–5, 10–8");
   assert.ok(await field("Porch").isChecked());
   assert.ok(await field("Return").isChecked());
   await field("Show Zone name").fill("Entry lights");
   assert.match(await status.innerText(), /Linked.*Gemstone · Trim/s);
   await picker.selectOption({ label: "Trim 2" });
-  assert.equal(await field("Zone bulbs").inputValue(), "2, 8, 12");
+  assert.equal(await field("Bulb ranges").inputValue(), "2, 8, 12");
   assert.ok(await field("Porch").evaluate((el) => el.indeterminate));
-  assert.match(await page.locator("[data-zone-count]").innerText(), /1 unmapped/);
+  assert.equal(await page.locator("[data-zone-count]").innerText(), "3 bulbs");
   assert.equal(await suggestions.count(), 0);
   await page.locator("[data-zone-count]").evaluate((el) => el.scrollIntoView({ block: "start" }));
   await capture("zones-partial");
@@ -982,7 +1144,7 @@ test("Show Zones suggest whole and partial runs without importing or writing aut
   await click("Previous Show Zone");
   assert.equal(await field("Show Zone name").inputValue(), "Entry lights");
   await page.evaluate(() => { delete window.workspace.controllers["a".repeat(32)].native.extra; });
-  await click("Check again");
+  await click("Refresh Gemstone zones");
   await click("Needs attention · Review Trim 2");
   assert.equal(await picker.inputValue(), "1");
   assert.match(await status.innerText(), /disappeared/);
@@ -997,7 +1159,8 @@ test("Show Zones suggest whole and partial runs without importing or writing aut
 test("Show Zones guide setup, match a different name and preserve native order in the designer", async (t) => {
   // Given an app with no zones and a two-section selection.
   const { page, click, field, picker, status, capture, fold } = await zoneDesigner(t);
-  await click("+ Show Zone");
+  await click("Add Show Zone");
+  await page.locator("[data-zone-editor] summary").click();
   await field("Show Zone name").fill("Entrance");
   const canvas = page.locator("#workspace canvas");
   const empty = await canvas.evaluate((el) => el.toDataURL());
@@ -1014,9 +1177,10 @@ test("Show Zones guide setup, match a different name and preserve native order i
       match: { name: "Vendor label", bulbs: [8, 9, 10, 1, 2, 4, 5] },
     };
   });
-  await click("Check again");
+  await click("Refresh Gemstone zones");
   assert.match(await status.innerText(), /Linked.*Vendor label/s);
   await click("Save");
+  await click("Shows");
   await click("New show");
   await field("Show name").fill("Summer");
   await click("+ Group");
@@ -1059,15 +1223,16 @@ test("Show Zones flag drift, preserve edits on failure and require an explicit r
     };
   });
   // When a check fails, then succeeds, the editor preserves unsaved work and flags the old link.
-  await click("Check again");
+  await click("Refresh Gemstone zones");
   await page.getByText("App offline").waitFor();
   assert.match(await status.innerText(), /Original/);
   await page.evaluate(() => { window.offline = false; });
-  await click("Check again");
+  await click("Refresh Gemstone zones");
   assert.match(await status.innerText(), /Needs attention/);
   assert.equal(await field("Show Zone name").inputValue(), "Private name");
-  await field("Zone bulbs").fill("");
-  await field("Zone bulbs").fill("2, 1");
+  await page.locator("[data-zone-editor] summary").click();
+  await field("Bulb ranges").fill("");
+  await field("Bulb ranges").fill("2, 1");
   assert.match(await status.innerText(), /Needs attention/);
   await click("Link Replacement · 2–1");
   await click("Save");
@@ -1086,15 +1251,18 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   const { page, click, field, picker, fold } = await zoneDesigner(t, {
     edge: { name: "Side", bulbs: [2] },
   });
-  await click("+ Show Zone");
+  await click("Add Show Zone");
+  await page.locator("[data-zone-editor] summary").click();
   await field("Show Zone name").fill("Steps");
-  await field("Zone bulbs").fill("2");
+  await field("Bulb ranges").fill("2");
   assert.equal(await page.locator(".zone-list").count(), 0);
-  await field("Zone bulbs").fill("1,4");
+  await field("Bulb ranges").fill("1,4");
   assert.equal(await page.locator(".zone-list").count(), 1);
-  await click("+ Show Zone");
-  await field("Zone bulbs").fill("4,8");
+  await click("Add Show Zone");
+  await page.locator("[data-zone-editor] summary").click();
+  await field("Bulb ranges").fill("4,8");
   await click("Save");
+  await click("Shows");
   await click("New show");
   await field("Show name").fill("Evening");
   await click("+ Group");
@@ -1128,8 +1296,9 @@ test("Show Zones need an explicit choice between two matching app zones", async 
     forward: { name: "Left <right>", bulbs: [1, 2] },
     back: { name: "Reverse", bulbs: [2, 1] },
   });
-  await click("+ Show Zone");
-  await field("Zone bulbs").fill("1-2");
+  await click("Add Show Zone");
+  await page.locator("[data-zone-editor] summary").click();
+  await field("Bulb ranges").fill("1-2");
   assert.match(await status.innerText(), /Needs attention/);
   assert.match(await status.innerText(), /Link Left <right>/);
   // When choosing the reverse order, then saving the map.
@@ -1173,7 +1342,7 @@ test("Joined sections follow the slope and heading of an earlier end after savin
   assert.ok(Math.abs(first.x - 9.5 * Math.cos(Math.PI / 6)) < 1e-9);
   assert.equal(first.y, 0.5);
   assert.ok(Math.abs(first.height - 6.75) < 1e-9);
-  await click("Refresh");
+  await reloadWorkspace(page);
   await field("Slope (°)").fill("60");
   await select("Direction").selectOption({ label: "Left" });
   await click("Save");
@@ -1244,6 +1413,7 @@ test("group creation opens membership, and blank names fall back to numbered lab
   const { page, click, button } = await designer(t, { overview: true });
   await page.setViewportSize({ width: 320, height: 700 });
   await click("Cancel");
+  await click("Shows");
   await click("New show");
   const picker = page.getByRole("combobox", { name: "Show or group" });
   assert.equal(await button("Next group").isDisabled(), true);
@@ -1282,6 +1452,7 @@ test("a static group can copy a zone and return to Full show for a missing name"
   // Given a new show with an unnamed group on a controller with native zones.
   const { page, click } = await designer(t, { overview: true });
   await click("Cancel");
+  await click("Shows");
   await click("New show");
   await click("+ Group");
   await page.getByRole("combobox", { name: "Controller", exact: true }).selectOption({ label: "Second" });
@@ -1401,7 +1572,7 @@ test("custom settings follow their effect and decimal brightness keeps precision
   const { page, click, fold } = await designer(t);
   await click("Cancel");
   await page.evaluate(() => window.workspace.effects.push("fireworks", "tremor"));
-  await click("Refresh");
+  await reloadWorkspace(page);
   await click("Open Demo");
   await page.getByLabel("Master brightness").fill("45.9");
   await click("Previous group");
@@ -1826,6 +1997,7 @@ test("switching HA accounts clears unsaved mapping work", async (t) => {
     window.panel.hass = window.ha;
   });
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
+  await click("Shows");
   await page.getByText("No shows here yet").waitFor();
   // When the first admin starts a map and switches accounts before saving.
   await click("Setup");
@@ -1837,7 +2009,7 @@ test("switching HA accounts clears unsaved mapping work", async (t) => {
   await page.evaluate(() => {
     window.panel.hass = { ...window.ha, user: { id: "second" } };
   });
-  await page.getByRole("heading", { name: "Shows", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Turn on lighting" }).waitFor();
   // Then the second admin sees an empty map and neither session issued a write.
   await click("Setup");
   await page.getByRole("button", { name: "8 not mapped" }).waitFor();
@@ -1874,12 +2046,14 @@ test("Setup reserves hidden ranges across zones, static bulbs and output pattern
   // When the user saves the map and attempts to light hidden labels through different controls.
   await click("Show Zones");
   assert.doesNotMatch(await page.locator(".zone-list").innerText(), /Cable|Excluded/);
-  await click("+ Show Zone");
+  await click("Add Show Zone");
+  await page.locator("[data-zone-editor] summary").click();
   assert.equal(await field("Behind trim").count(), 0);
-  await field("Zone bulbs").fill("7");
-  assert.match(await field("Zone bulbs").evaluate((el) => el.validationMessage), /hidden/);
-  await field("Zone bulbs").fill("1, 2");
+  await field("Bulb ranges").fill("7");
+  assert.match(await field("Bulb ranges").evaluate((el) => el.validationMessage), /hidden/);
+  await field("Bulb ranges").fill("1, 2");
   await click("Save");
+  await click("Shows");
   await click("New show");
   await field("Show name").fill("Sample");
   await click("+ Group");
@@ -1959,7 +2133,7 @@ test("Setup preserves manual coordinates, Show Zones and a custom corner after s
   await field("Last bulb").fill("7");
   await click("Done");
   await click("Save");
-  await click("Refresh");
+  await reloadWorkspace(page);
   // Then the original measured coordinates and private link are still present.
   const map = await page.evaluate(() => Object.values(window.workspace.maps)[0]);
   assert.deepEqual(map.show_zones, [{ name: "Entry", bulbs: [1, 2, 4, 5], zone: "native" }]);
@@ -1984,7 +2158,7 @@ test("the Help tab preserves unsaved work and keeps Stop available", async (t) =
   await page.setViewportSize({ width: 320, height: 720 });
   const nav = page.locator("nav button");
   assert.deepEqual(await nav.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))),
-    ["Shows", "Everyday", "Schedules", "Setup", "Help"]);
+    ["Home", "Shows", "Schedules", "Setup", "Help"]);
   const name = page.getByLabel("Group name", { exact: true });
   await name.fill("Unsaved");
   await click("Preview live");
@@ -2062,7 +2236,8 @@ async function linkedDesigner(t) {
       { name: "Edge", bulbs: [1, 2, 3, 4, 5], zone: "edge" }, { name: "End", bulbs: [6, 7, 8], zone: "end" },
     ];
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
+  await click("Shows");
   await click("New show");
   await page.getByLabel("Show name").fill("Two sides");
   await click("+ Group");
@@ -2104,7 +2279,7 @@ test("RGBW favourites persist separately and percentage displays preserve old ra
     show.groups[0].level = 44;
     show.groups[0].bulb_levels = { "3": 87 };
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
   await click("Open Demo");
   assert.equal(await page.getByLabel("Master brightness").inputValue(), "71");
   await click("Next group");
@@ -2184,7 +2359,7 @@ test("the numbered picker pages through large controllers and guards reserved ad
     show.groups[0].bulbs = [3, 2, 1];
     show.groups.push({ ...show.groups[0], name: "Taken", bulbs: [9] });
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
   await click("Open Demo");
   await click("Next group");
   await click("Edit individual bulbs");
@@ -2227,7 +2402,7 @@ test("duplicate shared shows and private drafts under independent keys without c
     library.schedules["d".repeat(32)] = { name: "Example", shows: [key], minutes: 10 };
     return structuredClone(library);
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
   await click("More actions for Demo");
   await click("Duplicate show");
   assert.equal(await page.getByLabel("Show name").inputValue(), "Demo (copy)");
@@ -2297,7 +2472,8 @@ test("five static selections stay intact when the controller cannot animate all 
     window.workspace.maps[key].show_zones = zones;
     window.workspace.controllers[key].native = Object.fromEntries(zones.map((zone) => [zone.name, zone]));
   });
-  await click("Refresh");
+  await reloadWorkspace(page);
+  await click("Shows");
   await click("New show");
   await page.getByLabel("Show name").fill("Five strips");
   await click("+ Group");
