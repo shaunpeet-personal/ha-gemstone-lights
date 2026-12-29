@@ -211,7 +211,26 @@ SHOW = vol.Schema(
         "brightness": LEVEL,
         "allow_brightness": bool,
         "allow_speed": bool,
+        vol.Optional("allow_direct"): bool,
         "groups": vol.All([GROUP], vol.Length(max=128), check_groups),
+    },
+    required=True,
+)
+
+
+STAGES = ("dusk", "twilight", "late", "overnight")
+STAGE = vol.Schema(
+    {"show": KEY, vol.Optional("brightness_pct"): integer(1, 100)}, required=True
+)
+PROFILE = vol.Schema(
+    {"name": NAME, "stages": vol.Schema(dict.fromkeys(STAGES, STAGE), required=True)},
+    required=True,
+)
+EVERYDAY = vol.Schema(
+    {
+        "mode": vol.In(("fixed", "random", "ordered")),
+        "selected": integer(0, 63),
+        "profiles": vol.All([PROFILE], vol.Length(max=64)),
     },
     required=True,
 )

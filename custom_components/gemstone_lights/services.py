@@ -12,7 +12,7 @@ from homeassistant.helpers import service
 from .catalog import checked_content
 from .const import DOMAIN
 from .studio_library import descriptions, targets
-from .studio_model import KEY, LEVEL, integer
+from .studio_model import KEY, LEVEL, STAGES, integer
 from .studio_player import PLAYER
 
 _KIND = vol.In(["pattern", "design", "zone"])
@@ -35,17 +35,7 @@ def register_services(hass):
         kind = "show" if item == "show" else "schedule"
         player = hass.data[PLAYER]
         async with player.lock:
-            if item == "current_schedule":
-                selection = player.selection()
-                key = selection["current"]
-                if not key:
-                    if selection["candidates"]:
-                        raise HomeAssistantError(
-                            "Multiple schedules match today. Choose a schedule by ID."
-                        )
-                    raise HomeAssistantError("No schedule matches today.")
-            else:
-                key = call.data[f"{kind}_id"]
+            routed = item in ("current_schedule", "everyday")
             resolved = targets(hass)
             if action == "start":
                 options = {
@@ -53,12 +43,32 @@ def register_services(hass):
                     for k in ("brightness_pct", "speed")
                     if k in call.data
                 }
-                await player.play_saved(kind, key, options, resolved)
+                if routed:
+                    await player.turn_on(
+                        resolved,
+                        everyday=item == "everyday",
+                        stage=call.data.get("stage", STAGES[0]),
+                        options=options,
+                    )
+                    return
+                await player.play_saved(
+                    kind, call.data[f"{kind}_id"], options, resolved
+                )
                 return
             session = player.session
             if not session:
                 return
-            if session["kind"] != kind or session["key"] != key:
+            if item == "current_schedule":
+                owned = session.get("automatic")
+            elif item == "everyday":
+                owned = session.get("everyday")
+            else:
+                owned = (
+                    session["kind"] == kind
+                    and session["key"] == call.data[f"{kind}_id"]
+                    and not session.get("everyday")
+                )
+            if not owned or session["user"] is not None:
                 raise HomeAssistantError(
                     "This action does not own the active Studio session."
                 )
@@ -68,8 +78,22 @@ def register_services(hass):
                     "Restore pending. Studio will retry when the controllers respond."
                 )
 
-    for kind in ("show", "schedule", "current_schedule"):
-        fields = {} if kind == "current_schedule" else {vol.Required(f"{kind}_id"): KEY}
+    async def set_stage(call):
+        player = hass.data[PLAYER]
+        async with player.lock:
+            await player.set_stage(call.data["stage"], targets(hass))
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        "set_stage",
+        set_stage,
+        vol.Schema({vol.Required("stage"): vol.In(STAGES)}),
+    )
+
+    for kind in ("show", "schedule", "current_schedule", "everyday"):
+        routed = kind in ("current_schedule", "everyday")
+        fields = {} if routed else {vol.Required(f"{kind}_id"): KEY}
         service.async_register_admin_service(
             hass, DOMAIN, f"stop_{kind}", run_studio, vol.Schema(fields)
         )
@@ -81,6 +105,7 @@ def register_services(hass):
             vol.Schema(
                 {
                     **fields,
+                    **({vol.Optional("stage"): vol.In(STAGES)} if routed else {}),
                     vol.Optional("brightness_pct"): integer(0, 100),
                     vol.Optional("speed"): LEVEL,
                 }

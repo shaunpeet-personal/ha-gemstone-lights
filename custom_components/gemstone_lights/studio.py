@@ -13,7 +13,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 from .studio_library import DOCUMENTS, check_visibility, descriptions, targets
-from .studio_model import EFFECTS, KEY, compile_show, identification, integer
+from .studio_model import EFFECTS, KEY, STAGES, compile_show, identification, integer
 from .studio_player import PLAYER
 
 PANEL = "gemstone-roofline-studio"
@@ -102,6 +102,9 @@ def websocket_controllers(hass, connection, msg):
                 "delete",
                 "play",
                 "play_current",
+                "play_everyday",
+                "light_on",
+                "light_off",
                 "identify",
                 "preview",
                 "extend",
@@ -113,6 +116,8 @@ def websocket_controllers(hass, connection, msg):
         vol.Optional("key"): KEY,
         vol.Optional("revision"): integer(0, 2**53 - 1),
         vol.Optional("token"): KEY,
+        vol.Optional("stage"): vol.In(STAGES),
+        vol.Optional("profile"): integer(0, 63),
         vol.Optional("confirm_manual"): bool,
         vol.Optional("value"): dict,
     }
@@ -155,8 +160,25 @@ async def websocket_workspace(hass, connection, msg):
         try:
             if op in ("save", "delete"):
                 await player.library.change(user, msg, devices, player.session)
-                if msg["section"] == "schedules":
+                if msg["section"] in ("schedules", "everyday"):
                     player.changed()
+            elif op == "light_off":
+                player.verify_token(msg["token"])
+                await player.turn_off(resolved)
+            elif op in ("play_everyday", "light_on"):
+                if msg["revision"] != player.library.data["revision"]:
+                    raise HomeAssistantError("Refresh the library before playing.")
+                if op == "play_everyday":
+                    await player.turn_on(
+                        resolved,
+                        everyday=True,
+                        stage=msg["stage"],
+                        user=user,
+                        profile=msg["profile"],
+                        takeover=msg.get("token"),
+                    )
+                else:
+                    await player.turn_on(resolved)
             elif op in ("play", "play_current"):
                 if msg["revision"] != player.library.data["revision"]:
                     raise HomeAssistantError(
@@ -174,6 +196,7 @@ async def websocket_workspace(hass, connection, msg):
                     resolved,
                     user=user,
                     manual=op == "play" and msg.get("confirm_manual", False),
+                    takeover=msg.get("token"),
                 )
             elif op in ("preview", "identify"):
                 builder = compile_show if op == "preview" else identification

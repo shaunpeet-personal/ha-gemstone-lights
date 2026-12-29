@@ -19,7 +19,13 @@ from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback
 from .storage import GemstoneStore
 from .studio_library import StudioLibrary, descriptions, plan, targets
-from .studio_model import eligible, identification, schedule_selection, selections
+from .studio_model import (
+    STAGES,
+    eligible,
+    identification,
+    schedule_selection,
+    selections,
+)
 
 _LOGGER = logging.getLogger(__name__)
 PREVIEW_SECONDS = {"identify": 90, "preview": 900}
@@ -83,6 +89,10 @@ class StudioPlayer:
         self.hass = hass
         self.lock = asyncio.Lock()
         self.library = StudioLibrary(hass)
+        self.sequence = GemstoneStore(
+            hass, 1, f"{DOMAIN}.studio_sequence", private=True, atomic_writes=True
+        )
+        self.switch_platforms = {}
         self.journal = GemstoneStore(
             hass, 1, f"{DOMAIN}.studio_session", private=True, atomic_writes=True
         )
@@ -121,6 +131,8 @@ class StudioPlayer:
             return None
         return {
             "kind": session["kind"],
+            "manual": session["user"] is not None,
+            "everyday": session.get("everyday"),
             "key": session.get("key"),
             "name": session.get("name"),
             "show_name": session.get("show_name"),
@@ -255,6 +267,9 @@ class StudioPlayer:
         schedule = session["kind"] == "schedule"
         return {
             "state": "restoring" if session["restoring"] else session["kind"],
+            "manual": session["user"] is not None,
+            "stage": (session.get("everyday") or {}).get("stage"),
+            "profile": (session.get("everyday") or {}).get("name"),
             "show_id": session.get("show_id"),
             "show_name": session.get("show_name"),
             "schedule_id": session.get("key") if schedule else None,
@@ -292,10 +307,14 @@ class StudioPlayer:
                 "brightness": show["brightness"],
                 "allow_brightness": show["allow_brightness"],
                 "allow_speed": show["allow_speed"],
+                "allow_direct": show.get("allow_direct", True),
                 "groups": groups,
             }
         return {
             "shows": shows,
+            "everyday": deepcopy(
+                data.get("everyday", {"mode": "fixed", "profiles": [], "selected": 0})
+            ),
             "schedules": {
                 key: {
                     "name": item["name"],
@@ -315,11 +334,160 @@ class StudioPlayer:
             "playback": self.playback(),
         }
 
+    async def turn_on(
+        self,
+        resolved,
+        *,
+        everyday=False,
+        stage=STAGES[0],
+        options=None,
+        user=None,
+        takeover=None,
+        profile=None,
+    ):
+        """Select once per activation. A repeated automation cannot seize a manual session."""
+        if self.session and not takeover:
+            if self.session["kind"] in PREVIEW_SECONDS or self.session["restoring"]:
+                raise HomeAssistantError(
+                    "Studio is busy. Finish preview or restoration first."
+                )
+            return
+        selection = self.selection()
+        options = options or {}
+        if not everyday and selection["current"]:
+            await self.play_saved(
+                "schedule",
+                selection["current"],
+                options,
+                resolved,
+                user=user,
+                takeover=takeover,
+                automatic=True,
+            )
+            return
+        settings = self.library.data.get("everyday", {})
+        profiles = settings.get("profiles", [])
+        conflict = not everyday and len(selection["candidates"]) > 1
+        if not profiles:
+            if conflict:
+                raise HomeAssistantError(
+                    "Multiple schedules match. Configure Everyday or choose a schedule."
+                )
+            raise HomeAssistantError("No schedule matches. Configure Everyday first.")
+        ordered = profile is None and settings["mode"] == "ordered"
+        if profile is None:
+            if settings["mode"] == "random":
+                profile = random.randrange(len(profiles))
+            elif ordered:
+                cursor = await self.sequence.async_load() or {}
+                profile = cursor.get("next", 0) % len(profiles)
+            else:
+                profile = settings["selected"]
+        if not 0 <= profile < len(profiles):
+            raise HomeAssistantError("Select an everyday profile.")
+        await self.play_stage(
+            profile,
+            stage,
+            options,
+            resolved,
+            user=user,
+            takeover=takeover,
+            automatic=not everyday,
+        )
+        if conflict:
+            self.notice = "Multiple schedules match. Playing everyday lighting."
+        if ordered:
+            try:
+                await self.sequence.async_save({"next": (profile + 1) % len(profiles)})
+            except OSError:
+                self.notice = "Could not save the next everyday selection."
+
+    async def set_stage(self, stage, resolved):
+        """A phase signal never starts idle lights or interrupts a manual choice."""
+        session = self.session
+        if not session or session["restoring"] or session["user"] is not None:
+            return
+        active = session.get("everyday")
+        if not active or active["stage"] == stage:
+            return
+        await self.play_stage(
+            active["index"],
+            stage,
+            session["options"],
+            resolved,
+            continuing=True,
+            automatic=session.get("automatic", False),
+        )
+
+    async def play_stage(
+        self,
+        index,
+        stage,
+        options,
+        resolved,
+        *,
+        user=None,
+        continuing=False,
+        takeover=None,
+        automatic=False,
+    ):
+        profile = self.library.data["everyday"]["profiles"][index]
+        step = profile["stages"][stage]
+        levels = dict(options)
+        if "brightness_pct" in step:
+            levels["brightness_pct"] = step["brightness_pct"]
+        frame = plan(
+            self.library.data, "show", step["show"], descriptions(resolved), **levels
+        )[0]
+        await self.apply(
+            "show",
+            frame,
+            resolved,
+            key=step["show"],
+            options=options,
+            user=user,
+            continuing=continuing,
+            everyday={"index": index, "name": profile["name"], "stage": stage},
+            takeover=takeover,
+            automatic=automatic,
+        )
+
+    async def turn_off(self, resolved):
+        """Explicit switch Off may end manual lighting, never a preview or a foreign frame."""
+        if not self.session:
+            return
+        if self.session["kind"] in PREVIEW_SECONDS or self.session["restoring"]:
+            raise HomeAssistantError(
+                "Studio is busy. Finish preview or restoration first."
+            )
+        await self.persist({**self.session, "power_off": True, "restoring": True})
+        await self.restore(resolved)
+        if self.session:
+            raise HomeAssistantError(
+                "Shutdown pending. Studio will retry when controllers respond."
+            )
+
     async def play_saved(
-        self, kind, key, options, resolved, *, user=None, advance=False, manual=False
+        self,
+        kind,
+        key,
+        options,
+        resolved,
+        *,
+        user=None,
+        advance=False,
+        manual=False,
+        takeover=None,
+        automatic=False,
     ):
         data = await self.library.load()
         frames = plan(data, kind, key, descriptions(resolved), **options)
+        if (
+            kind == "show"
+            and user is None
+            and not data["shows"][key].get("allow_direct", True)
+        ):
+            raise HomeAssistantError("Direct HA activation is disabled for this show.")
         if (
             kind == "schedule"
             and not advance
@@ -348,6 +516,8 @@ class StudioPlayer:
             remaining=remaining,
             seconds=seconds,
             continuing=advance,
+            takeover=takeover,
+            automatic=self.session.get("automatic", False) if advance else automatic,
         )
 
     async def apply(
@@ -365,19 +535,31 @@ class StudioPlayer:
         seconds=None,
         continuing=False,
         advance_blink=False,
+        everyday=None,
+        takeover=None,
+        automatic=False,
     ):
         """Acquire every snapshot and journal old and new identities before sending."""
         if token is not None:
             self.verify_token(token, user)
+            continuing = True
+        if takeover:
+            self.verify_token(takeover)
+            if (
+                user is None
+                or self.session["kind"] in PREVIEW_SECONDS
+                or self.session["restoring"]
+            ):
+                raise HomeAssistantError("Finish preview or restoration first.")
             continuing = True
         if self.session and not continuing:
             raise HomeAssistantError(
                 "Studio is busy. Stop the active session before starting another."
             )
         if continuing and (
-            self.session["kind"] != kind
+            (self.session["kind"] != kind and not takeover)
             or self.session["restoring"]
-            or commands.keys() != self.session["claims"].keys()
+            or (not takeover and commands.keys() != self.session["claims"].keys())
         ):
             raise HomeAssistantError(
                 "Stop before changing the controllers or playback mode."
@@ -390,7 +572,11 @@ class StudioPlayer:
             due = self.session["due"]
         session = {
             "kind": kind,
-            "token": self.session["token"] if continuing else uuid4().hex,
+            "token": self.session["token"]
+            if continuing and not takeover
+            else uuid4().hex,
+            "everyday": everyday,
+            "automatic": automatic,
             "user": user,
             "key": key,
             "options": options,
@@ -429,7 +615,7 @@ class StudioPlayer:
                 observed[k] = await target.read_for_playback(
                     animated=bool(command["architectural"]["zonePatterns"])
                 )
-                if continuing:
+                if continuing and k in self.session["claims"]:
                     claim = self.session["claims"][k]
                     if not matches_playback(observed[k], claim["sent"]):
                         await self.restore(resolved)
@@ -449,6 +635,24 @@ class StudioPlayer:
                         "sent": command,
                         "counts": target.details["counts"],
                     }
+            if takeover:
+                # Release controllers omitted by the new show. A failed handoff must
+                # retain their old claims for recovery before any new write.
+                for k, claim in self.session["claims"].items():
+                    if k in commands:
+                        continue
+                    if k not in resolved:
+                        raise HomeAssistantError(
+                            "A previous controller is unavailable."
+                        )
+                    target = resolved[k]
+                    async with target.coordinator.studio_lock(target.device):
+                        actual = await target.read()
+                        if matches_playback(actual, claim["sent"]):
+                            await target.coordinator.async_check_studio_layout(
+                                target.device, claim["counts"], animated=False
+                            )
+                            await target.write(actual, claim["original"])
             await self.persist(session)
             try:
                 for k, command in commands.items():
@@ -490,9 +694,14 @@ class StudioPlayer:
                             target.device, claim["counts"], animated=False
                         )
                         # Recheck the exact frame before undoing only the power change.
+                        power_off = session.get("power_off", False)
                         await target.write(
-                            actual, claim["original"], power_only=partial
+                            actual,
+                            {"onState": False} if power_off else claim["original"],
+                            power_only=partial or power_off,
                         )
+                    elif session.get("power_off") and not actual["onState"]:
+                        continue
                     elif not matches_playback(actual, claim["original"]):
                         self.notice = "Playback changed outside Studio. The newer setting was left in place."
             except HomeAssistantError:

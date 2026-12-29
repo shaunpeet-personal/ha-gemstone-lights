@@ -11,10 +11,12 @@ from .coordinator import GemstoneCoordinator
 from .geometry import MAX_PIXELS
 from .storage import GemstoneStore
 from .studio_model import (
+    EVERYDAY,
     FAVOURITE,
     MAP,
     SCHEDULE,
     SHOW,
+    STAGES,
     check_map,
     compile_show,
     hidden_bulbs,
@@ -22,6 +24,7 @@ from .studio_model import (
 )
 
 DOCUMENTS = {
+    "everyday": EVERYDAY,
     "favourites": FAVOURITE,
     "maps": MAP,
     "drafts": SHOW,
@@ -160,6 +163,34 @@ def plan(library, kind, key, devices, **overrides):
     return frames
 
 
+def check_everyday(data, settings, devices, changed_show=None):
+    """Validate all four frames up front, including references and controller sets."""
+    profiles = settings["profiles"]
+    if profiles and settings["selected"] >= len(profiles):
+        raise HomeAssistantError("Select an everyday profile.")
+    if len({p["name"].casefold() for p in profiles}) != len(profiles):
+        raise HomeAssistantError("Use distinct everyday names.")
+    for profile in profiles:
+        stages = [profile["stages"][stage] for stage in STAGES]
+        if changed_show and not any(s["show"] == changed_show for s in stages):
+            continue
+        controllers = None
+        for step in stages:
+            show = data["shows"].get(step["show"])
+            if not show:
+                raise HomeAssistantError("Choose a shared show for each stage.")
+            if "brightness_pct" in step and not show["allow_brightness"]:
+                raise HomeAssistantError(
+                    "Enable brightness overrides or use the saved level."
+                )
+            frame = plan(data, "show", step["show"], devices)[0]
+            if controllers is not None and frame.keys() != controllers:
+                raise HomeAssistantError(
+                    "Use the same controllers across all four stages."
+                )
+            controllers = frame.keys()
+
+
 class StudioLibrary:
     """Call under the shared Studio lock. Commit to disk before exposing changes."""
 
@@ -185,6 +216,9 @@ class StudioLibrary:
                 "revision": self.data["revision"],
                 "shows": self.data["shows"],
                 "schedules": self.data["schedules"],
+                "everyday": self.data.get(
+                    "everyday", {"mode": "fixed", "selected": 0, "profiles": []}
+                ),
                 "favourites": {},
                 **self.data["users"].get(user, {"maps": {}, "drafts": {}}),
             }
@@ -194,7 +228,22 @@ class StudioLibrary:
         if msg["revision"] != self.data["revision"]:
             raise HomeAssistantError("The library changed. Refresh before saving.")
         next_data = deepcopy(self.data)
-        section, key = msg["section"], msg["key"]
+        section = msg["section"]
+        if section == "everyday":
+            if msg["op"] != "save":
+                raise HomeAssistantError(
+                    "Save the everyday settings to change profiles."
+                )
+            if active and active.get("everyday"):
+                raise HomeAssistantError(
+                    "Stop everyday lighting before changing profiles."
+                )
+            settings = EVERYDAY(msg["value"])
+            check_everyday(next_data, settings, devices)
+            next_data["everyday"] = settings
+            await self.commit(next_data)
+            return
+        key = msg["key"]
         if section in ("drafts", "maps", "favourites"):
             private = next_data["users"].setdefault(user, {"maps": {}, "drafts": {}})
             collection = private.setdefault(section, {})
@@ -211,6 +260,12 @@ class StudioLibrary:
                 key in s["shows"] for s in next_data["schedules"].values()
             ):
                 raise HomeAssistantError("Remove this show from schedules first.")
+            if section == "shows" and any(
+                step["show"] == key
+                for profile in next_data.get("everyday", {}).get("profiles", [])
+                for step in profile["stages"].values()
+            ):
+                raise HomeAssistantError("Remove this show from Everyday first.")
             del collection[key]
         else:
             value = DOCUMENTS[section](msg["value"])
@@ -247,11 +302,16 @@ class StudioLibrary:
             collection[key] = value
             if section == "shows":
                 compile_show(value, devices)
+                if "everyday" in next_data:
+                    check_everyday(next_data, next_data["everyday"], devices, key)
                 for schedule_id, schedule in next_data["schedules"].items():
                     if key in schedule["shows"]:
                         plan(next_data, "schedule", schedule_id, devices)
             elif section == "schedules":
                 plan(next_data, "schedule", key, devices)
+        await self.commit(next_data)
+
+    async def commit(self, next_data):
         next_data["revision"] += 1
         try:
             await self.store.async_save(next_data)

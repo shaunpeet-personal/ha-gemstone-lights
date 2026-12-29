@@ -1,10 +1,51 @@
 get_studio:
   name: Get Studio library and playback
   description: Return shared shows, schedule presets, current matches and playback status without controlling the lights.
+set_stage:
+  name: Set lighting stage
+  description: Advance active everyday lighting without disturbing a manual choice, a schedule or idle lights.
+  fields:
+    stage:
+      name: Stage
+      required: true
+      selector: &stage_selector
+        select:
+          options:
+            - dusk
+            - twilight
+            - late
+            - overnight
+start_everyday:
+  name: Start everyday lighting
+  description: Start the configured everyday profile, even if a schedule matches.
+  fields:
+    stage: &starting_stage
+      name: Starting stage
+      selector: *stage_selector
+      default: dusk
+    brightness_pct:
+      name: Brightness
+      description: Used when a stage has no level and the show permits overrides.
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: box
+    speed:
+      name: Speed
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+stop_everyday:
+  name: Stop everyday lighting
+  description: Restore the prior lights if automated everyday lighting is active.
 start_current_schedule:
   name: Start current schedule
-  description: Play the single matching preset for today. A dated match takes priority over undated presets.
+  description: Start the single matching schedule or use everyday lighting when no unique schedule matches.
   fields:
+    stage: *starting_stage
     brightness_pct:
       name: Brightness
       description: Optional master level for shows that allow a brightness override.
@@ -25,7 +66,7 @@ start_current_schedule:
           mode: box
 stop_current_schedule:
   name: Stop current schedule
-  description: Restore playback only if today's matching preset is playing. For a schedule that spans a date change, stop it by ID.
+  description: Restore the automatic session that started, even after midnight. Manual playback is protected.
 start_show:
   name: Start show
   description: Play a shared show until stopped in Studio or Home Assistant.
