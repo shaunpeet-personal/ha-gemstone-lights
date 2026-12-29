@@ -31,7 +31,7 @@ options. Keep a backup from before editing for rollback.
    and positions for each controller. Review **Show Zones**, drafts, shared
    shows, schedules and entity IDs before resuming automations. You can do
    these checks without saving or starting playback.
-4. To try the [show designer](#show-designer), use the copy icon on a show.
+4. To try the [show designer](#show-designer), use **⋮ → Duplicate show** on a show.
    Choose a group and open **Zones & bulbs**. Try **+ Show Zones** or tap a
    static bulb in **Editing**. Cancel to discard the copy. **Save draft**
    keeps it private. Either approach leaves the original show and its
@@ -305,6 +305,12 @@ to replace its bulbs. Save the show to keep the change.
 
 ## Show designer
 
+Search **Shows** by name, group, effect or schedule. Filter by a schedule or
+choose **Unscheduled** for shared shows outside every preset. Private drafts
+appear separately under **All shows**. Tap a row to edit or **Play** to start
+a shared show. **Stop** stays available above the list even when a filter
+hides the playing show.
+
 New shows, drafts and saved shows open on **Full show**. This view shows
 the entire mapped layout in 3D. Set the show name, master brightness and
 permissions for Home Assistant to override brightness or speed here.
@@ -314,7 +320,7 @@ brightness overrides or native zone. The palette and any mirroring start
 over for each selection. The group list summarizes these assignments. Tap a row to edit **Zones & bulbs**, or
 choose **+ Group** to start an empty group.
 
-To make a variation, tap the copy icon on a shared show or private draft.
+To make a variation, open **⋮** and choose **Duplicate show** or **Duplicate draft**.
 This opens an independent copy with the same groups and settings. Saving
 creates a new item. The original and its schedules stay unchanged. To reuse
 a group's appearance, tap its copy icon on **Full show** or **Duplicate
@@ -463,8 +469,8 @@ restoration is pending, check the controller connection and choose **Retry**.
 The drawing returns once the session ends. Studio skips restoration when
 it detects that another writer has changed playback.
 
-Expand **Automation ID** under a shared item to copy its ID into HA's
-action editor. The following actions require admin access.
+Open **⋮** on a shared show or expand **Automation ID** on a schedule to
+copy its ID into HA's action editor. The following actions require admin access.
 
 | Action | Required input | Purpose |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 import { accents, bulbs, draw, hiddenBulbs, numbers, outputs, pack, reflectedRun, rgb } from "./geometry.js";
-import { cameraControls, designerStyles, icon, paintPreview } from "./preview.js";
+import { cameraControls, designerStyles, icon, paintPreview, showThumbnail } from "./preview.js";
 import { bulbRanges, suggestedZones, uniqueZoneName, zoneForGroup, zoneLink, zoneSections } from "./show_zones.js";
 
 import {
@@ -107,8 +107,65 @@ export const styles = `
   .percentage input::-webkit-inner-spin-button {appearance:none}
   .percentage label {position:relative}
   .percentage label::after {content:"%";position:absolute;bottom:13px;right:12px;color:var(--muted);pointer-events:none}
-  .dots {display:flex;align-items:center;gap:5px;margin:4px 0 12px;flex-wrap:wrap}
-  .dots i {width:16px;height:16px;border-radius:50%;border:1px solid #7e9bab}
+  .show-title,.show-filters,.show-row,.show-season {display:flex;align-items:center;gap:10px}
+  .show-title output {font-size:.95rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .show-filters {margin:14px 0}
+  .show-filters label {position:relative;margin:0;flex:1}
+  .show-filters .glyph {position:absolute;left:12px;top:13px;color:var(--muted);pointer-events:none}
+  .show-filters input {padding-left:38px;margin:0}
+  .show-filters select {margin:0;width:32%;max-width:228px;text-overflow:ellipsis}
+  .show-list {list-style:none;padding:0;margin:0;background:var(--card-background-color,#fff);
+    border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .show-row {padding-right:6px;gap:4px}
+  .show-row:not([hidden]) ~ .show-row {border-top:1px solid var(--line)}
+  .show-row[data-playing] {box-shadow:inset 4px 0 #098575;background:color-mix(in srgb,#098575 6%,transparent)}
+  .show-open {flex:1;min-width:0;text-align:left;gap:14px;color:inherit;justify-content:flex-start;
+    padding:12px 12px 12px 16px;border-radius:0;outline-offset:-3px}
+  .show-thumb {flex:none;width:64px;height:auto;margin:0;background:linear-gradient(150deg,#18344b,#091627);border-radius:9px}
+  .show-copy {min-width:0;flex:1}
+  .show-copy strong {display:block;font-size:1rem;font-weight:620}
+  .show-copy small,.show-season {font-size:.86rem;line-height:1.4;font-weight:400;color:var(--muted)}
+  .show-copy small {display:block;margin-top:3px}
+  .show-season {gap:6px;max-width:32%}
+  .show-season .glyph {width:17px;color:var(--primary-color,#00697b)}
+  .show-row [data-play] {border:1px solid var(--line);padding:6px 14px;min-width:72px}
+  .show-row [data-play]::before {content:"";width:10px;height:12px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+  .show-row[data-playing] [data-play] {color:#fff;background:var(--error-color,#ad3834);border-color:transparent}
+  .show-row[data-playing] [data-play]::before {clip-path:none;width:10px;height:10px;border-radius:1px}
+  .show-more {width:44px;color:var(--muted)}
+  .show-more .glyph {stroke-width:3.7}
+  .show-options {inset:auto;margin:0;position:fixed;max-height:calc(100dvh - 16px);
+    width:min(252px,100vw - 16px);background:var(--card-background-color,#fff);color:inherit;
+    border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px #0002;padding:6px}
+  .show-options button {width:100%;justify-content:flex-start}
+  .show-options .remove {border:0}
+  .show-options .number {display:block;overflow-wrap:anywhere;margin-top:4px}
+  .show-options .id-label {display:block;font-size:.84rem;color:var(--muted);padding:8px 12px 0;border-top:1px solid var(--line)}
+  .no-matches {text-align:center;margin:32px 0;color:var(--muted)}
+  .no-matches button {margin:auto}
+  .show-browser {container-type:inline-size}
+  @container (max-width:580px) {
+    .show-row {gap:0;padding:0}
+    .show-open {padding:10px;gap:10px;flex-wrap:wrap;row-gap:2px}
+    .show-thumb {width:50px}
+    .show-copy strong {font-size:.95rem}
+    .show-copy small,.show-season {font-size:.81rem}
+    .show-season {max-width:100%;width:100%;padding-left:60px}
+    .show-detail {display:none}
+    .show-row [data-play] {min-width:54px;padding:6px 10px}
+    .show-row [data-play]::before {display:none}
+    .show-filters {gap:6px}
+    .show-filters select {width:44%;padding-inline:7px}
+    .show-filters input {padding-left:31px}
+    .show-filters .glyph {left:8px}
+  }
+  @container (max-width:340px) {
+    .show-thumb {width:40px}
+    .show-open {padding-inline:7px;gap:7px;row-gap:0}
+    .show-season {padding-left:47px}
+    .show-filters {display:grid;grid-template-columns:1fr}
+    .show-filters select {max-width:none;width:100%}
+  }
   canvas {width:100%;display:block;background:linear-gradient(160deg,#10243b,#153c51);border-radius:14px}
   .paper .scope-bar {margin:12px 0}
   /* Keep the native menu and let long map labels wrap between the arrows. */
@@ -208,6 +265,44 @@ function sectionLabels(sections, unmapped) {
 // single selections, including optional fields and exact channel values.
 const parts = (group) => group.targets ?? [group];
 const controllerCount = (show) => new Set(show.groups.flatMap(parts).map((t) => t.controller)).size;
+const searchText = (text) => text.toLocaleLowerCase().replace(/[’']/g, "").trim();
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function showRow(section, key, show, schedules) {
+  const shared = section === "shows";
+  const links = shared ? schedules.filter(([, preset]) => preset.shows.includes(key)) : [];
+  const seasons = links.map(([, s]) => s.name + (s.enabled === false ? " (manual)" : "")).join(" · ");
+  // Shorten only a prefix already visible in this row. Keep the full name for search and editing.
+  const prefix = links.flatMap(([, s]) => [s.name + " · ", s.name + " - "])
+    .find((text) => show.name.startsWith(text));
+  const title = prefix && show.name.slice(prefix.length).trim() || show.name;
+  const effects = [...new Set(show.groups.map((g) => g.animation ? effectName(g.animation) : "Static"))].join(", ");
+  const count = controllerCount(show);
+  const detail = `${show.groups.length} ${show.groups.length === 1 ? "group" : "groups"} · ${count} ${count === 1 ? "controller" : "controllers"}`;
+  const name = escape(show.name);
+  const menu = `options-${section}-${escape(key)}`;
+  const search = searchText([show.name, effects, ...show.groups.map((g) => g.name), seasons].join(" "));
+  return {
+    title,
+    html: `<li class="show-row" data-query="${escape(search)}" data-presets="${escape(links.map(([id]) => id).join(" "))}">
+      <button type="button" class="show-open" data-action="${section}" data-arg="${escape(key)}"
+        aria-label="Open ${name}" aria-description="${escape([effects, detail, seasons].filter(Boolean).join(" · "))}" title="${name}">
+        ${showThumbnail(show.groups)}
+        <span class="show-copy"><strong>${escape(title)}</strong>
+          <small>${escape(effects)}<span class="show-detail">${effects ? " · " : ""}${detail}</span></small></span>
+        ${seasons ? `<span class="show-season">${icon("calendar")}${escape(seasons)}</span>` : ""}
+      </button>
+      ${shared ? `<button type="button" data-play="shows/${escape(key)}">Play</button>` : ""}
+      <button type="button" class="show-more" popovertarget="${menu}" aria-label="More actions for ${name}">
+        ${icon("more")}</button>
+      <div class="show-options" id="${menu}" popover="auto" role="group" aria-label="Actions for ${name}">
+        ${button(shared ? "Duplicate show" : "Duplicate draft", "duplicateShow", section + "/" + key)}
+        ${button("Delete", "delete", section + "/" + key, "remove")}
+        ${shared ? `<span class="id-label">Automation ID<code class="number">${escape(key)}</code></span>` : ""}
+      </div>
+    </li>`,
+  };
+}
 const bulbTotal = (group) => sum(group.targets.map((t) => t.bulbs.length));
 
 function editShow(show) {
@@ -266,6 +361,8 @@ export class StudioEditor {
     this.root = root;
     this.request = request;
     this.page = "Shows";
+    this.showQuery = "";
+    this.scheduleFilter = "";
     this.main = root.querySelector("#workspace");
     this.help = root.querySelector("#help");
     this.status = root.querySelector("#message");
@@ -278,6 +375,7 @@ export class StudioEditor {
     this.bindings = [];
     root.addEventListener("click", (e) => {
       const target = e.target.closest("button[data-action]");
+      target?.closest(".show-options")?.hidePopover();
       if (target?.dataset.action === "info") {
         this.showPreviewInfo(target.getAttribute("aria-expanded") !== "true");
         return;
@@ -291,7 +389,22 @@ export class StudioEditor {
         e.stopPropagation();
       }
     });
+    this.main.addEventListener("toggle", (e) => {
+      const menu = e.target;
+      if (!menu.matches(".show-options") || e.newState !== "open") return;
+      const anchor = menu.previousElementSibling.getBoundingClientRect();
+      const above = anchor.bottom + menu.offsetHeight + 12 > innerHeight && anchor.top > innerHeight / 2;
+      const y = above ? anchor.top - menu.offsetHeight - 4 : anchor.bottom + 4;
+      menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + "px";
+      menu.style.left = Math.max(8, anchor.right - menu.offsetWidth) + "px";
+      menu.querySelector("button").focus({ preventScroll: true });
+    }, true);
     this.main.addEventListener("change", (e) => {
+      if (e.target.id === "show-preset") {
+        this.scheduleFilter = e.target.value;
+        this.filterShows();
+        return;
+      }
       if (!e.target.matches(".scope-menu select")) return;
       const destination = e.target.value;
       const zone = e.target.id === "zone-scope";
@@ -301,6 +414,11 @@ export class StudioEditor {
     });
     this.main.addEventListener("input", (e) => {
       const input = e.target;
+      if (input.id === "show-search") {
+        this.showQuery = input.value;
+        this.filterShows();
+        return;
+      }
       if (input.dataset.field === undefined) return;
       try {
         this.bindings[input.dataset.field](input);
@@ -325,6 +443,7 @@ export class StudioEditor {
   }
 
   reset() {
+    this.showQuery = this.scheduleFilter = "";
     this.bulbEditor?.dispose();
     this.bulbEditor = null;
     this.go("Shows");
@@ -435,7 +554,7 @@ export class StudioEditor {
     if (current) current.disabled = !!session;
     for (const control of this.main.querySelectorAll("[data-play]")) {
       const active = session && control.dataset.play === `${session.kind}s/${session.key}`;
-      control.closest(".tile").toggleAttribute("data-playing", !!active);
+      control.closest(".tile, .show-row").toggleAttribute("data-playing", !!active);
       control.textContent = active ? (session.restoring ? "Retry" : "Stop") : "Play";
       control.dataset.action = active ? "stop" : "play";
       control.dataset.arg = control.dataset.play;
@@ -553,7 +672,7 @@ export class StudioEditor {
     this.bindings = [];
     this.renderTabs();
     this.root.querySelector(".library").hidden =
-      this.page !== "Shows" || Object.keys(this.data.shows).length > 0;
+      this.page !== "Shows" || Object.keys(this.data.shows).length > 0 || Object.keys(this.data.drafts).length > 0;
     this.root.querySelector("footer").hidden = !["Setup", "Shows"].includes(this.page);
     this.main.innerHTML =
       this.page === "Editor"
@@ -563,6 +682,7 @@ export class StudioEditor {
           : this.page === "Rotation"
             ? this.rotation()
             : this.library();
+    if (this.page === "Shows") this.filterShows();
     this.updateBanner();
     this.paint(false);
     const head = this.main.querySelector(".designer-head, .setup-top");
@@ -592,46 +712,66 @@ export class StudioEditor {
   }
 
   library() {
-    const schedules = this.page === "Schedules";
-    const card = (section, key, item) => `<div class="tile">
-        ${
-          section === "schedules"
-            ? ""
-            : `<div class="dots">${item.groups
-                .flatMap((g) => g.colors)
-                .slice(0, 16)
-                .map((color) => `<i style="background:${rgb(color)}"></i>`)
-                .join("")}</div>`
-        }
-        <h3>${escape(item.name)}</h3>
-        ${section === "schedules" ? this.scheduleSummary(key, item)
-          : hint(`${item.groups.length} groups · ${controllerCount(item)} controllers`)}
-        ${section === "drafts" ? "" : `<details><summary>Automation ID</summary><div class="number">${escape(key)}</div></details>`}
+    if (this.page === "Schedules") {
+      const cards = Object.entries(this.data.schedules).map(([key, item]) => `<div class="tile">
+        <h3>${escape(item.name)}</h3>${this.scheduleSummary(key, item)}
+        <details><summary>Automation ID</summary><div class="number">${escape(key)}</div></details>
         ${actions(
-          section === "drafts" ? "" : `<button type="button" class="primary" data-play="${section}/${escape(key)}">Play</button>`,
-          button("Open", section, key),
-          section === "schedules" ? "" : duplicateButton(section === "drafts" ? "Duplicate draft" : "Duplicate show",
-            "duplicateShow", `${section}/${key}`),
-          button("Delete", "delete", section + "/" + key, "remove"),
-        )}</div>`;
-    const tiles = (section) =>
-      `<div class="tiles">${Object.entries(this.data[section])
-        .map(([k, item]) => card(section, k, item))
-        .join("")}</div>`;
-    return `<div class="inline"><h1>${this.page}</h1>${button(schedules ? "New schedule" : "New show", schedules ? "schedules" : "shows", "", "primary")}</div>
-      ${
-        schedules
-          ? hint(
-              "Play a rotation here or start it from Home Assistant. Stop restores the previous lights.",
-            ) + tiles("schedules")
-          : this.currentPreset() + (Object.keys(this.data.shows).length
-              ? hint("Play a saved show until you stop it. Stop restores the previous lights.")
-              : "") +
-            tiles("shows") +
-            (Object.keys(this.data.drafts).length
-              ? '<div class="heading"><h2>Private drafts</h2></div>' + tiles("drafts")
-              : "")
-      }`;
+          `<button type="button" class="primary" data-play="schedules/${escape(key)}">Play</button>`,
+          button("Open", "schedules", key),
+          button("Delete", "delete", "schedules/" + key, "remove"),
+        )}</div>`);
+      return `<div class="inline"><h1>Schedules</h1>${button("New schedule", "schedules", "", "primary")}</div>
+        ${hint("Play a rotation here or start it from Home Assistant. Stop restores the previous lights.")}
+        <div class="tiles">${cards.join("")}</div>`;
+    }
+    const schedules = Object.entries(this.data.schedules).filter(([, s]) => s.shows.length)
+      .sort(([, a], [, b]) => byName.compare(a.name, b.name));
+    if (!schedules.length || (this.scheduleFilter !== "none" && !schedules.some(([id]) => id === this.scheduleFilter)))
+      this.scheduleFilter = "";
+    const list = (section, label) => {
+      const rows = Object.entries(this.data[section]).map(([key, show]) => showRow(section, key, show, schedules))
+        .sort((a, b) => byName.compare(a.title, b.title));
+      if (!rows.length) return "";
+      return `<div data-library="${section}">${section === "drafts" ? '<div class="heading"><h2>Private drafts</h2></div>' : ""}
+        <ul class="show-list" aria-label="${label}">${rows.map((row) => row.html).join("")}</ul></div>`;
+    };
+    const any = Object.keys(this.data.shows).length || Object.keys(this.data.drafts).length;
+    const choices = [["", "All shows"], ...schedules.map(([id, s]) => [id, s.name]), ["none", "Unscheduled"]];
+    return `<div class="show-browser"><div class="inline"><div class="show-title">
+      <h1>Shows</h1><output aria-live="polite"></output></div>${button("New show", "shows", "", "primary")}</div>
+      ${this.currentPreset()}
+      ${any ? `<div class="show-filters">
+        <label>${icon("search")}<input type="search" id="show-search" placeholder="Search shows"
+          aria-label="Find a show by name, effect or schedule" value="${escape(this.showQuery)}"></label>
+        ${schedules.length ? `<select id="show-preset" aria-label="Filter by schedule">
+          ${choices.map(([id, name]) => `<option value="${escape(id)}"${id === this.scheduleFilter ? " selected" : ""}>${escape(name)}</option>`).join("")}
+        </select>` : ""}</div>
+        ${list("shows", "Shows")}${list("drafts", "Private drafts")}
+        <div class="no-matches" hidden>No matching shows${button("Clear filters", "clearFilters")}</div>` : ""}
+      </div>`;
+  }
+
+  filterShows() {
+    const reset = this.main.querySelector(".no-matches");
+    if (!reset) return;
+    const query = searchText(this.showQuery);
+    const filter = this.scheduleFilter;
+    let count = 0;
+    for (const section of this.main.querySelectorAll("[data-library]")) {
+      let visible = 0;
+      for (const row of section.querySelectorAll(".show-row")) {
+        const links = row.dataset.presets;
+        const matches = !filter || (section.dataset.library === "shows" &&
+          (filter === "none" ? !links : links.split(" ").includes(filter)));
+        row.hidden = !matches || !row.dataset.query.includes(query);
+        if (!row.hidden) visible++;
+      }
+      section.hidden = !visible;
+      count += visible;
+    }
+    reset.hidden = count > 0;
+    this.main.querySelector(".show-title output").textContent = String(count);
   }
 
   rotation() {
@@ -2074,6 +2214,11 @@ export class StudioEditor {
           if (!this.leave()) return;
           this.go(arg);
           break;
+        case "clearFilters":
+          this.showQuery = this.scheduleFilter = "";
+          this.render();
+          this.main.querySelector("#show-search").focus();
+          return;
         case "duplicateShow": {
           const [section, key] = arg.split("/");
           const copy = editShow(this.data[section][key]);
@@ -2115,7 +2260,11 @@ export class StudioEditor {
           this.dirty = false;
           if (arg === "maps") this.openMapAfterSave();
           else if (arg === "drafts") this.saved.drafts = key;
-          else this.go(arg === "shows" ? "Shows" : "Schedules");
+          else {
+            // A new show has no schedule and its name can differ from the search.
+            if (arg === "shows" && !this.saved.shows) this.showQuery = this.scheduleFilter = "";
+            this.go(arg === "shows" ? "Shows" : "Schedules");
+          }
           this.message(
             {
               maps: "Map saved.",

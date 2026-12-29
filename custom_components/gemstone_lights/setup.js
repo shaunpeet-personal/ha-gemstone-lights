@@ -488,11 +488,12 @@ export const helpPage = `<h1>Help</h1>
     <p>Static colours follow your selection order. Effects require an exact match on the controller. Create any missing zone in the Gemstone app using the displayed numbers, then select Check again. Names can differ.</p>
   </details>
   <details class="paper"><summary>Design and preview a show</summary>
+    <p>Search Shows by name, group, effect or schedule. Choose a schedule to see its shows, or Unscheduled to find shows outside every schedule. Tap a row to edit. Play starts the show and Stop restores the previous lights.</p>
     <p>Full show controls master brightness and Home Assistant overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
     <p>In Zones &amp; bulbs, choose Show Zones across controllers. Use Edit selection for track sections, patterns and individual numbers. Each physical bulb can appear once in a show. Each selection starts the palette from the beginning.</p>
     <p>Tap a static bulb in Editing or use the bulb icon. Pick a number, include or exclude it and set its brightness. A dot marks an override. Use group level clears it. Choose Done to keep your edits.</p>
     <p>Tap the star to save a colour to your private favourites. Tap a swatch to reuse it. Tap a filled star to remove it. White controls the dedicated white channel (0–255). On-screen colours are approximate.</p>
-    <p>The copy icon on a show or draft starts a separate show. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
+    <p>Open ⋮ on a show or draft and choose Duplicate show or Duplicate draft to make a separate copy. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
     <p>Stationary and Moving use one native zone per selection, up to four per controller. The screen previews the palette. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>

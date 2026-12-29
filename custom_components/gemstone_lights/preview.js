@@ -128,6 +128,8 @@ const symbols = {
   brightness: "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1",
   animation: "M2 12h4l3-8 5 16 3-8h5",
   copy: "M8 8h12v13H8zM4 16H3V3h12v1",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6",
+  more: "M12 5v.2M12 12v.2M12 19v.2",
   bulbs: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 21h4",
   chevron: "M6 9l6 6 6-6",
   left: "M4 10a8 8 0 1 1 1 7M4 4v6h6",
@@ -139,6 +141,23 @@ const symbols = {
 export function icon(key) {
   return `<svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="${symbols[key]}"/></svg>`;
+}
+
+// A palette sample, independent of the viewer's private building map.
+export function showThumbnail(groups) {
+  const colors = groups.flatMap((g) => g.colors);
+  if (!colors.length) colors.push(0);
+  const points = groups.some((g) => g.animation)
+    ? [31, 26, 21, 16, 11, 16, 21, 26, 21, 16, 21, 26, 31]
+    : Array(13).fill(22);
+  const lamps = points.map((y, i) => {
+    const index = colors.length > points.length ? Math.floor(i * colors.length / points.length) : i % colors.length;
+    return `<g transform="translate(${6 + i * 5} ${y})" fill="${rgb(colors[index])}">
+      <circle r="5" opacity=".18"/><circle r="3.3" opacity=".32"/><circle r="2.1"/></g>`;
+  });
+  return `<svg class="show-thumb" viewBox="0 0 72 44" aria-hidden="true">
+    <polyline points="${points.map((y, i) => `${6 + i * 5},${y}`).join(" ")}"
+      fill="none" stroke="#50667d" stroke-width="1.4"/>${lamps.join("")}</svg>`;
 }
 
 export function cameraControls() {
