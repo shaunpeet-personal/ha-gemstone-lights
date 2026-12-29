@@ -12,6 +12,8 @@ from .geometry import MAX_PIXELS
 from .storage import GemstoneStore
 from .studio_model import (
     ATTRIBUTE_SETUP,
+    BUILDINGS,
+    CATEGORIES,
     EVERYDAY,
     FAVOURITE,
     MAP,
@@ -27,6 +29,8 @@ from .studio_model import (
 )
 
 DOCUMENTS = {
+    "buildings": BUILDINGS,
+    "categories": CATEGORIES,
     "attributes": ATTRIBUTE_SETUP,
     "everyday": EVERYDAY,
     "favourites": FAVOURITE,
@@ -35,6 +39,44 @@ DOCUMENTS = {
     "shows": SHOW,
     "schedules": SCHEDULE,
 }
+
+
+def save_setup(data, user, section, value, devices):
+    """Keep placement private and update shared category references atomically."""
+    items = value["items"]
+    ids = {item["id"] for item in items}
+    names = {item["name"].casefold() for item in items}
+    if len(ids) != len(items) or len(names) != len(items):
+        raise HomeAssistantError("Choose a unique name for each item.")
+    if section == "buildings":
+        workspace = data["users"].setdefault(user, {"maps": {}, "drafts": {}})
+        available = set(devices) | set(workspace["maps"])
+        placed = set()
+        for item in items:
+            if "relative" in item and item["relative"] not in placed:
+                raise HomeAssistantError("Choose an earlier building for alignment.")
+            placed.add(item["id"])
+            for controller in item["controllers"]:
+                if controller not in available:
+                    raise HomeAssistantError(
+                        "Choose an available controller only once."
+                    )
+                available.remove(controller)
+        workspace[section] = items
+        return
+
+    replacement = value.get("replace")
+    if replacement and replacement not in ids:
+        raise HomeAssistantError("Choose an existing replacement category.")
+    collections = [data["shows"], *(w["drafts"] for w in data["users"].values())]
+    for collection in collections:
+        for show in collection.values():
+            if "category" in show and show["category"] not in ids:
+                if replacement:
+                    show["category"] = replacement
+                else:
+                    del show["category"]
+    data[section] = items
 
 
 @dataclass(frozen=True)
@@ -290,6 +332,8 @@ class StudioLibrary:
                 "everyday": default_profiles(self.data),
                 "fields": self.data.get("fields", []),
                 "favourites": {},
+                "categories": self.data.get("categories", []),
+                "buildings": [],
                 **self.data["users"].get(user, {"maps": {}, "drafts": {}}),
             }
         )
@@ -299,6 +343,14 @@ class StudioLibrary:
             raise HomeAssistantError("The library changed. Refresh before saving.")
         next_data = deepcopy(self.data)
         section = msg["section"]
+        if section in ("buildings", "categories"):
+            if msg["op"] != "save":
+                raise HomeAssistantError("Save the updated list.")
+            save_setup(
+                next_data, user, section, DOCUMENTS[section](msg["value"]), devices
+            )
+            await self.commit(next_data)
+            return
         if section == "attributes":
             if active or msg["op"] != "save":
                 raise HomeAssistantError("Stop playback before editing attributes.")
@@ -381,6 +433,10 @@ class StudioLibrary:
                             f"Remove the hidden bulbs from shared show {show['name']} before saving."
                         )
             elif section in ("shows", "drafts"):
+                if "category" in value and value["category"] not in {
+                    item["id"] for item in next_data.get("categories", [])
+                }:
+                    raise HomeAssistantError("Choose an existing show category.")
                 check_visibility(
                     next_data, value, owner=user if section == "drafts" else None
                 )

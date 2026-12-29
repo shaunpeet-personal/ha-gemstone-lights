@@ -59,6 +59,39 @@ def coordinate(value):
     return value
 
 
+CATEGORIES = vol.Schema(
+    {
+        "items": vol.All([{"id": KEY, "name": NAME}], vol.Length(max=128)),
+        vol.Optional("replace"): KEY,
+    },
+    required=True,
+)
+BUILDINGS = vol.Schema(
+    {
+        "items": vol.All(
+            [
+                {
+                    "id": KEY,
+                    "name": NAME,
+                    "controllers": vol.All([KEY], vol.Length(min=1, max=128)),
+                    vol.Optional("relative"): KEY,
+                    "side": vol.In(("Front", "Right", "Rear", "Left")),
+                    "align": vol.In(("start", "centre", "end")),
+                    "unit": vol.In(("ft", "m")),
+                    "gap": vol.All(coordinate, vol.Range(min=0)),
+                    "offset": coordinate,
+                    "ground": coordinate,
+                    "rotation": vol.All(coordinate, vol.Range(min=-360, max=360)),
+                    "spacing": vol.All(coordinate, vol.Range(min=0.01, max=1000)),
+                }
+            ],
+            vol.Length(max=128),
+        ),
+    },
+    required=True,
+)
+
+
 RUN = vol.Schema(
     {
         "name": NAME,
@@ -83,6 +116,7 @@ RUN = vol.Schema(
 )
 SHOW_ZONE = vol.Schema(
     {
+        vol.Optional("favourite"): bool,
         "name": NAME,
         "bulbs": vol.All([BULB], vol.Length(min=1, max=MAX_PIXELS)),
         vol.Optional("zone"): NAME,
@@ -258,6 +292,7 @@ def effective_properties(data, schedule_id, show_id):
 
 SHOW = vol.Schema(
     {
+        vol.Optional("category"): KEY,
         "name": NAME,
         "brightness": LEVEL,
         "allow_brightness": bool,
