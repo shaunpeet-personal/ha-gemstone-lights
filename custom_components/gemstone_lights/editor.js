@@ -156,6 +156,13 @@ const id = () =>
 const sum = (counts) => counts.reduce((a, b) => a + b, 0);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const hint = (message) => `<p class="help">${escape(message)}</p>`;
+function effectIssue(device) {
+  if (!device || device.available === false || device.lan === false)
+    return "Controller unavailable locally. Check Wi-Fi and Allow Local Commands.";
+  if (!device.firmware) return "Could not read firmware locally. Check the LAN connection and refresh.";
+  return device.firmware === "1.1.5" ? "" :
+    `Hub2 firmware ${device.firmware} is unsupported for LAN effects. Use Static or firmware 1.1.5.`;
+}
 const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
 const idleWarning = () => `<button type="button" class="idle-warning" data-action="extend" hidden
   title="Preview ending soon. Extend for 15 minutes." aria-label="Extend">${icon("warning")}Extend</button>`;
@@ -1081,8 +1088,9 @@ export class StudioEditor {
       return;
     }
     if (link.key) {
+      const issue = effectIssue(device);
       detail = `<p>Gemstone · ${escape(link.native.name)}</p>` +
-        (device.firmware === "1.1.5" ? "" : hint("Native effects require Hub2 firmware 1.1.5."));
+        (issue ? hint(issue) : "");
     } else if (item.zone) {
       detail = hint("The linked app zone changed or disappeared. Check its bulbs before linking again.") +
         (link.matches.length ? "" : button("Forget link", "unlinkZone"));
@@ -1364,7 +1372,7 @@ export class StudioEditor {
       const labels = zones.map((zone) => {
         const link = zoneLink(zone, device.native ?? {});
         const reason = zone.bulbs.some((n) => occupied.has(n)) ? "In use"
-          : group.animation && (!link.key || device.firmware !== "1.1.5") ? "Static only" : "";
+          : group.animation && (!link.key || effectIssue(device)) ? "Static only" : "";
         options.push({ target, zone, link, patterns, reason });
         return `<label class="check"><input type="checkbox"><span>${escape(zone.name)}<small></small></span></label>`;
       });
@@ -1624,15 +1632,15 @@ export class StudioEditor {
     return this.data.effects.filter((effect) => modeOf(effect) === mode);
   }
 
-  animationControls(group, available) {
+  animationControls(group, issue) {
     const mode = modeOf(group.animation);
     const choices = ["Static", "Stationary", "Moving"].map((name) =>
-      name === "Static" || (available && this.effectsFor(name).length)
+      name === "Static" || (!issue && this.effectsFor(name).length)
         ? button(name, "mode", name, "", name === mode)
         : `<button type="button" disabled>${name}</button>`
     ).join("");
     const modes = `<div class="modes" role="group" aria-label="Animation type">${choices}</div>`;
-    const help = available ? "" : hint("Native effects need app zones on Hub2 firmware 1.1.5. Static works without zones.");
+    const help = issue ? hint(issue) : "";
     const settings = group.animation ? `
       ${this.bind(group, "animation", "Effect", "select", {
         items: this.effectsFor(mode).map((e) => [e, effectName(e)]),
@@ -1673,7 +1681,9 @@ export class StudioEditor {
     const item = this.groupZones(target)[index];
     const d = this.data.controllers[target.controller];
     const link = zoneLink(item, d.native ?? {});
-    if (group.animation && (!link.key || d.firmware !== "1.1.5"))
+    const issue = effectIssue(d);
+    if (group.animation && issue) throw Error(issue);
+    if (group.animation && !link.key)
       throw Error("Choose Static or link this Show Zone to a supported app zone in Setup.");
     this.checkConflict(target, item.bulbs);
     this.zoneChoices.set(target, item);
@@ -1691,7 +1701,9 @@ export class StudioEditor {
   nativeSelection(target, multiple) {
     const d = this.data.controllers[target.controller];
     const native = visibleNative(d, this.groupRuns(target));
-    if (!Object.keys(native).length || d?.firmware !== "1.1.5")
+    const issue = effectIssue(d);
+    if (issue) throw Error(issue);
+    if (!Object.keys(native).length)
       throw Error("Each selection needs a supported native zone.");
     const item = this.currentZone(target);
     const link = item && zoneLink(item, native);
@@ -1757,7 +1769,7 @@ export class StudioEditor {
     const allowed = visibleNative(d, runs);
     const native = Object.entries(allowed);
     const hidden = hiddenBulbs(runs);
-    const animationOk = d?.firmware === "1.1.5" && native.length > 0;
+    const issue = effectIssue(d) || (native.length ? "" : "Native effects need an app zone.");
     const animated = !!group.animation;
     const picker = this.devicePicker(target.controller, (key) => this.act("groupDevice", key));
     const hasZones = this.availableZones().length > 0;
@@ -1776,7 +1788,7 @@ export class StudioEditor {
       ${palette}${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}
       ${animated ? hint("Brightness applies to the entire native pattern.") :
         this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox") + this.bulbControls(group)}`);
-    const animation = this.animationControls(group, animationOk);
+    const animation = this.animationControls(group, issue);
     const zones = this.groupZones(target);
     const zonePicker = zones.length ? `<div data-show-zone>${this.field("Show Zone", "", (v) => {
       if (v) this.act("useShowZone", v);

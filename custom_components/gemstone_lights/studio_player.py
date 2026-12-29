@@ -424,12 +424,9 @@ class StudioPlayer:
             observed = {}
             for k, command in commands.items():
                 preflight(command)
-                observed[k] = await resolved[k].read()
                 target = resolved[k]
-                await target.coordinator.async_check_studio_layout(
-                    target.device,
-                    target.details["counts"],
-                    animated=bool(command["architectural"]["zonePatterns"]),
+                observed[k] = await target.read_for_playback(
+                    animated=bool(command["architectural"]["zonePatterns"])
                 )
                 if continuing:
                     claim = self.session["claims"][k]

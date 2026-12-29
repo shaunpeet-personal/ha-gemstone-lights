@@ -376,6 +376,19 @@ def identification(value, devices, *, alternate=False):
     )
 
 
+def require_animation_firmware(firmware):
+    """An absent local reading says nothing about firmware compatibility."""
+    if not firmware:
+        raise HomeAssistantError(
+            "Could not read firmware locally. Check the LAN connection and refresh."
+        )
+    if firmware != "1.1.5":
+        raise HomeAssistantError(
+            f"Hub2 firmware {firmware} is unsupported for LAN effects. "
+            "Use Static or firmware 1.1.5."
+        )
+
+
 def compile_show(value, devices, brightness_pct=None, speed=None):
     """Resolve all targets against current output counts and exact native pixels."""
     show = SHOW(value)
@@ -393,6 +406,16 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
             )
         key = group["controller"]
         device = devices.get(key)
+        if device and "animation" in group:
+            if not device["available"] or not device["lan"]:
+                raise HomeAssistantError(
+                    f"{device['name']} is unavailable locally. "
+                    "Check Wi-Fi and Allow Local Commands, then refresh."
+                )
+            try:
+                require_animation_firmware(device["firmware"])
+            except HomeAssistantError as err:
+                raise HomeAssistantError(f"{device['name']} — {err}") from err
         check_counts(group["counts"], device)
         design = designs.setdefault(
             key,
@@ -419,10 +442,6 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
             if not zone or group["bulbs"] != zone["bulbs"] or "animation" not in group:
                 raise HomeAssistantError(
                     "Select an unchanged native zone for each animated group."
-                )
-            if device["firmware"] != "1.1.5":
-                raise HomeAssistantError(
-                    "LAN zone animations require verified Hub2 firmware 1.1.5."
                 )
             if len(design["zonePatterns"]) >= 4:
                 raise HomeAssistantError(

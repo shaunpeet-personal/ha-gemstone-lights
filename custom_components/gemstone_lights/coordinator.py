@@ -54,6 +54,7 @@ from .playback import timer_has_no_content
 from .recovery import RecoveryPolicy
 from .state import encode_cloud_design, matches_playback, same_content, scale_color
 from .storage import GemstoneStore
+from .studio_model import require_animation_firmware
 
 _LOGGER = logging.getLogger(__name__)
 _COMMAND_SETTLE_SECONDS = 5
@@ -576,11 +577,11 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             settings = await client.async_get_settings()
         except GemstoneLocalError as err:
             raise HomeAssistantError("Cannot verify the controller outputs.") from err
-        if settings.get("pixelCount") != counts or (
-            animated and str(settings.get("firmware")) != "1.1.5"
-        ):
+        if animated:
+            require_animation_firmware(settings.get("firmware"))
+        if settings.get("pixelCount") != counts:
             raise HomeAssistantError(
-                "Live outputs or firmware changed. Refresh before applying."
+                "Controller outputs changed. Refresh before applying."
             )
 
     @serialized

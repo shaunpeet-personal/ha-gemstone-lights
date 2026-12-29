@@ -39,6 +39,16 @@ class Target:
     async def read(self):
         return await self.coordinator.async_read_local_playback(self.device)
 
+    async def read_for_playback(self, *, animated):
+        try:
+            observed = await self.read()
+            await self.coordinator.async_check_studio_layout(
+                self.device, self.details["counts"], animated=animated
+            )
+            return observed
+        except HomeAssistantError as err:
+            raise HomeAssistantError(f"{self.details['name']} — {err}") from err
+
     async def write(self, expected, state):
         await self.coordinator.async_studio_write(self.device, expected, state)
 
@@ -98,7 +108,8 @@ def targets(hass, unloading=None):
                     "counts": counts,
                     "native": native,
                     "firmware": str(settings.get("firmware") or ""),
-                    "lan": bool(coordinator.local_host(device)),
+                    "lan": coordinator.is_local(device)
+                    and bool(coordinator.local_host(device)),
                 },
             )
     return result
