@@ -1435,6 +1435,125 @@ async def test_everyday_stage_definitions(workspace, hass, vendor):
     assert (await workspace())["revision"] == 4 and not vendor.writes
 
 
+async def override_fixture(workspace):
+    await everyday_settings(workspace, "ordered")
+    fields = [{"name": "Sample", "key": "sample", "type": "boolean", "default": False}]
+    d = await workspace(
+        "save", section="attributes", value={"fields": fields}, revision=3
+    )
+    await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        value={**d["shows"][SHOW], "properties": {"sample": True}},
+        revision=4,
+    )
+    (key,) = d["controllers"]
+    value = {
+        **design(key, 4294967295, bulbs=[2, 3], level=255),
+        "brightness": 255,
+        "allow_direct": True,
+    }
+    await workspace("save", section="shows", key=SCHEDULE, value=value, revision=5)
+    return {
+        "show_id": SCHEDULE,
+        "preserve_unselected": True,
+        "required_attribute": "sample",
+        "seconds": 60,
+    }
+
+
+async def test_temporary_stage_and_expiry(workspace, hass, vendor, freezer):
+    # Given an active static profile with a second show that disallows interruptions.
+    request = await override_fixture(workspace)
+    await studio_switch(hass, True)
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_override", **request)
+    frame = vendor.states["hub"]["architectural"]
+    levels = {p: g["color"] for g in frame["staticColors"] for p in g["lights"]}
+    assert levels == {0: 77, 1: 4294967295, 2: 4294967295, 3: 77}
+    # When HA advances the profile and extends the override without another restart.
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="late")
+    await elapse(hass, freezer, 40)
+    await action(hass, "start_override", **request)
+    await elapse(hass, freezer, 24)
+    assert len(vendor.writes) == 3
+    assert (await studio_info(hass))["playback"]["override_id"] == SCHEDULE
+    # Then expiry restores the new level and the next disallowed stage cancels an override.
+    await elapse(hass, freezer, 37)
+    assert vendor.states["hub"]["architectural"]["brightness"] == 31
+    assert (await studio_info(hass))["playback"]["stage"] == "late"
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_override", **request)
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="overnight")
+    await action(hass, "start_override", **request)
+    assert not (await studio_info(hass))["playback"]["override_id"]
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+    freezer.tick(timedelta(seconds=4))
+    assert (await studio_switch(hass, True)).attributes["profile"] == "Other"
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_temporary_manual_takeover_and_clear(workspace, hass, vendor, freezer):
+    # Given a manually selected show that opts into temporary lighting.
+    request = await override_fixture(workspace)
+    await workspace("play", section="shows", key=SHOW, revision=6)
+    original = vendor.states["hub"]["architectural"]
+    await action(hass, "start_override", show_id=SCHEDULE)
+    assert len(vendor.writes) == 1
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_override", **request)
+    await action(hass, "end_override", show_id=SECOND)
+    assert len(vendor.writes) == 2
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "end_override", show_id=SCHEDULE)
+    assert vendor.states["hub"]["architectural"] == original
+    # When the operator takes over again while the override is running.
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_override", **request)
+    s = (await workspace())["session"]
+    freezer.tick(timedelta(seconds=4))
+    await workspace("play", section="shows", key=SECOND, revision=6, token=s["token"])
+    await action(hass, "end_override", show_id=SCHEDULE)
+    await elapse(hass, freezer, 65)
+    # Then neither the old clearance nor the old timer can interrupt it.
+    assert (await studio_info(hass))["playback"]["show_id"] == SECOND
+    assert len(vendor.writes) == 5
+    await studio_switch(hass, False)
+
+
+async def test_temporary_two_controllers_from_idle(
+    workspace, hass, vendor, loaded_entry, freezer
+):
+    # Given a shared temporary design and two idle controllers.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    value = design(one)
+    value["groups"].extend(design(two)["groups"])
+    value["allow_direct"] = True
+    await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    await action(hass, "start_override", show_id=SHOW)
+    assert not vendor.writes
+    for k in ["hub", "aux"]:
+        vendor.states[k] = {"onState": False}
+    # When permission is explicit, both light up and the matching end returns both to off.
+    await action(hass, "start_override", show_id=SHOW, allow_idle=True)
+    assert (await studio_info(hass))["playback"]["override_from_idle"]
+    assert all(vendor.states[k]["onState"] for k in ("hub", "aux"))
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "end_override", show_id=SHOW)
+    assert not any(vendor.states[k]["onState"] for k in ("hub", "aux"))
+    # Then a foreign controller writer prevents a new start before any write.
+    vendor.states["aux"] = {"onState": True, "color": 88}
+    with pytest.raises(HomeAssistantError, match="Another source"):
+        await action(hass, "start_override", show_id=SHOW, allow_idle=True)
+    assert len(vendor.writes) == 4
+
+
 async def test_default_schedule_and_inheritance(workspace, hass, vendor, freezer):
     # Given migrated profiles and three typed attributes.
     await everyday_settings(workspace)
@@ -1483,7 +1602,7 @@ async def test_default_schedule_and_inheritance(workspace, hass, vendor, freezer
     )
     assert not result["schedules"][original].get("default")
     assert result["selection"]["default"] == SCHEDULE
-    assert result["selection"]["current"] == original
+    assert result["selection"]["current"] is None
     await action(hass, "start_everyday")
     p = (await studio_info(hass))["playback"]
     assert p["schedule_id"] == SCHEDULE and p["default"]
@@ -1499,16 +1618,46 @@ async def test_default_schedule_and_inheritance(workspace, hass, vendor, freezer
         value={**result["schedules"][original], "properties": {"sample": True}},
         revision=6,
     )
-    s = await studio_switch(hass, True)
-    assert (
-        s.attributes["schedule_id"] == original
-        and s.attributes["properties"] == show["properties"]
-    )
+    await action(hass, "start_schedule", schedule_id=original)
+    s = (await studio_info(hass))["playback"]
+    assert s["schedule_id"] == original and s["properties"] == show["properties"]
     freezer.tick(timedelta(seconds=4))
     await action(hass, "set_stage", stage="overnight")
     assert (await studio_info(hass))["playback"]["properties"]["sample"] is True
     freezer.tick(timedelta(seconds=4))
     await action(hass, "stop_schedule", schedule_id=original)
+
+
+async def test_temporary_preserves_rotation_and_respects_takeover(
+    workspace, hass, vendor, freezer
+):
+    # Given a timed rotation, temporarily replace its first member after 20 seconds.
+    await override_fixture(workspace)
+    preset = {
+        "name": "Rotation",
+        "shows": [SHOW, SECOND],
+        "minutes": 1,
+        "order": "ordered",
+        "start": "2020-01-01",
+        "end": "2090-01-01",
+    }
+    await workspace("save", section="schedules", key=SECOND, value=preset, revision=6)
+    await studio_switch(hass, True)
+    await elapse(hass, freezer, 20)
+    await action(hass, "start_override", show_id=SCHEDULE, seconds=120)
+    await elapse(hass, freezer, 50)
+    await action(hass, "end_override", show_id=SCHEDULE)
+    # When the remaining 40 seconds elapse, the second member advances normally.
+    assert (await studio_info(hass))["playback"]["position"] == 1
+    await elapse(hass, freezer, 41)
+    assert (await studio_info(hass))["playback"]["position"] == 2
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_override", show_id=SCHEDULE, seconds=30)
+    # Then expiry cannot overwrite later external playback.
+    vendor.states["hub"] = {"onState": True, "color": 73}
+    await elapse(hass, freezer, 31)
+    assert vendor.states["hub"] == {"onState": True, "color": 73}
+    assert (await studio_info(hass))["playback"] == {"state": "idle"}
 
 
 async def test_everyday_switch_stages_and_manual_override(
@@ -1558,7 +1707,13 @@ async def test_everyday_fallback_and_direct_permissions(
     await everyday_settings(workspace, "ordered")
     with pytest.raises(HomeAssistantError, match="Direct"):
         await action(hass, "start_show", show_id=SECOND)
-    preset = {"name": "Cycle", "minutes": 3, "shows": [SECOND]}
+    preset = {
+        "name": "Cycle",
+        "minutes": 3,
+        "shows": [SECOND],
+        "start": "2020-01-01",
+        "end": "2090-12-31",
+    }
     await workspace("save", section="schedules", key=SCHEDULE, value=preset, revision=3)
     # When a season is unique it ignores everyday stage changes.
     await action(hass, "start_current_schedule", stage="invalid")
@@ -1633,6 +1788,8 @@ async def test_manual_takeover_cancels_rotation_and_protects_preview(
         key=SCHEDULE,
         value={
             "name": "Mix",
+            "start": "2020-01-01",
+            "end": "2090-12-31",
             "minutes": 1,
             "shows": [SHOW, SECOND],
             "order": "ordered",
