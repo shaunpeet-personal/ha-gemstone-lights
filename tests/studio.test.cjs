@@ -112,7 +112,7 @@ async function installPanel(page) {
     if (url.origin !== "https://studio.invalid") return route.abort();
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
-    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/scene.js", "/show_zones.js"].includes(url.pathname))
+    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/scene.js", "/designer.js", "/show_zones.js"].includes(url.pathname))
       return route.abort();
     return route.fulfill({
       path: path.join(__dirname, "../custom_components/gemstone_lights", url.pathname),
@@ -556,6 +556,8 @@ test("Shows sorts full-width rows and combines search with schedule membership",
 test("Shows keeps ID copying and confirmed deletion in the row menu and drafts private", async (t) => {
   // Given a shared show and a draft on a small phone.
   const { page, click, button } = await designer(t);
+  assert.ok(await button("Save draft").isDisabled());
+  await page.getByLabel("Group name").fill("Edited");
   await click("Save draft");
   await click("Cancel");
   await page.setViewportSize({ width: 320, height: 480 });
@@ -598,6 +600,7 @@ test("Copy automation ID is explicit and unavailable for private drafts", async 
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {value: {writeText: async text => { window.copied = text; }}});
   });
+  await page.getByLabel("Group name").fill("Edited");
   await click("Save draft");
   await click("Cancel");
   // When using the overflow action on a shared show.
@@ -1285,7 +1288,9 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   await click("+ Group");
   await page.getByText("Edit selection", { exact: true }).click();
   await picker.selectOption("0");
-  assert.match(await page.locator("#message").textContent(), /Bulb 4 is already in another group/);
+  const review = page.getByRole("dialog", { name: "Review selections" });
+  assert.match(await review.innerText(), /Group 1/);
+  await review.getByText("Cancel").click();
   assert.equal(await picker.inputValue(), "");
   await page.getByLabel(/Bulbs, for example/).fill("8");
   await click("Share show");
@@ -1500,6 +1505,8 @@ test("Editing works without maps and folds retain current values", async (t) => 
   await page.getByLabel("Effect").selectOption("chase");
   await page.getByLabel("Speed", { exact: true }).fill("64");
   await page.getByLabel("Reverse direction").check();
+  await click("Edit background");
+  await page.locator(".palette-editor summary").click();
   await page.getByLabel("Background white").fill("20");
   await fold("animation").click();
   await capture("folds");
@@ -1592,6 +1599,8 @@ test("custom settings follow their effect and decimal brightness keeps precision
   await custom.check();
   await page.getByLabel("Firework count").fill("6");
   await page.getByLabel("Rocket travel (%)").fill("35");
+  await click("Edit rocket colour");
+  await page.locator(".palette-editor summary").click();
   await page.getByLabel("Rocket colour", { exact: true }).fill("#112243");
   await page.getByLabel("Rocket white").fill("128");
   await click("Save draft");
@@ -1877,6 +1886,8 @@ test("Preview here waits for recovery and edits only reach live playback on Appl
   // When editing during live playback and explicitly applying, then returning to Preview here.
   await fold("animation").click();
   await page.getByLabel("Speed", { exact: true }).fill("77");
+  await click("Edit background");
+  await page.locator(".palette-editor summary").click();
   await page.getByLabel("Background white").fill("90");
   await capture("live");
   const previews = () => page.evaluate(() => window.commands.filter((msg) => msg.op === "preview"));
@@ -2286,7 +2297,9 @@ test("RGBW favourites persist separately and percentage displays preserve old ra
   assert.equal(await page.getByLabel("Master brightness").inputValue(), "71");
   await click("Next group");
   await fold("colours").click();
+  await click("Edit colour 1");
   await click("Warm white");
+  await page.locator(".palette-editor summary").click();
   await page.getByLabel("White", { exact: true }).fill("150");
   await click("Save favourite");
   await capture("designer-colours");
@@ -2366,7 +2379,8 @@ test("the numbered picker pages through large controllers and guards reserved ad
   await click("Next group");
   await click("Edit individual bulbs");
   assert.equal(await button("Bulb 6 · Hidden").isDisabled(), true);
-  assert.equal(await button("Bulb 9 · In use").isDisabled(), true);
+  await click("Bulb 9 · In use");
+  assert.match(await page.getByRole("dialog").innerText(), /Move from/);
   // When a middle bulb is toggled back on and a distant bulb is added.
   const dialog = page.getByRole("dialog");
   const include = dialog.getByLabel("Include bulb");
@@ -2437,10 +2451,13 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   const zone = page.getByRole("combobox", { name: "Native zone" });
   assert.equal(await zone.inputValue(), "");
   await zone.selectOption("edge");
-  await page.getByText(/Bulb 1 is already in another group/).waitFor();
+  const review = page.getByRole("dialog", { name: "Review selections" });
+  assert.match(await review.innerText(), /Motion .*will be empty and removed/);
+  await review.getByText("Cancel").click();
   assert.equal(await zone.inputValue(), "");
   await zone.selectOption("end");
   await fold("colours").click();
+  await click("Edit colour 1");
   await page.getByRole("group", { name: "Colour 1 options" }).getByRole("button", { name: "Amber" }).click();
   // When the existing static group is also duplicated from its own editor.
   await click("Next group");
@@ -2550,17 +2567,28 @@ test("compact categories and buildings use separate setup lists", async t => {
   await click("Buildings");
   for (const name of ["First", "Second"]) {
     await click("Add building");
+    assert.ok(await page.getByRole("button",{name:"Save",exact:true}).isDisabled());
     await page.getByLabel("Building name").fill(name);
     await page.getByRole("checkbox", {name}).check();
     if (name === "Second") {
       await page.getByLabel("Relative to").selectOption({label:"First"});
       await page.getByLabel("Gap (ft)").fill("12");
+      await page.getByLabel("Front faces").selectOption("East");
     }
     await click("Save");
   }
   const sites = await page.evaluate(() => window.workspace.buildings);
   assert.equal(sites[1].relative, sites[0].id);
   assert.equal(sites[1].gap, 12);
+  assert.equal(sites[1].rotation, -90);
+  await click("Edit Second");
+  const save = page.getByRole("button",{name:"Save",exact:true});
+  assert.equal(await page.getByLabel("Front faces").inputValue(),"East");
+  await page.getByLabel("Front faces").selectOption("North");
+  assert.ok(await save.isEnabled());
+  await page.getByLabel("Front faces").selectOption("East");
+  assert.ok(await save.isDisabled());
+  await click("Cancel");
   // When a category is created and assigned, the row moves without a new show ID.
   await click("Show Categories");
   await click("Add category");
@@ -2632,4 +2660,82 @@ test("zone favourites and visual selection share visible wall membership", async
   assert.equal(zone.favourite, true);
   assert.equal(zone.bulbs.length, 11);
   assert.ok(!zone.bulbs.includes(10));
+});
+
+test("a larger Show Zone moves mixed ownership as one selection with review and undo", async t => {
+  // Given a zone with two free addresses, two in this group and one in another.
+  const {page, click, button, fold} = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const [key] = Object.keys(window.workspace.maps);
+    const show = Object.values(window.workspace.shows)[0];
+    const first = show.groups[0];
+    first.bulbs = [1,2];
+    first.bulb_levels = {1:0};
+    show.groups.push({...first, name:"Band", bulbs:[3,6,7], bulb_levels:{3:44,6:77}});
+    window.workspace.maps[key].show_zones = [{name:"Combined",bulbs:[1,2,3,4,5]}];
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Next group");
+  await fold("bulbs").click();
+  const add = async () => {
+    await click("+ Show Zones");
+    await page.getByLabel(/Combined.*2 of 5 available/).check();
+    await click("Add (1)");
+  };
+  await add();
+  const review = page.getByRole("dialog",{name:"Review selections"});
+  assert.match(await review.innerText(), /Band \(Group 3\)/);
+  await review.getByText("Cancel").click();
+  await page.getByRole("dialog",{name:"Show Zones"}).getByText("Cancel").click();
+  assert.ok(await button("Save draft").isDisabled());
+  // When accepted, there is one larger zone. Undo recovers the original document.
+  await add();
+  await click("Move & add");
+  assert.equal(await page.locator(".member-line").count(), 1);
+  assert.match(await page.locator(".members").innerText(), /Combined/);
+  await click("Undo selection change");
+  assert.ok(await button("Save draft").isDisabled());
+  await add();
+  await click("Move & add");
+  await click("Save draft");
+  // Then controller identity, the hidden originals and surviving overrides are intact.
+  const groups = await page.evaluate(() => window.commands.at(-1).value.groups);
+  assert.deepEqual(groups[0].bulbs, [1,2,3,4,5]);
+  assert.deepEqual(groups[0].bulb_levels, {1:0});
+  assert.equal(groups[1].zone, "edge");
+  assert.deepEqual(groups[2].bulbs, [6,7]);
+  assert.deepEqual(groups[2].bulb_levels, {6:77});
+});
+
+test("a compact palette moves brightness with each colour and tracks unsaved changes", async t => {
+  // Given a saved palette, opening controls alone must not dirty the show.
+  const {page, click, button, fold} = await designer(t);
+  const save = button("Save draft");
+  await fold("colours").click();
+  assert.equal(await page.locator(".palette-editor").count(),0);
+  await click("Edit colour 1");
+  assert.ok(await save.isDisabled());
+  const level = page.getByLabel("Colour brightness");
+  await level.fill("0");
+  assert.ok(await save.isEnabled());
+  await level.fill("100");
+  assert.ok(await save.isDisabled());
+  // When the first colour is duplicated, dimmed and moved.
+  await click("Duplicate colour 1");
+  await click("Amber");
+  await level.fill("50");
+  await click("Move colour up");
+  assert.equal(await page.locator(".palette-editor").count(),1);
+  assert.ok(await button("Move colour up").isDisabled());
+  assert.ok(await save.evaluate(el=>el.classList.contains("pending")));
+  await click("Save draft");
+  // Then the draft includes its own ordered levels. Publishing is still available.
+  assert.ok(await save.isDisabled());
+  assert.ok(await button("Share show").isEnabled());
+  const g = await page.evaluate(()=>window.commands.at(-1).value.groups[0]);
+  assert.deepEqual(g.color_levels,[128,255]);
+  assert.equal(g.colors[1],255);
+  assert.notEqual(g.colors[0],255);
 });

@@ -1,3 +1,4 @@
+import { colourWord, colourLevel } from "./designer.js";
 import { rgb, track } from "./geometry.js";
 import { gestures, installation, lamp, nearest, project } from "./scene.js";
 
@@ -141,6 +142,10 @@ const symbols = {
   categories: "M2 6V4h7l3 3h10v13H2z M2 10h20",
   buildings: "M2 21h20M4 21V4h10v17M14 10h6v11M7 8h4M7 12h4M7 16h4",
   up: "M12 20V4M5 11l7-7 7 7",
+  down: "M12 4v16m-7-7 7 7 7-7",
+  grab: "M8 5h.5M15 5h.5M8 12h.5M15 12h.5M8 19h.5M15 19h.5",
+  share: "M12 15V3m-6 6 6-6 6 6M4 14v6h16v-6",
+  done: "M4 12l5 5L20 6",
   expand: "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6",
   pause: "M8 5v14M16 5v14",
   reset: "M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v4l3 2",
@@ -184,7 +189,7 @@ export function icon(key) {
 
 // A palette sample, independent of the viewer's private building map.
 export function showThumbnail(groups) {
-  const colors = groups.flatMap((g) => g.colors);
+  const colors = groups.flatMap(g => g.colors.map((word,i) => colourWord(word,colourLevel(g,i))));
   if (!colors.length) colors.push(0);
   const points = groups.some((g) => g.animation)
     ? [31, 26, 21, 16, 11, 16, 21, 26, 21, 16, 21, 26, 31]

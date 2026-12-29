@@ -1,4 +1,8 @@
 import { accents, bulbs, draw, hiddenBulbs, numbers, outputs, pack, reflectedRun, rgb } from "./geometry.js";
+import {
+  changePalette, colourLevel, colourWord, combinations, compass, facing, fingerprint,
+  groupTitle, overlaps, planSelection, setColourLevel, turn,
+} from "./designer.js";
 import { selectElevation } from "./scene.js";
 import { cameraControls, designerStyles, drawSite, icon, paintPreview, showThumbnail, stopPainting } from "./preview.js";
 import { bulbRanges, suggestedZones, uniqueZoneName, zoneForGroup, zoneLink, zoneSections } from "./show_zones.js";
@@ -35,6 +39,18 @@ export const styles = `
   @media(min-width:550px){.visual-select .actions:last-child{grid-template-columns:repeat(4,1fr)}}
   .visual-select [aria-pressed=mixed] {border-color:#cd8d14;color:#a56501}
   .zone-heading [data-action=starZone] {font-size:1.45rem;align-self:end;margin-bottom:9px}
+  .editor-actions {display:flex;align-items:center;gap:6px;margin-bottom:10px}
+  .editor-actions > :first-child {margin-right:auto}
+  .editor-actions h1 {margin-bottom:0;font-size:1.35rem}
+  button.commit {position:relative;border:1px solid var(--line);min-width:44px;gap:6px}
+  button.commit:disabled {opacity:1;background:#e6ebed;color:#65727c}
+  button.commit.pending::after {content:"";width:9px;height:9px;border-radius:50%;position:absolute;
+    top:-2px;right:-2px;border:2px solid var(--card-background-color,white);background:#ffbb32}
+  button.commit[aria-busy] .glyph {animation:saving 1s infinite linear}
+  @keyframes saving {to{transform:rotate(360deg)}}
+  .site-north {position:relative}
+  .site-north b {position:absolute;top:8px;left:12px;color:white;font-size:.85rem}
+  @media(max-width:680px){.commit span {display:none}.editor-actions button {padding-inline:9px}}
   .setup-list > div {display:flex;align-items:center;gap:3px;padding:9px 0;border-bottom:1px solid var(--line)}
   .setup-list span {flex:1;min-width:0}
   .setup-list small {display:block;color:var(--muted)}
@@ -47,6 +63,17 @@ export const styles = `
   .zone-runs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:5px}
   .zone-runs label {padding:5px 9px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
   .zone-runs input {flex:none}
+  .members h3 {margin:10px 0 4px;font-size:.88rem;color:var(--muted)}
+  .member-line {display:flex;gap:2px;align-items:center;border-bottom:1px solid var(--line)}
+  .member-line button {padding:6px;min-width:42px}
+  .member-line .part-focus {flex:1;text-align:left;justify-content:start;color:inherit;min-width:0}
+  .member-line .part-focus span {min-width:0;overflow-wrap:anywhere}
+  .member-line .part-focus small {display:block;color:var(--muted)}
+  .member-line .part-focus[aria-current] {border-left:4px solid #087166;background:color-mix(in srgb,#087166 10%,transparent)}
+  .members .offer {border:1px solid var(--line);color:var(--primary-color,#00697b);margin:6px 0}
+  .transfer p {margin:10px 0}
+  .transfer .impact {border-top:1px solid var(--line);padding-block:10px}
+  .transfer small {display:block;color:var(--muted)}
   .zone-choices {max-height:52dvh;overflow:auto;margin:10px 0}
   .zone-choices h3 {margin:10px 0 4px}
   .zone-choices label:has(:disabled) {opacity:.65}
@@ -154,7 +181,28 @@ export const styles = `
   label.check {display:flex;align-items:center;gap:10px;min-height:44px;margin:0}
   input[type=checkbox] {height:20px;width:20px;margin:0}
   input[type=color] {padding:4px;cursor:pointer}
-  .swatch {display:flex;gap:7px;align-items:end}
+  .palette-row {display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);min-height:50px}
+  .palette-row button {min-width:36px;min-height:44px;padding:4px}
+  .palette-row .palette-edit {flex:1;min-width:0;justify-content:start;gap:9px;color:inherit}
+  .palette-edit strong {font-size:.91rem;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .palette-edit output {margin-left:auto;font-variant-numeric:tabular-nums}
+  .palette-edit i {display:block;width:32px;height:28px;border-radius:8px;border:1px solid #93a3ad;flex:none}
+  .palette-row .handle {cursor:grab;touch-action:none;padding:0;min-width:26px;color:var(--muted)}
+  .handle .glyph {stroke-width:3}
+  .palette-row.dragging {opacity:.6}
+  .palette-row.drop {outline:2px solid #28978e;border-radius:9px}
+  .palette-editor {padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0 10px}
+  .palette-editor .actions {margin:0}
+  .palette-editor .actions button {flex:1}
+  .palette-editor .channels {display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px}
+  .palette-editor .channels input {padding:6px}
+  @media(max-width:480px) {
+    .palette-row .palette-edit {gap:6px}
+    .palette-edit strong {font-size:.83rem}
+    .palette-edit .glyph {display:none}
+    .palette-row .palette-edit {padding-inline:0}
+  }
+  .swatch {display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end}
   .swatch label {flex:1;min-width:0;margin:4px 0}
   .swatch button {margin-bottom:4px}
   .swatch button.remove {font-size:.87rem;padding-inline:6px}
@@ -366,7 +414,7 @@ const asLevel = (value) => {
   return Math.round(value * 255 / 100);
 };
 const presets = [
-  ["Warm white", pack("#ffa65a", 96)], ["White emitter", pack("#000000", 255)],
+  ["Warm white", pack("#ffa65a", 96)], ["Natural white", pack("#000000", 255)],
   ["Cool white", pack("#a3cfff", 112)], ["Amber", pack("#ff8000", 0)], ["Off", 0],
 ];
 const groupName = (group, index) => group.name.trim() || `Group ${index + 1}`;
@@ -501,6 +549,35 @@ export class StudioEditor {
       else this.paintDock();
     });
     this.bindings = [];
+    this.main.addEventListener("pointerdown", e => {
+      const handle = e.target.closest(".handle");
+      if (!handle || e.button !== 0 || this.main.querySelector(":invalid")) return;
+      const row = handle.closest(".palette-row");
+      const rows = [...this.main.querySelectorAll(".palette-row[data-slot]")];
+      handle.setPointerCapture(e.pointerId);
+      let over;
+      handle.onpointermove = event => {
+        if (Math.abs(event.clientY - e.clientY) < 5 && !over) return;
+        row.classList.add("dragging");
+        over?.classList.remove("drop");
+        over = rows.find(el => {
+          const rect = el.getBoundingClientRect();
+          return event.clientY >= rect.top && event.clientY <= rect.bottom;
+        });
+        over?.classList.add("drop");
+        const host = this.root.host;
+        const box = host.getBoundingClientRect();
+        if (event.clientY < box.top + 50) host.scrollTop -= 16;
+        else if (event.clientY > box.bottom - 50) host.scrollTop += 16;
+      };
+      handle.onpointerup = handle.onpointercancel = event => {
+        handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+        row.classList.remove("dragging");
+        over?.classList.remove("drop");
+        if (event.type === "pointerup" && over && over !== row)
+          this.act("moveColor", row.dataset.slot + "/" + over.dataset.slot);
+      };
+    });
     root.addEventListener("click", (e) => {
       const target = e.target.closest("button[data-action]");
       target?.closest(".show-options")?.hidePopover();
@@ -568,6 +645,7 @@ export class StudioEditor {
       } catch (err) {
         input.setCustomValidity(err.message);
       }
+      this.updateSaves();
     });
   }
 
@@ -722,9 +800,45 @@ export class StudioEditor {
     this.countdown();
   }
 
-  markEdited() {
+  saveButton(label, section, action = "save") {
+    const symbol = section === "shows" ? "share" : "save";
+    return `<button class="primary commit" type="button" data-action="${action}" data-arg="${section}"
+      aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`;
+  }
+
+  currentDocument() {
+    if (this.page === "Setup") return this.layout;
+    if (this.page === "Editor") return showDocument(this.item);
+    return this.profileSchedule ?? this.item;
+  }
+
+  updateSaves() {
+    const buttons = this.main.querySelectorAll(".commit");
+    if (!buttons.length) return;
+    const state = fingerprint(this.currentDocument());
+    if (this.original === undefined) this.original = state;
+    const invalid = !!this.main.querySelector(":invalid");
+    this.dirty = state !== this.original && state !== this.draftVersion || invalid;
+    for (const control of buttons) {
+      const section = control.dataset.arg;
+      let pending = state !== this.original;
+      if (section === "drafts") pending = state !== (this.draftVersion ?? this.original);
+      if (section === "shows" && this.saved.drafts && !this.saved.shows) pending = true;
+      control.disabled = !pending || invalid;
+      control.classList.toggle("pending", pending || invalid);
+      const label = control.getAttribute("aria-label");
+      control.title = label + (invalid ? " · Check invalid fields" : pending ? " · Changes pending" : "");
+    }
+  }
+
+  markEdited(membership = false) {
+    if (!membership && this.undoMembership) {
+      this.undoMembership = null;
+      this.main.querySelector("[data-action=undoMembership]")?.remove();
+    }
     this.dirty = true;
     if (this.page === "Editor") this.edited = Date.now();
+    this.updateSaves();
   }
 
   field(title, value, accept, type = "text", options = {}) {
@@ -828,6 +942,7 @@ export class StudioEditor {
           : this.page === "Rotation"
             ? this.rotation()
             : this.library();
+    this.updateSaves();
     if (this.page === "Shows") this.filterShows();
     if (this.page === "Home") this.homeDate = this.localDate();
     this.updateBanner();
@@ -1089,11 +1204,29 @@ export class StudioEditor {
       <div class="paper">${rows.join("")}${button("Add stage", "addStage")}</div>`;
   }
 
+  checkProfiles() {
+    if (this.item.stages.some(s => !s.name.trim())) {
+      this.editingStages = true;
+      this.render();
+      throw Error("Name each stage.");
+    }
+    const first = this.item.stages[0].id;
+    const missing = this.item.profiles.findIndex(p => p.stages[first].hold);
+    if (missing >= 0) {
+      this.editingStages = false;
+      this.selected = missing;
+      this.render();
+      this.main.querySelector(".stage-choice select").focus();
+      throw Error("Choose a starting show for this profile.");
+    }
+  }
+
   profiles() {
     const settings = this.item;
     const profiles = settings.profiles;
-    const save = actions(button("Back to schedule", "backToSchedule", "", "primary"));
-    if (this.editingStages) return this.stageEditor(settings.stages) + save;
+    const save = `<div class="editor-actions">${button("Back to schedule", "backToSchedule")}
+      ${this.saveButton("Save schedule","schedules")}</div>`;
+    if (this.editingStages) return save + this.stageEditor(settings.stages);
     const choices = profiles.map((p, i) => [String(i), p.name]);
     const shows = Object.entries(this.data.shows).map(([id, show]) => [id, show.name])
       .sort((a, b) => byName.compare(a[1], b[1]));
@@ -1150,7 +1283,7 @@ export class StudioEditor {
         }, "number", {optional:true, compact:true})}</div>` : "";
       return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>${speed}</div>`;
     });
-    return `<div class="everyday-head"><h1>Profiles</h1>${button("Edit stages", "editStages")}
+    return save + `<div class="everyday-head"><h1>Profiles</h1>${button("Edit stages", "editStages")}
       ${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
       ${profile ? `<div class="paper"><div class="profile-choice">${on}<div class="everyday-tools">${picker}
         ${button("Remove", "removeProfile", "", "remove")}</div></div>
@@ -1160,8 +1293,7 @@ export class StudioEditor {
             for (const option of select.options)
               if (option.value === String(this.selected)) option.textContent = v;
         })}
-        ${rows.join("")}</div>` : hint(shows.length ? "Add a profile to choose lighting for each stage." : "Share a show to get started.")}
-      ${save}`;
+        ${rows.join("")}</div>` : hint(shows.length ? "Add a profile to choose lighting for each stage." : "Share a show to get started.")}`;
   }
 
   propertyInput(field, values, key, setup = false) {
@@ -1196,7 +1328,7 @@ export class StudioEditor {
     const title = attrs ? "Custom Attributes" : buildings ? "Buildings" : "Show Categories";
     const rows = this.setupItems();
     const site = buildings && Object.values(this.data.maps).some(map => map.runs.length)
-      ? '<canvas class="site-layout" role="img" aria-label="Building placement"></canvas>' : "";
+      ? '<div class="site-north"><canvas class="site-layout" role="img" aria-label="Building placement"></canvas><b>↑ N</b></div>' : "";
     const types = { boolean: "Yes / No", number: "Number", text: "Text" };
     if (this.item) {
       const f = this.item;
@@ -1212,9 +1344,10 @@ export class StudioEditor {
             this.render();
           }, "select", {items: Object.entries(types)}) + this.propertyInput(f, f, "default", true)
           : buildings ? this.buildingFields(f, rows) : "");
-      return `<h1>${title}</h1>${site}<div class="paper">${content}
-        ${actions(button(this.removing ? "Remove" : "Save", "saveRow", "", this.removing ? "remove" : "primary"),
-          button("Cancel", "cancelRow"))}</div>`;
+      return `<div class="editor-actions"><h1>${title}</h1>
+        ${button("Cancel", "cancelRow")}${this.removing ? "" : this.saveButton("Save", "row", "saveRow")}</div>
+        ${site}<div class="paper">${content}
+        ${this.removing ? button("Remove", "saveRow", "", "remove") : ""}</div>`;
     }
     return `<div class="inline"><h1>${title}</h1>${button("Add " + noun, "editRow", rows.length, "primary")}</div>
       ${site}<div class="setup-list">${rows.map((r, i) => {
@@ -1261,7 +1394,13 @@ export class StudioEditor {
         select("Align", "align", [["start", along ? "Left edges" : "Front edges"], ["centre", "Centres"], ["end", along ? "Right edges" : "Rear edges"]]) +
         distance("Gap (" + f.unit + ")", "gap", 0) + distance("Offset (" + f.unit + ")", "offset") : ""}
       ${distance("Ground height (" + f.unit + ")", "ground")}
-      ${distance("Rotation (°)", "rotation", -360, 360)}</div>`;
+      ${this.field("Front faces", this.customAngle ? "Custom" : facing(f.rotation), value => {
+        this.customAngle = value === "Custom";
+        if (!this.customAngle) f.rotation = turn(value);
+        this.render();
+      }, "select", {items: [...compass, "Custom"].map(v => [v,v])})}
+      </div>${this.customAngle || facing(f.rotation) === "Custom" ? `<details class="guide" open>
+        <summary>Advanced</summary>${distance("Rotation (°)", "rotation", -360, 360)}</details>` : ""}`;
   }
 
   async saveRows(items) {
@@ -1281,7 +1420,8 @@ export class StudioEditor {
     item.annual ??= false;
     item.start ??= "";
     item.end ??= "";
-    return `<h1>Schedule</h1><div class="paper">
+    return `<div class="editor-actions"><h1>Schedule</h1>${button("Cancel","nav","Schedules")}
+      ${this.saveButton("Save schedule","schedules")}</div><div class="paper">
       ${this.bind(item, "name", "Schedule name")}
       ${this.bind(item, "default", "Default schedule", "checkbox")}
       ${this.properties(item)}
@@ -1330,14 +1470,12 @@ export class StudioEditor {
         .sort(([, a], [, b]) => byName.compare(a.name, b.name))
         .filter(([key]) => !random || !item.shows.includes(key))
         .map(([key, s]) => button("+ " + s.name, "member", key))) : hint("Save a shared show first.")}`}
-      </div>${actions(button("Save schedule", "save", "schedules", "primary"), button("Cancel", "nav", "Schedules"))}`;
+      </div>`;
   }
 
   overview(picker, free) {
     return `<div class="setup-tools">${picker}
-      <button class="primary" data-action="save" data-arg="maps" aria-label="Save" title="Save">
-        ${icon("save")}<span>Save</span>
-      </button>
+      ${this.saveButton("Save", "maps")}
     </div>
     <div class="setup-top"><canvas aria-label="3D bulb layout"></canvas>
       <div class="setup-camera">
@@ -1434,6 +1572,7 @@ export class StudioEditor {
   }
 
   openMap(key) {
+    this.original = undefined;
     this.device = key;
     const d = this.data.controllers[key];
     this.layout = structuredClone(this.data.maps[key] || { counts: d?.counts || [], runs: [] });
@@ -1838,8 +1977,11 @@ export class StudioEditor {
     const others = this.item.groups.flatMap(parts)
       .filter((t) => t !== target && t.controller === target.controller);
     const occupied = new Set(others.flatMap((t) => t.bulbs));
-    const conflict = ids.find((n) => occupied.has(n));
-    if (conflict) throw Error(`Bulb ${conflict} is already in another group or selection.`);
+    const conflict = ids.find(n => occupied.has(n));
+    if (conflict) {
+      const hit = overlaps(this.item.groups,{...target,bulbs:[conflict]},target)[0];
+      throw Error(`Bulb ${conflict} is already in another group or selection · ${groupTitle(hit.group,hit.index)} · ${this.partName(hit.target)}.`);
+    }
   }
 
   accentSelection() {
@@ -1854,7 +1996,6 @@ export class StudioEditor {
     }
     const picks = accents(ids, this.pattern, group.bulbs);
     if (!picks.length) throw Error("No bulbs match. Check the selection and offset.");
-    this.checkConflict(group, picks);
     return { ids, picks };
   }
 
@@ -1993,7 +2134,7 @@ export class StudioEditor {
   summarize() {
     const g = this.item.groups[this.selected];
     if (!g) return;
-    this.main.querySelector("#show-scope").selectedOptions[0].textContent = groupName(g, this.selected);
+    this.main.querySelector("#show-scope").selectedOptions[0].textContent = this.scopeName(g, this.selected);
     const target = this.target(g);
     const summary = (key, html) => {
       const node = this.main.querySelector(`[data-summary="${key}"]`);
@@ -2004,7 +2145,7 @@ export class StudioEditor {
       return `<i role="img" aria-label="${label}" title="${label}" style="background:${rgb(color)}"></i>`;
     };
     const overrides = sum(g.targets.map((part) => Object.keys(part.bulb_levels ?? {}).length));
-    summary("colours", g.colors.slice(0, 6).map((color) => dot(color)).join("") +
+    summary("colours", g.colors.slice(0, 6).map((color,i) => dot(colourWord(color,colourLevel(g,i)))).join("") +
       (g.colors.length > 6 ? `+${g.colors.length - 6}` : "") +
       `<span>${icon("brightness")} ${percent(g.level)} group</span>` +
       (overrides ? `<span>${overrides} bulb override${overrides === 1 ? "" : "s"}</span>` : ""));
@@ -2013,6 +2154,12 @@ export class StudioEditor {
     summary("animation", g.animation
       ? `${modeOf(g.animation)} · Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} ${dot(g.background ?? 0, "Background ")}`
       : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
+    for (const row of this.main.querySelectorAll(".palette-row")) {
+      const key = row.dataset.word, word = colourValue(g, key);
+      row.querySelector("i").style.background = rgb(word);
+      row.querySelector("output").textContent = percent(colourLevel(g,key));
+      if (row.hasAttribute("data-slot")) row.querySelector("strong").textContent = this.paletteTitle(word);
+    }
     for (const strip of this.main.querySelectorAll("[data-colour]")) {
       const key = strip.dataset.colour;
       const color = colourValue(g, key);
@@ -2062,27 +2209,133 @@ export class StudioEditor {
     });
   }
 
+  partName(target) {
+    const zone = this.currentZone(target);
+    const app = this.data.controllers[target.controller]?.native?.[target.zone];
+    if (zone) return zone.name;
+    if (target.zone) return app?.name ?? "Missing zone";
+    const ranges = bulbRanges(target.bulbs);
+    return !target.bulbs.length ? "Choose bulbs" : "Bulbs " + (ranges.length > 42 ? ranges.slice(0,39)+"…" : ranges);
+  }
+
+  memberRows(group) {
+    const controllers = new Set(group.targets.map(t => t.controller));
+    const rows = [...controllers].map(key => {
+      const device = this.data.controllers[key];
+      return `<h3>${escape(device?.name ?? "Missing controller")}</h3>` + group.targets.map((t,i) => {
+        if (t.controller !== key) return "";
+        const name = escape(this.partName(t));
+        const control = (label,action,symbol) => `<button data-action="${action}" data-arg="${i}" title="${label}"
+          aria-label="${label} ${name}">${icon(symbol)}</button>`;
+        return `<div class="member-line"><button class="part-focus" data-action="focusPart" data-arg="${i}"
+          ${t === this.target(group) ? 'aria-current="true"' : ""}><span>${name}
+          <small>${bulbCount(t.bulbs.length)}</small></span></button>
+          ${control("Edit","editPart","pencil")}${t.bulbs.length || group.targets.length > 1 ? control("Remove","dropPart","remove") : ""}</div>`;
+      }).join("");
+    });
+    const offers = combinations(group,this.data).map(({zone,count},i) =>
+      button(`Combine ${count} selections into ${zone.name}`,"combine",i,"offer"));
+    return `<div class="members">${rows.join("")}${offers.join("")}
+      ${this.undoMembership ? button("Undo selection change","undoMembership") : ""}</div>`;
+  }
+
+  // Each proposal replaces just the requested selection, or appends one.
+  // Review all affected groups before swapping the in-memory document.
+  assign(group, additions, replace, label, dialog = null, zones = [], patternSource) {
+    const old = this.item.groups;
+    let plan;
+    try {
+      plan = planSelection(old,group,additions,replace,this.data);
+    } catch (error) {
+      if (!dialog) throw error;
+      dialog.querySelector("[role=alert]").textContent = error.message;
+      return;
+    }
+    const accept = () => {
+      this.undoMembership = {groups:old,selected:this.selected, index:group.targets.indexOf(this.target(group))};
+      // Keep the editing context when a reviewed change replaces the group.
+      const previous = this.target(group);
+      this.item.groups = plan.groups;
+      this.selected = plan.selected;
+      const edited = plan.groups[plan.selected];
+      this.targetIndex.set(edited,plan.index);
+      if (this.renderedGroup === group) this.renderedGroup = edited;
+      if (this.modeMemory.has(group)) this.modeMemory.set(edited,this.modeMemory.get(group));
+      if (previous === replace && this.pattern?.group === previous && !zones.length) {
+        this.pattern.group = edited.targets[plan.index];
+        if (patternSource) this.pattern.source = patternSource;
+      }
+      const open = new Set([...this.main.querySelectorAll(".fold[open]")].map(el => el.dataset.fold));
+      open.add("bulbs");
+      this.groupFolds.set(edited,open);
+      additions.forEach((addition,i) => {
+        const part = edited.targets[plan.index+i];
+        if (zones[i]) {
+          this.zoneChoices.set(part,zones[i]);
+          if (group.animation) this.modeMemory.set(part,{static:{bulbs:[...zones[i].bulbs]}});
+        }
+      });
+      this.camera.side = null;
+      this.pendingBulbs = null;
+      dialog?.close();
+      this.markEdited(true);
+      this.render();
+      this.main.querySelector(".member-line [aria-current]")?.scrollIntoView({block:"nearest"});
+    };
+    if (!plan.changes.length) return accept();
+    const moved = plan.changes.filter(c => c.group !== group).reduce((n,c) => n+c.taken.length,0);
+    const free = additions.reduce((n,t) => n+t.bulbs.length,0) - plan.changes.reduce((n,c) => n+c.taken.length,0);
+    const review = document.createElement("dialog");
+    review.className = "bulb-dialog transfer";
+    review.setAttribute("aria-label","Review selections");
+    const title = moved ? `Move ${bulbCount(moved)} to ${groupName(group,this.selected)}?` : "Combine selections?";
+    review.innerHTML = `<h2>${escape(title)}</h2><p>${escape(label)}${free ? " · " + free + " available" : ""}</p>
+      ${plan.changes.map(({group:owner,index,source,taken,retained}) => {
+        const d = this.data.controllers[source.controller];
+        const remainder = retained.map(t => this.partName(t)).join(", ");
+        return `<div class="impact"><strong>${escape(groupTitle(owner,index))}</strong>
+          <small>${escape(d.name)} · ${escape(this.partName(source))} · ${bulbCount(taken.length)}</small>
+          ${remainder ? `<small>Keep ${escape(remainder)}</small>` : ""}</div>`;
+      }).join("")}
+      ${plan.empty.map(name => `<p><strong>${escape(name)} will be empty and removed.</strong></p>`).join("")}
+      ${hint("Changing selections can restart colour order and animation timing.")}
+      <div class="actions"><button>Cancel</button><button class="primary">${moved ? "Move &amp; add" : "Combine"}</button></div>`;
+    review.querySelector("button").onclick = () => review.close();
+    review.querySelector(".primary").onclick = () => {review.close();accept();};
+    this.main.append(review);
+    review.onclose = () => review.remove();
+    review.showModal();
+  }
+
+  assignBulbs(group,target,ids,levels=target.bulb_levels,source) {
+    const replacement = {...target};
+    selectBulbs(replacement,ids,levels);
+    this.assign(group,[replacement],target,bulbRanges(ids),null,[],source);
+  }
+
   chooseZones(group) {
     const dialog = document.createElement("dialog");
     dialog.className = "bulb-dialog";
     dialog.setAttribute("aria-label", "Show Zones");
     const options = [];
-    const assigned = this.item.groups.flatMap(parts);
     const rows = this.availableZones().map(({ device, target, zones }) => {
-      const sameDevice = assigned.filter((t) => t.controller === target.controller);
-      const occupied = new Set(sameDevice.flatMap((t) => t.bulbs));
-      const patterns = sameDevice.filter((t) => t.zone).length;
       const labels = zones.map((zone) => {
         const link = zoneLink(zone, device.native ?? {});
-        const reason = zone.bulbs.some((n) => occupied.has(n)) ? "In use"
-          : group.animation && (!link.key || effectIssue(device)) ? "Static only" : "";
-        options.push({ target, zone, link, patterns, reason });
+        const hits = overlaps(this.item.groups, {...target,bulbs:zone.bulbs});
+        const free = zone.bulbs.length - hits.reduce((n,h) => n+h.taken.length,0);
+        const already = hits.length === 1 && hits[0].group === group && !free &&
+          hits[0].target.bulbs.length === zone.bulbs.length;
+        const reason = already ? "Already in this group" : group.animation && !link.key ? "Static only"
+          : group.animation ? effectIssue(device) : "";
+        const detail = [hits.length ? `${free} of ${zone.bulbs.length} available` : bulbCount(free),
+          ...hits.map(h => `${groupTitle(h.group,h.index)} · ${this.partName(h.target)} (${h.taken.length})`)].join(" · ");
+        options.push({target,zone,link,reason,detail});
         return `<label class="check"><input type="checkbox"><span>${escape(zoneTitle(zone))}<small></small></span></label>`;
       });
       return `<h3>${escape(device.name)}</h3><div class="zone-runs">${labels.join("")}</div>`;
     });
     dialog.innerHTML = `<h2>Show Zones</h2>${options.some(o => o.zone.favourite) ? '<label class="check"><input type="checkbox" data-stars>Favourites only</label>' : ""}<div class="zone-choices">${rows.join("")}</div>
-      <div class="actions"><button>Cancel</button><button class="primary">Add</button></div>`;
+      <div role="alert"></div><div class="actions"><button>Cancel</button><button class="primary">Add</button></div>`;
     const boxes = [...dialog.querySelectorAll(".zone-choices input")];
     const add = dialog.querySelector(".primary");
     const selected = () => options.filter((_, i) => boxes[i].checked);
@@ -2090,7 +2343,7 @@ export class StudioEditor {
     const replace = !current.bulbs.length;
     const update = () => {
       const picks = selected();
-      const capacity = 128 - assigned.length + Number(replace);
+      dialog.querySelector("[role=alert]").textContent = "";
       const used = new Map();
       for (const { target, zone } of picks) {
         if (!used.has(target)) used.set(target, { count: 0, bulbs: new Set() });
@@ -2099,15 +2352,12 @@ export class StudioEditor {
         for (const bulb of zone.bulbs) entry.bulbs.add(bulb);
       }
       boxes.forEach((box, i) => {
-        const { target, zone, patterns, reason } = options[i];
+        const { target, zone, detail, reason } = options[i];
         box.parentElement.hidden = !box.checked && !zone.favourite && !!dialog.querySelector("[data-stars]:checked");
         const other = used.get(target);
-        const status = reason || (!box.checked && (
-          picks.length >= capacity ? "Selection limit"
-          : group.animation && patterns + (other?.count ?? 0) >= 4 ? "Zone limit"
-          : other && zone.bulbs.some((n) => other.bulbs.has(n)) ? "Overlap" : ""));
+        const status = reason || (!box.checked && other && zone.bulbs.some(n => other.bulbs.has(n)) ? "Overlaps another pick" : "");
         box.disabled = !!status;
-        box.parentElement.querySelector("small").textContent = status || bulbCount(zone.bulbs.length);
+        box.parentElement.querySelector("small").textContent = status || detail;
       });
       add.disabled = !picks.length;
       add.textContent = picks.length ? `Add (${picks.length})` : "Add";
@@ -2115,23 +2365,11 @@ export class StudioEditor {
     dialog.addEventListener("change", update);
     dialog.querySelector("button").onclick = () => dialog.close();
     add.onclick = () => {
-      const additions = selected().map(({ target, zone, link }) => {
-        const next = { ...target, bulbs: [...zone.bulbs] };
-        this.zoneChoices.set(next, zone);
-        if (group.animation) {
-          this.modeMemory.set(next, { static: { bulbs: next.bulbs } });
-          next.zone = link.key;
-          next.bulbs = [...link.native.bulbs];
-        }
-        return next;
-      });
-      const index = replace ? group.targets.indexOf(current) : group.targets.length;
-      group.targets.splice(index, Number(replace), ...additions);
-      this.targetIndex.set(group, index);
-      this.main.querySelector(".selection-tools").open = false;
-      this.markEdited();
-      dialog.close();
-      this.render();
+      const picks = selected();
+      const additions = picks.map(({target,zone,link}) => group.animation ?
+        {...target,zone:link.key,bulbs:[...link.native.bulbs]} : {...target,bulbs:[...zone.bulbs]});
+      this.assign(group,additions,replace ? current : null,
+        picks.map(p => p.zone.name).join(", "),dialog,picks.map(p => p.zone));
     };
     this.main.append(dialog);
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
@@ -2143,25 +2381,58 @@ export class StudioEditor {
     return Object.keys(this.data.favourites ?? {}).find((key) => this.data.favourites[key].color === color);
   }
 
-  colourFields(label, color, update, key = "background", remove = "") {
-    const saved = Object.values(this.data.favourites ?? {}).map(({ color }, i) => [`Favourite ${i + 1}`, color]);
+  paletteTitle(color) {
+    return presets.find(([,word]) => color === word)?.[0] ?? rgb(color).toUpperCase();
+  }
+
+  colourFields(label, color, update, key = "background", group = this.item.groups[this.selected]) {
+    const slot = Number.isInteger(key);
+    const level = colourLevel(group, key);
+    const open = this.openColour?.group === group && String(this.openColour.key) === String(key);
+    const control = (title, action, symbol, value = key, disabled = false) =>
+      `<button type="button" data-action="${action}" data-arg="${value}" title="${title}" aria-label="${title}"
+        ${disabled ? "disabled" : ""}>${icon(symbol)}</button>`;
+    const row = `<div class="palette-row" data-word="${key}" ${slot ? `data-slot="${key}"` : ""}>
+      ${slot ? `<button type="button" class="handle" aria-label="Reorder colour ${key+1}" data-action="openColor"
+        data-arg="${key}" title="Drag to reorder">${icon("grab")}</button>` : ""}
+      <button type="button" class="palette-edit" data-action="openColor" data-arg="${key}"
+        aria-expanded="${open}" aria-label="Edit ${label.toLowerCase()}">
+        <i style="background:${rgb(color)}"></i><strong>${slot ? escape(this.paletteTitle(color)) : label}</strong>
+        <output>${percent(level)}</output>${icon("pencil")}</button>
+      ${slot ? control("Duplicate colour " + (key+1),"copyColor","copy",key,group.colors.length >= 20) +
+        control("Remove colour " + (key+1),"removeColor","remove",key,group.colors.length === 1) : ""}
+    </div>`;
+    if (!open) return row;
+    const saved = Object.values(this.data.favourites ?? {}).map(({color},i) => [`Favourite ${i+1}`, color]);
     const swatches = [...saved, ...presets].map(([name, value], i) =>
       `<button type="button" data-action="swatch" data-arg="${key}/${value}"
         class="${saved.length && i === saved.length ? "saved" : ""}" aria-label="${name}" title="${name}">
         <span style="background:${rgb(value)}"></span></button>`).join("");
-    return `<div role="group" aria-label="${label} options"><div class="swatch">
-      ${this.field(label, rgb(color & 0xffffff), (hex) => {
+    const channel = (name, shift) => this.field(name, (color >>> shift) & 255, (v,input) => {
+      if (!input.validity.valid) throw Error("Use 0–255.");
+      color = ((color & ~(255 << shift)) | (v << shift)) >>> 0;
+      update(color);
+      this.main.querySelector(".palette-editor input[type=color]").value = rgb(color & 0xffffff);
+    }, "number");
+    const white = key === "rocket" ? "Rocket white" : key === "background" ? "Background white" : "White";
+    return row + `<div class="palette-editor" role="group" aria-label="${label} options">
+      <div class="swatch">
+      ${this.field(label, rgb(color & 0xffffff), hex => {
         color = pack(hex, color >>> 24);
         update(color);
+        this.main.querySelectorAll(".channels input").forEach((el,i) => {el.value = (color >>> (8*i)) & 255;});
       }, "color")}
-      ${this.field(key === "rocket" ? "Rocket white" : label === "Background" ? "Background white" : "White", color >>> 24, (v) => {
-        if (v < 0 || v > 255) throw Error("White must be between 0 and 255.");
-        color = pack(rgb(color & 0xffffff), v);
-        update(color);
-      }, "number")}${remove}</div>
+      ${this.brightness("Colour brightness", level, v => setColourLevel(group,key,v))}</div>
       <div class="colour-strip" data-colour="${key}">
         <button type="button" data-action="favourite" data-arg="${key}"></button>${swatches}
-      </div></div>`;
+      </div>
+      <details><summary>Advanced</summary><div class="channels">
+        ${channel("Red",0)}${channel("Green",8)}${channel("Blue",16)}${channel(white,24)}
+      </div></details>
+      <div class="actions">
+      ${slot ? control("Move colour up","moveColor","up",key+"/"+(key-1),key===0) +
+        control("Move colour down","moveColor","down",key+"/"+(key+1),key===group.colors.length-1) : ""}
+      ${button("Done","openColor",key)}</div></div>`;
   }
 
   tuneBulb(group, target, initial) {
@@ -2187,7 +2458,7 @@ export class StudioEditor {
         <label>Bulb<input type="number" required min="1" max="${total}" inputmode="numeric"></label>
         <button aria-label="Next bulbs">›</button>
       </div>
-      <div class="bulb-grid"></div>
+      <div class="bulb-grid"></div><div role="alert"></div>
       <label class="check"><input type="checkbox"><span></span></label>
       <div class="adjust">
         <div class="percentage"><label>Brightness<input type="number" required min="0" max="100" inputmode="numeric"></label></div>
@@ -2215,14 +2486,15 @@ export class StudioEditor {
         cell.setAttribute("aria-pressed", String(included.has(n)));
         if (n === bulb) cell.setAttribute("aria-current", "true");
         cell.toggleAttribute("data-custom", included.has(n) && levels[n] !== undefined);
-        cell.disabled = !!reason && !included.has(n);
+        cell.disabled = hidden.has(n) && !included.has(n);
         cell.onclick = () => select(n);
         grid.append(cell);
       }
       check.checked = included.has(bulb);
-      check.disabled = !check.checked && (hidden.has(bulb) || occupied.has(bulb));
-      check.nextElementSibling.textContent = check.disabled
-        ? hidden.has(bulb) ? "Hidden" : "In use" : "Include bulb";
+      check.disabled = !check.checked && hidden.has(bulb);
+      const owner = occupied.has(bulb) && overlaps(this.item.groups, {controller:target.controller,bulbs:[bulb]}, target)[0];
+      check.nextElementSibling.textContent = check.disabled ? "Hidden" :
+        owner ? `Move from ${groupTitle(owner.group,owner.index)}` : "Include bulb";
       brightness.disabled = !check.checked || check.disabled;
       brightness.value = asPercent(levels[bulb] ?? group.level);
       updateLevel();
@@ -2267,6 +2539,12 @@ export class StudioEditor {
     done.onclick = () => {
       if (!jump.reportValidity() || !brightness.reportValidity()) return;
       const ids = [...order].filter((n) => included.has(n));
+      if (ids.some(n => occupied.has(n))) {
+        const part = {...target};
+        selectBulbs(part, ids, levels);
+        this.assign(group,[part],target,bulbRanges(ids),dialog);
+        return;
+      }
       selectBulbs(target, ids, levels);
       this.levelBulb = bulb;
       this.bulbGroup = target;
@@ -2407,17 +2685,10 @@ export class StudioEditor {
     if (group.animation && issue) throw Error(issue);
     if (group.animation && !link.key)
       throw Error("Choose Static or link this Show Zone to a supported app zone in Setup.");
-    this.checkConflict(target, item.bulbs);
-    this.zoneChoices.set(target, item);
-    if (group.animation) {
-      target.zone = link.key;
-      target.bulbs = [...link.native.bulbs];
-      this.modeMemory.set(target, { static: { bulbs: [...item.bulbs] } });
-    } else {
-      selectBulbs(target, [...item.bulbs]);
-      this.pattern.source = `zone/${index}`;
-    }
-    this.markEdited();
+    const part = {...target};
+    if (group.animation) Object.assign(part,{zone:link.key,bulbs:[...link.native.bulbs]});
+    else selectBulbs(part,[...item.bulbs]);
+    this.assign(group,[part],target,item.name,null,[item]);
   }
 
   nativeSelection(target, multiple) {
@@ -2456,6 +2727,7 @@ export class StudioEditor {
       if (memory.mirror) group.mirror_colors = true;
       delete group.animation;
       delete group.effect_settings;
+      delete group.rocket_level;
       return;
     }
     if (!group.animation) {
@@ -2482,6 +2754,7 @@ export class StudioEditor {
     const preferred = memory[mode] ?? (mode === "Stationary" ? "pulse" : "wave");
     group.animation = effects.includes(preferred) ? preferred : effects[0];
     delete group.effect_settings;
+    delete group.rocket_level;
   }
 
   groupControls(group) {
@@ -2504,13 +2777,12 @@ export class StudioEditor {
     if (!count || !same(target.counts, d?.counts))
       return choices + picker + hint("Controller or outputs changed. Remove this group or choose a new controller.") + remove;
     const palette = group.colors.map((color, i) =>
-      this.colourFields(`Colour ${i + 1}`, color, (v) => { group.colors[i] = v; }, i,
-        group.colors.length > 1 ? button("Remove", "removeColor", i) : "")
+      this.colourFields(`Colour ${i + 1}`, color, v => { group.colors[i] = v; }, i)
     ).join("");
     const colours = this.fold("colours", "Colours &amp; brightness", `
       ${this.brightness("Relative brightness", group.level, (level) => { group.level = level; })}
       ${palette}${group.colors.length < 20 ? button("+ Colour", "addColor") : ""}
-      ${animated ? hint("Brightness applies to the entire native pattern.") :
+      ${animated ? "" :
         this.bind(group, "mirror_colors", "Mirror colours from both ends", "checkbox") + this.bulbControls(group)}`);
     const animation = this.animationControls(group, issue);
     const zones = this.groupZones(target);
@@ -2521,7 +2793,7 @@ export class StudioEditor {
         const link = zoneLink(item, d.native ?? {});
         return [String(i), `${zoneTitle(item)} · ${link.status} · ${bulbCount(item.bulbs.length)}`];
       })],
-      view: true,
+      actionPicker: true, view: true,
     })}</div>` : "";
     let editingLevels;
     const selection = animated
@@ -2553,20 +2825,37 @@ export class StudioEditor {
             editingLevels = target.bulb_levels;
             input.addEventListener("change", () => { editingLevels = null; }, { once: true });
           }
+          const conflict = this.main.querySelector(".manual-transfer");
+          conflict.hidden = true;
+          this.pendingBulbs = null;
           const ids = checkVisible(numbers(v, count), runs);
-          this.checkConflict(target, ids);
+          try {
+            this.checkConflict(target, ids);
+          } catch (error) {
+            this.pendingBulbs = {target,ids,levels:editingLevels};
+            conflict.hidden = false;
+            conflict.querySelector("small").textContent = error.message;
+            throw error;
+          }
           selectBulbs(target, ids, editingLevels);
-        }, "text", { length: 400000 })}`;
-    const tools = picker + zonePicker +
+        }, "text", { length: 400000 })}
+        <div class="manual-transfer" hidden><small></small>
+          ${actions(button("Review transfer","reviewBulbs"),button("Reset","resetBulbs"))}</div>`;
+    const tools = `<div class="selection-switch">${this.selectionSwitcher(group)}</div>` + picker + zonePicker +
       (hidden.size ? hint(`Hidden bulbs · ${bulbRanges([...hidden].sort((a, b) => a - b))}`) : "") +
       selection + choices;
     const visual = !animated && runs.some(r => r.side && !r.hidden)
       ? button("Select by elevation", "visualBulbs") : "";
-    const targets = this.fold("bulbs", "Zones &amp; bulbs", visual + (hasZones
+    const targets = this.fold("bulbs", "Zones &amp; bulbs", this.memberRows(group) + visual + (hasZones
       ? actions(button(bulbTotal(group) ? "+ Show Zones" : "Choose Show Zones", "chooseZones", "", "primary")) +
         `<details class="selection-tools" ${this.selectionOpen ? "open" : ""}><summary>Edit selection</summary>${tools}</details>`
       : tools) + remove);
     return colours + animation + targets;
+  }
+
+  scopeName(group,i) {
+    const name = groupName(group,i);
+    return this.item.groups.some((g,n) => g !== group && groupName(g,n) === name) ? groupTitle(group,i) : name;
   }
 
   scopePicker(zones) {
@@ -2574,7 +2863,7 @@ export class StudioEditor {
     const selected = zones ? this.zoneIndex : this.selected;
     const order = zones?.map((_, i) => i).sort((a, b) => compareZones(zones[a], zones[b]));
     const labels = zones ? order.map(i => zoneTitle(zones[i]))
-      : mapping ? this.layout.runs.map(runName) : ["Full show", ...this.item.groups.map(groupName)];
+      : mapping ? this.layout.runs.map(runName) : ["Full show", ...this.item.groups.map((g,i) => this.scopeName(g,i))];
     const first = mapping ? 0 : -1; // Full show precedes group zero.
     const indexAt = i => zones ? order[i] : i + first;
     const kind = zones ? "Show Zone" : mapping ? "section" : "group";
@@ -2599,7 +2888,7 @@ export class StudioEditor {
   showControls(show) {
     const groups = show.groups.map((group, i) => {
       const membership = this.membership(group);
-      const colours = group.colors.slice(0, 3).map((c) => `<i style="background:${rgb(c)}"></i>`).join("");
+      const colours = group.colors.slice(0, 3).map((c,i) => `<i style="background:${rgb(colourWord(c,colourLevel(group,i)))}"></i>`).join("");
       return `<div class="group-row"><button type="button" class="group-link" data-action="membership" data-arg="${i}">
         <span class="group-colours" aria-hidden="true">${colours}</span>
         <span><strong>${escape(groupName(group, i))}</strong><small>${escape(membership)}</small></span>
@@ -2630,14 +2919,14 @@ export class StudioEditor {
     if (group) this.expanded = this.groupFolds.get(group) ?? new Set(bulbTotal(group) ? [] : ["bulbs"]);
     const settings = group
       ? this.bind(group, "name", "Group name", "text", { placeholder: `Group ${this.selected + 1}` }) +
-        `<div class="selection-switch">${this.selectionSwitcher(group)}</div>` + this.groupControls(group)
+        this.groupControls(group)
       : this.showControls(show);
-    return `<div class="designer-head">
+    return `<div class="editor-actions">${button("Cancel","nav","Shows")}
+      ${this.saveButton("Save draft","drafts")}${this.saveButton("Share show","shows")}</div>
+      <div class="designer-head">
       ${this.scopePicker()}
       <div id="preview" role="region" aria-label="Show preview"></div>
-      </div>${settings}
-      ${actions(button("Save draft", "save", "drafts"), button("Share show", "save", "shows", "primary"),
-        button("Cancel", "nav", "Shows"))}`;
+      </div>${settings}`;
   }
 
   leave() {
@@ -2669,6 +2958,8 @@ export class StudioEditor {
     this.selected = page === "Editor" ? -1 : 0;
     this.item = null;
     this.saved = {};
+    this.original = this.draftVersion = undefined;
+    this.openColour = this.undoMembership = this.pendingBulbs = null;
     this.pattern = this.mirror = null;
     if (page === "Setup") this.openMap(this.data.controllers[this.device] ? this.device : Object.keys(this.data.controllers)[0]);
     this.root.host.scrollTop = 0;
@@ -2681,6 +2972,13 @@ export class StudioEditor {
   async command(payload) {
     this.busy = true;
     this.main.inert = true;
+    const saving = payload.op === "save" && this.main.querySelector(".commit[data-arg='" +
+      (["attributes", "categories", "buildings"].includes(payload.section) ? "row" : payload.section) + "']");
+    if (saving) {
+      saving.setAttribute("aria-busy","true");
+      saving.disabled = true;
+      saving.querySelector("svg").outerHTML = icon("refresh");
+    }
     const dock = this.main.querySelector("#preview");
     const pending = { stop: "Restoring playback…", preview: "Applying whole show…" }[payload.op];
     if (dock && pending) {
@@ -2710,6 +3008,11 @@ export class StudioEditor {
       }
       throw error;
     } finally {
+      if (saving) {
+        saving.removeAttribute("aria-busy");
+        saving.querySelector("svg").outerHTML = icon(saving.dataset.arg === "shows" ? "share" : "save");
+        this.updateSaves();
+      }
       dock?.removeAttribute("aria-busy");
       dock?.removeAttribute("data-pending");
       this.main.inert = false;
@@ -2724,7 +3027,7 @@ export class StudioEditor {
     const target = group && this.target(group);
     const run = this.layout?.runs[this.selected];
     const other = ["shrink", "pause", "cancelRow", "unmapped", "stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera", "removeProfile", "power"];
-    if (!other.includes(action)) {
+    if (!other.includes(action) && !["reviewBulbs","resetBulbs"].includes(action)) {
       const invalid = this.main.querySelector(":invalid");
       if (invalid) {
         for (let el = invalid.closest("details"); el; el = el.parentElement.closest("details")) el.open = true;
@@ -2776,6 +3079,8 @@ export class StudioEditor {
           return;
         case "editRow":
         case "removeRow": {
+          this.original = undefined;
+          this.customAngle = false;
           this.row = Number(arg);
           if (this.page === "Buildings" && action === "removeRow" &&
               this.setupItems().some(b => b.relative === this.setupItems()[this.row].id))
@@ -2790,6 +3095,7 @@ export class StudioEditor {
           break;
         }
         case "cancelRow":
+          if (!this.leave()) return;
           this.item = null;
           this.dirty = false;
           break;
@@ -2873,27 +3179,13 @@ export class StudioEditor {
           this.selected = Math.max(0, this.selected - 1);
           this.markEdited();
           break;
-        case "backToSchedule": {
-          if (this.item.stages.some(s => !s.name.trim())) {
-            this.editingStages = true;
-            this.render();
-            throw Error("Name each stage.");
-          }
-          const first = this.item.stages[0].id;
-          const missing = this.item.profiles.findIndex(p => p.stages[first].hold);
-          if (missing >= 0) {
-            this.editingStages = false;
-            this.selected = missing;
-            this.render();
-            this.main.querySelector(".stage-choice select").focus();
-            throw Error("Choose a starting show for this profile.");
-          }
+        case "backToSchedule":
+          this.checkProfiles();
           this.item = this.profileSchedule;
           this.profileSchedule = null;
           this.page = "Rotation";
           this.editingStages = false;
           break;
-        }
         case "play": {
           const [sectionName, key] = this.main.querySelector("#play-choice").value.split("/");
           if (!key) return;
@@ -2984,6 +3276,7 @@ export class StudioEditor {
           copy.name = copyName(copy.name, existing.map((show) => show.name));
           this.go("Editor");
           this.item = copy;
+          this.original = null;
           this.markEdited();
           break;
         }
@@ -3007,7 +3300,8 @@ export class StudioEditor {
         }
         case "save": {
           const key = arg === "maps" ? this.device : this.saved[arg] || id();
-          const value = arg === "maps" ? this.mapDocument() : this.page === "Editor" ? showDocument(this.item) : this.item;
+          if (this.profileSchedule) this.checkProfiles();
+          const value = arg === "maps" ? this.mapDocument() : this.currentDocument();
           if (arg==="schedules" && value.default && Object.entries(this.data.schedules).some(([k,s])=>s.default&&k!==key)
             && !window.confirm("Replace the current default schedule?")) return;
           if (
@@ -3018,8 +3312,13 @@ export class StudioEditor {
             return;
           await this.command({ op: "save", section: arg, key, value, revision: this.data.revision });
           this.dirty = false;
-          if (arg === "maps") this.openMapAfterSave();
-          else if (arg === "drafts") this.saved.drafts = key;
+          if (arg === "maps") {
+            this.openMapAfterSave();
+            this.original = undefined;
+          } else if (arg === "drafts") {
+            this.saved.drafts = key;
+            this.draftVersion = fingerprint(this.currentDocument());
+          }
           else {
             // A new show has no schedule and its name can differ from the search.
             if (arg === "shows" && !this.saved.shows) this.showQuery = this.categoryFilter = this.scheduleFilter = "";
@@ -3206,17 +3505,63 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
+        case "undoMembership": {
+          const previous = this.undoMembership;
+          if (!previous) return;
+          this.item.groups = previous.groups;
+          this.selected = previous.selected;
+          const restored = previous.groups[this.selected];
+          this.targetIndex.set(restored,previous.index);
+          this.groupFolds.set(restored,new Set(["bulbs"]));
+          this.markEdited();
+          break;
+        }
+        case "combine": {
+          const proposal = combinations(group,this.data)[Number(arg)];
+          this.assign(group,[proposal.target],null,proposal.zone.name,null,[proposal.zone]);
+          return;
+        }
+        case "focusPart":
+        case "editPart": {
+          this.targetIndex.set(group,Number(arg));
+          this.camera.side = null;
+          this.camera.full = false;
+          this.render();
+          const tools = this.main.querySelector(".selection-tools");
+          if (tools) tools.open = action === "editPart";
+          const node = action === "editPart" ? tools || this.main.querySelector(".selection-switch") : this.main.querySelector("#preview");
+          node?.scrollIntoView({block:"nearest"});
+          return;
+        }
+        case "dropPart": {
+          const index = Number(arg);
+          const targets = group.targets.filter((_,i) => i !== index);
+          this.undoMembership = {groups:this.item.groups,selected:this.selected,index:group.targets.indexOf(target)};
+          const next = {...group,targets:targets.length ? targets : [{controller:target.controller,counts:target.counts,bulbs:[]}]};
+          this.item.groups = this.item.groups.map(g => g === group ? next : g);
+          this.groupFolds.set(next,new Set(["bulbs"]));
+          this.markEdited(true);
+          break;
+        }
+        case "reviewBulbs":
+          if (this.pendingBulbs?.target === target) this.assignBulbs(group,target,this.pendingBulbs.ids,this.pendingBulbs.levels);
+          return;
+        case "resetBulbs":
+          this.pendingBulbs = null;
+          break;
         case "visualZone":
           selectElevation(this.main, { runs: this.layout.runs, selected: this.layout.show_zones[this.zoneIndex].bulbs,
             zones: true, save: this.updateMembers });
           return;
         case "visualBulbs": {
-          const occupied = new Set(this.item.groups.flatMap(parts)
-            .filter(t => t !== target && t.controller === target.controller).flatMap(t => t.bulbs));
-          selectElevation(this.main, {runs: this.groupRuns(target), selected: target.bulbs, occupied, save: ids => {
-            selectBulbs(target, ids);
-            this.markEdited();
-            this.render();
+          const occupied = new Map();
+          this.item.groups.forEach((owner,i) => {
+            for (const part of owner.targets) if (part !== target && part.controller === target.controller)
+              for (const n of part.bulbs) occupied.set(n,groupTitle(owner,i));
+          });
+          selectElevation(this.main, {runs:this.groupRuns(target), selected:target.bulbs, occupied, save:ids => {
+            try { this.assignBulbs(group,target,ids); }
+            catch (error) { this.message(error.message,true); }
           }});
           return;
         }
@@ -3246,33 +3591,27 @@ export class StudioEditor {
           this.markEdited();
           break;
         case "pattern": {
-          const { picks } = this.accentSelection();
-          selectBulbs(target, arg === "add" ? [...new Set([...target.bulbs, ...picks])] : picks);
-          this.markEdited();
-          break;
+          const {picks} = this.accentSelection();
+          this.assignBulbs(group,target,arg === "add" ? [...new Set([...target.bulbs,...picks])] : picks);
+          return;
         }
         case "useShowZone":
           this.useShowZone(group, Number(arg));
-          break;
+          this.summarize();
+          return;
         case "fromZone": {
           const zone = visibleNative(this.data.controllers[target.controller], this.groupRuns(target))[arg];
-          this.checkConflict(target, zone.bulbs);
-          selectBulbs(target, [...zone.bulbs]);
-          this.markEdited();
-          break;
+          this.assignBulbs(group,target,[...zone.bulbs]);
+          return;
         }
-        case "fromRun": {
-          const source = this.data.maps[target.controller].runs[Number(arg)];
-          this.checkConflict(target, bulbs(source));
-          selectBulbs(target, bulbs(source));
-          this.pattern.source = `run/${arg}`;
-          this.markEdited();
-          break;
-        }
+        case "fromRun":
+          this.assignBulbs(group,target,bulbs(this.data.maps[target.controller].runs[Number(arg)]),target.bulb_levels,"run/"+arg);
+          return;
         case "groupDevice":
           if (group.targets.length === 1 && target.bulbs.length) {
             delete group.animation;
             delete group.effect_settings;
+            delete group.rocket_level;
           }
           Object.assign(target, {
             controller: arg,
@@ -3289,11 +3628,12 @@ export class StudioEditor {
           if (arg === group.animation) return;
           group.animation = arg;
           delete group.effect_settings;
+          delete group.rocket_level;
           this.markEdited();
           break;
         case "effectSettings":
           if (arg) group.effect_settings = { ...effectDefaults[group.animation] };
-          else delete group.effect_settings;
+          else { delete group.effect_settings; delete group.rocket_level; }
           this.markEdited();
           break;
         case "mode":
@@ -3303,12 +3643,8 @@ export class StudioEditor {
           break;
         case "zone": {
           const zone = visibleNative(this.data.controllers[target.controller], this.groupRuns(target))[arg];
-          this.checkConflict(target, zone.bulbs);
-          this.modeMemory.delete(target);
-          target.zone = arg;
-          target.bulbs = [...zone.bulbs];
-          this.markEdited();
-          break;
+          this.assign(group,[{...target,zone:arg,bulbs:[...zone.bulbs]}],target,zone.name);
+          return;
         }
         case "resetLevel":
           delete target.bulb_levels[this.levelBulb];
@@ -3332,14 +3668,22 @@ export class StudioEditor {
           });
           break;
         }
+        case "openColor":
+          this.openColour = this.openColour?.group === group && String(this.openColour.key) === String(arg)
+            ? null : {group, key:arg};
+          break;
         case "addColor":
-          group.colors.push(0xffffff);
+        case "copyColor":
+        case "moveColor":
+        case "removeColor": {
+          const [index, to] = String(arg).split("/").map(Number);
+          const kind = action.slice(0,-5);
+          changePalette(group, kind, index, to);
+          const slot = kind === "move" ? to : kind === "copy" ? index+1 : group.colors.length-1;
+          this.openColour = kind === "remove" ? null : {group,key:slot};
           this.markEdited();
           break;
-        case "removeColor":
-          group.colors.splice(Number(arg), 1);
-          this.markEdited();
-          break;
+        }
         case "preview": {
           if (session && (!session.mine || session.kind !== action || session.restoring ||
               session.token !== this.previewToken))
@@ -3365,6 +3709,8 @@ export class StudioEditor {
       }
       this.render();
       if (action === "showPreview") this.main.querySelector("#preview").requestFullscreen?.().catch(() => {});
+      if (["openColor","copyColor","moveColor","addColor"].includes(action))
+        this.main.querySelector(".palette-editor")?.scrollIntoView({block:"nearest"});
       if (["scope", "pickZone", "membership", "removeGroup", "addGroup", "duplicateGroup"].includes(action)) {
         if (this.page === "Editor") {
           const host = this.root.host;

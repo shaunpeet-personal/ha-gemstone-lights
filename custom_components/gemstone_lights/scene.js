@@ -1,4 +1,5 @@
 // Projection, placement and screen-only colour sampling. All addresses stay controller-local.
+import { colourLevel, colourWord } from "./designer.js";
 import { rgb, track } from "./geometry.js";
 
 const feet = unit => unit === "ft" ? 1 : 1 / .3048;
@@ -125,9 +126,13 @@ const mix = (a, b, t) => [0,8,16,24].reduce((color, shift) =>
 // Native firmware timing isn't available. Sample smooth, repeatable effects
 // from a common time, including when only one wall of a pattern is visible.
 export function sample(group, index, seconds) {
-  const { colors, animation, background = 0, effect_settings: settings = {} } = group;
+  const { colors, animation, effect_settings: settings = {} } = group;
+  const background = colourWord(group.background ?? 0, colourLevel(group, "background"));
   const length = group.bulbs.length;
-  const color = i => colors[((Math.floor(i) % colors.length) + colors.length) % colors.length];
+  const color = i => {
+    const slot = ((Math.floor(i) % colors.length) + colors.length) % colors.length;
+    return colourWord(colors[slot], colourLevel(group, slot));
+  };
   if (!animation) return color(group.mirror_colors ? Math.min(index, length - 1 - index) : index);
   const i = group.reverse ? length - 1 - index : index;
   const t = seconds * (.14 + (group.speed ?? 128) / 135);
@@ -149,7 +154,7 @@ export function sample(group, index, seconds) {
       const sector = Math.min(count - 1, Math.floor(x * count));
       const time = fract(t * .5 + sector / count);
       const pos = x * count - sector, end = (settings.travel ?? 70) / 100;
-      if (time < .45) return mix(background, settings.rocket_color ?? base,
+      if (time < .45) return mix(background, settings.rocket_color == null ? base : colourWord(settings.rocket_color, colourLevel(group, "rocket")),
         Math.max(0, 1 - Math.abs(pos - end * time / .45) * 6));
       const burst = (time - .45) / .55;
       const shine = Math.max(0, 1 - Math.abs(Math.abs(pos - end) - burst * .78) * 4);
@@ -196,7 +201,7 @@ export function lamp(group, i, master, seconds) {
 
 // The same staged membership editor serves a Show Zone or one static target.
 // Keep the original order (also for reverse runs) and add new lamps at the end.
-export function selectElevation(root, {runs, selected, occupied = new Set(), zones, save}) {
+export function selectElevation(root, {runs, selected, occupied = new Map(), zones, save}) {
   const all = runs.flatMap((r, index) => !r.side ? [] : track(r).map(p => ({...p, index, side: r.side})));
   const sides = ["Front","Right","Rear","Left"].filter(side => all.some(p => p.side === side));
   if (!sides.length) return;
@@ -231,7 +236,7 @@ export function selectElevation(root, {runs, selected, occupied = new Set(), zon
       row.count += Number(chosen.has(n));
       row.total++;
       counts.set(index, row);
-      ctx.fillStyle = occupied.has(n) ? "#485564" : chosen.has(n) ? "#ffd05d" : "#5de5dc";
+      ctx.fillStyle = chosen.has(n) ? "#ffd05d" : occupied.has(n) ? "#a394bb" : "#5de5dc";
       ctx.beginPath();
       ctx.arc(u, v, r, 0, 2 * Math.PI);
       ctx.fill();
@@ -246,20 +251,19 @@ export function selectElevation(root, {runs, selected, occupied = new Set(), zon
       const button = document.createElement("button");
       button.textContent = `${runs[index].name || "Section " + (index+1)} · ${count}/${total}`;
       button.setAttribute("aria-pressed", count === total ? "true" : count ? "mixed" : "false");
-      button.disabled = !view.some(p => p.index === index && !occupied.has(p.n));
       button.onclick = () => change(view.filter(p => p.index === index));
       labels.append(button);
     }
     dialog.querySelector("b").textContent = `${chosen.size} bulb${chosen.size === 1 ? "" : "s"}`;
     const label = all.find(p => p.n === current);
     dialog.querySelector("output").textContent = anchor ? `From bulb ${anchor}…` :
-      label ? `${runs[label.index].name} · ${current}${occupied.has(current) ? " · In use" : ""}` : "";
+      label ? `${runs[label.index].name} · ${current}${occupied.has(current) ? " · " + occupied.get(current) : ""}` : "";
     undo.disabled = !history.length;
     clear.disabled = !view.some(p => chosen.has(p.n));
     done.disabled = zones && !chosen.size;
   };
   function change(points, remove) {
-    const ids = points.map(p => p.n).filter(n => !occupied.has(n));
+    const ids = points.map(p => p.n);
     if (ids.length) {
       history.push(new Set(chosen));
       if (history.length > 50) history.shift();
@@ -276,7 +280,6 @@ export function selectElevation(root, {runs, selected, occupied = new Set(), zon
     const p = nearest(view, canvas, x, y);
     if (!p) return;
     current = p.n;
-    if (occupied.has(current)) return draw();
     if (tool === "Sections") change(view.filter(q => q.index === p.index));
     else if (tool === "Range") {
       if (!anchor) { anchor = p.n; draw(); }

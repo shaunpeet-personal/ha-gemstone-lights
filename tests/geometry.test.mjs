@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import {
+  changePalette, colourWord, compass, facing, fingerprint, planSelection, turn,
+} from "../custom_components/gemstone_lights/designer.js";
 import { installation, lamp, sample } from "../custom_components/gemstone_lights/scene.js";
 import { draw, pack, reflectedRun, rgb, track } from "../custom_components/gemstone_lights/geometry.js";
 
@@ -286,4 +289,53 @@ test("screen samples preserve native controls, direction and zero levels", () =>
   assert.equal(lamp(group,0,0,.5),"#000000");
   assert.equal(lamp({...group,bulb_levels:{1:0}},0,255,0),"#000000");
   assert.notEqual(lamp({...group,animation:"glitter"},1,255,0),lamp({...group,animation:"glitter"},1,255,.3));
+});
+
+test("front direction preserves custom angles and round trips the compass", () => {
+  // Given the compass choices and a previous custom placement.
+  const existing = 17;
+  // When converting from a face to a rotation and back.
+  for (const name of compass) assert.equal(facing(turn(name)),name);
+  // Then legacy orientations keep their meaning.
+  assert.equal(facing(0),"South");
+  assert.equal(facing(90),"West");
+  assert.equal(facing(-270),"West");
+  assert.equal(facing(existing),"Custom");
+});
+
+test("an animated transfer preserves native order and rejects unmatched remainders atomically", () => {
+  // Given one animated selection and an empty static group.
+  const part = {controller:"a", counts:[10], bulbs:[1,2,3,4], zone:"all"};
+  const outline = {name:"Outline", targets:[part], animation:"wave"};
+  const next = {name:"Centre", targets:[{controller:"a",counts:[10],bulbs:[]}]};
+  const groups = [outline, next];
+  const before = structuredClone(groups);
+  const native = {all:{name:"All",bulbs:part.bulbs}};
+  const data = {controllers:{a:{counts:[10],name:"First",native}}, maps:{}};
+  const move = bulbs => planSelection(groups,next,[{controller:"a", counts:[10], bulbs}],next.targets[0],data);
+  // When a partial move lacks an exact native remainder, it is blocked.
+  assert.throws(()=>move([1,2]),/Outline .*matching native zone.*3–4/);
+  native.end = {name:"End",bulbs:[4,3]};
+  // Then a matching zone makes the move possible without changing the source document.
+  const update = move([1,2]);
+  assert.deepEqual(update.groups[0].targets,[{...part,zone:"end",bulbs:[4,3]}]);
+  assert.equal(update.selected,1);
+  const all = move([1,2,3,4]);
+  assert.deepEqual(all.empty,["Outline (Group 1)"]);
+  assert.equal(all.selected,0);
+  assert.deepEqual(groups,before);
+});
+
+test("RGBW levels survive palette reordering and preview without changing original channels", () => {
+  // Given a dimmed mixed colour beside a zero-brightness entry.
+  const group = {colors:[0xff0080ff,255],color_levels:[128,0],level:255,bulbs:[1,2]};
+  // When the palette is reordered.
+  changePalette(group,"move",0,1);
+  // Then the preview uses the matching level, including the white channel.
+  assert.deepEqual(group.color_levels,[0,128]);
+  assert.equal(colourWord(group.colors[1],128),0x80004080);
+  assert.equal(sample(group,0,0),0);
+  assert.equal(sample(group,1,0),0x80004080);
+  assert.equal(group.colors[1],0xff0080ff);
+  assert.notEqual(fingerprint({properties:{favourite:false}}),fingerprint({properties:{}}));
 });

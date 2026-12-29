@@ -383,6 +383,7 @@ async def exercise(hass, phase, vendor):
             "geometry.js",
             "preview.js",
             "scene.js",
+            "designer.js",
             "show_zones.js",
         ):
             assert (COMPONENT / filename).is_file()
