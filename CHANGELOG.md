@@ -1,5 +1,18 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.8
+
+- [Everyday](ROOFLINE_STUDIO.md#everyday-lighting) supports fixed, random or sequential
+  profile selection. Assign shows and optional levels to four stages. HA determines when to advance.
+- Switch on to start a unique matching schedule or Everyday. A tie reports a
+  conflict. Switch off to power down the lighting still owned by Studio.
+- Play a show, schedule or stage from the panel to take manual control.
+  Stage signals leave manual playback alone. Stop restores the original lighting.
+- New shows require opt-in for direct HA starts. Existing direct starts stay available.
+  Stop current follows the automatic session across midnight.
+- [Upgrade RC1 through RC7 in place](ROOFLINE_STUDIO.md#upgrade-to-rc8).
+  Keep a backup before saving new settings or shows.
+
 ## Roofline Studio 1.9.0-rc.7
 
 - Play identifies the affected controller and distinguishes an unavailable
@@ -9,7 +22,7 @@
 - Check delayed playback without restarting effects. If a controller
   powers on but keeps its previous identifiable design, verify ownership
   again and switch only its power back off. Leave other changes alone.
-- [Upgrade RC1 through RC6 in place](ROOFLINE_STUDIO.md#upgrade-to-rc7).
+- [Upgrade RC1 through RC6 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.7/ROOFLINE_STUDIO.md#upgrade-to-rc7).
   No library conversion or manual renaming is required.
 
 ## Roofline Studio 1.9.0-rc.6

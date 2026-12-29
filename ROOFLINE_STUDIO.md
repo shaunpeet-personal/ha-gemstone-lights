@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.7
+# Roofline Studio 1.9.0-rc.8
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,9 +9,9 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC7
+## Upgrade to RC8
 
-Use this procedure for RC1 through RC6. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC7. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -19,11 +19,13 @@ selection still saves in the original format.
 with multiple selections. This applies to both shared shows and private drafts.
 Builds without **Custom settings** cannot read groups saved with those
 options. Keep a backup from before editing for rollback.
+RC7 and earlier cannot use Everyday profiles or the direct activation flag on
+new shows. Restore the backup if reverting after saving these settings.
 
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.7**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.8**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -53,7 +55,7 @@ covered by it. Keep a separate backup of later work if needed.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.7**, restart HA and confirm the installed version.
+download **1.9.0-rc.8**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -61,7 +63,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.7` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.8` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -93,7 +95,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC6, use the [in-place upgrade](#upgrade-to-rc7).
+HACS 2.0.5. For RC1 through RC7, use the [in-place upgrade](#upgrade-to-rc8).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -425,6 +427,43 @@ numbers as needed. **Mirror colours from both ends** repeats the palette
 from the two ends of the selection toward its middle. Saving the show
 keeps these exact addresses even if the map subsequently changes.
 
+## Everyday lighting
+
+1. Share at least one show. Open **Everyday → Add profile** and name it.
+2. Choose a show for **Dusk**. While all four selections match, changing
+   Dusk fills the others. Choose different shows to change which bulbs are on.
+   All stages of one profile use the same controllers.
+3. Set an optional master level per stage. Blank uses the saved show level or a
+   permitted start override. A filled stage level takes priority. Enable **Allow
+   HA brightness override** on the show to edit these levels.
+4. Under **On activation**, choose one profile, a random profile, or the next
+   profile in list order. Save. The choice lasts through every stage of that
+   activation. Use the play button beside a stage to try it manually.
+
+The **Roofline Studio** switch and the power button on **Shows** use the same
+selection. A single matching schedule wins. A tie displays a warning and
+uses Everyday. Without a match, Everyday starts at Dusk. Configure at least
+one profile for fallback. Neither a date change nor a stage signal turns on
+idle lights. Studio contains no daily start, dimming or stop times.
+
+Use HA's **Switch: Turn on** action on the Roofline Studio switch. For each
+later transition use **Gemstone Lights: Set lighting stage** with `dusk`,
+`twilight`, `late` or `overnight`. For example, an automation can send
+
+```yaml
+- action: gemstone_lights.set_stage
+  data:
+    stage: twilight
+```
+
+Stage signals affect only an automated everyday session. Manual shows,
+rotations, previews and identification ignore them. Duplicate stage signals
+leave playback unchanged. Power off using **Switch: Turn off** to end
+lighting, including a manual show. Studio only powers down controllers it
+still owns. It ignores unrelated lighting and protects live previews and
+identification. **Stop** in the panel instead restores the lights from before
+the session, even after a manual handoff.
+
 ## Schedule presets
 
 Under **Schedules → New schedule**, add shows using the same controllers.
@@ -438,8 +477,8 @@ Use an optional inclusive date range, with annual recurrence if desired.
 For a season across New Year, enter the end date in the following year.
 Studio uses HA's local date. A single eligible dated preset takes priority
 over undated presets. With no dated match, a single eligible undated preset
-can serve as the everyday choice. A tie at the same priority requires a
-specific selection. **Play current** on Shows starts the unique match.
+can serve as a year-round rotation. A tie at the same priority falls back to
+Everyday on switch On. **Play current** on Shows starts the unique match.
 You can play a manual-only or out-of-season preset from its card with
 confirmation. It stays excluded from automatic selection and HA starts.
 
@@ -450,7 +489,8 @@ Use the panel or HA for daily decisions such as starting at sunset.
 ## Playback and automation
 
 Saved playback continues after closing the panel and has no preview timeout.
-Only one Studio session can run at once. Stop it before starting another.
+Only one Studio session can run at once. Use **Play** to take over a running
+show or schedule. Finish previews or identification before switching.
 
 **Preview live** replaces playback on every controller in the show, even
 when **Editing** displays a single group. Check the info icon before
@@ -469,7 +509,10 @@ restoration is pending, check the controller connection and choose **Retry**.
 The drawing returns once the session ends. Studio skips restoration when
 it detects that another writer has changed playback.
 
-Open **⋮** on a shared show or expand **Automation ID** on a schedule to
+New shows have **Allow direct HA activation** switched off under **Full show**.
+Enable it for exceptional triggers. Older shows retain direct access until
+you disable it. This setting leaves stage and schedule playback available.
+Open **⋮** on an opted-in show or expand **Automation ID** on a schedule to
 copy its ID into HA's action editor. The following actions require admin access.
 
 | Action | Required input | Purpose |
@@ -478,16 +521,20 @@ copy its ID into HA's action editor. The following actions require admin access.
 | `gemstone_lights.stop_show` | Same `show_id` | Restore that session |
 | `gemstone_lights.start_schedule` | `schedule_id` | Start an eligible preset in its configured order |
 | `gemstone_lights.stop_schedule` | Same `schedule_id` | End rotation and restore that session |
-| `gemstone_lights.start_current_schedule` | None | Start today's unique match |
-| `gemstone_lights.stop_current_schedule` | None | Stop only if today's unique match owns playback |
+| `gemstone_lights.start_current_schedule` | None | Start today's unique match or Everyday |
+| `gemstone_lights.stop_current_schedule` | None | Restore the automatic session, even after midnight |
+| `gemstone_lights.start_everyday` | None | Bypass schedule selection and start Everyday |
+| `gemstone_lights.stop_everyday` | None | Restore automated everyday lighting |
+| `gemstone_lights.set_stage` | `stage` | Change the active everyday stage |
 | `gemstone_lights.get_studio` | Response variable | Read the shared library, eligibility and playback |
 
 All start actions accept integer `brightness_pct` (0–100) and `speed` (0–255).
 A show uses only the overrides it explicitly permits. Pair each start with
 a stop in your own HA automations. HA decides the trigger and stop time. An
-active rotation continues across a date boundary until stopped. Repeating a
-start during playback is rejected. Stop for a different item cannot take
-ownership. A Studio admin can stop a session from the panel.
+active rotation continues across a date boundary until stopped. Repeated switch,
+current and everyday starts leave the active choice alone. Both automatic
+start actions accept an optional initial `stage` for Everyday. Targeted starts
+reject conflicting playback. Automation Stop actions cannot interrupt manual playback.
 
 To discover the library without a controller read, use this step in an HA
 script or automation.
@@ -505,10 +552,9 @@ The bulb count sums all selections. Presets
 include ordered show IDs, minutes, order, date range, annual recurrence,
 enabled state and eligibility. Private drafts, maps, favourites, session tokens and
 restoration data are excluded. Inspect `studio.current_schedule_id` or
-`studio.candidate_schedule_ids` before using a current action. The shortcut
-reports an error if there is no unique match. For playback across midnight,
-retain the starting ID and pass it to `stop_schedule` even if the season
-has changed.
+`studio.candidate_schedule_ids` for today's matches. `studio.everyday` exposes
+the selected mode, profiles and their stages. Switch attributes include the
+current profile, stage, manual ownership and schedule conflicts.
 
 `studio.playback` reports the Studio session state and, where applicable,
 the show and schedule IDs and names, one-based list position and next

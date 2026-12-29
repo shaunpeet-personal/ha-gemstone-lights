@@ -1,11 +1,11 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.7 · Prerelease for supervised testing.** Studio keeps your
-show and group names and sends compact labels to the controllers. Play
-identifies local connection and firmware problems separately. Studio also
-checks delayed responses and can undo a confirmed partial power-on.
+**1.9.0-rc.8 · Prerelease for supervised testing.** The Roofline Studio
+switch starts today's schedule or [Everyday lighting](ROOFLINE_STUDIO.md#everyday-lighting).
+Home Assistant signals each stage. Studio chooses the show and brightness.
+Manual Play takes control until you stop it or explicitly turn the switch off.
 
-**Back up HA before [upgrading from RC1 through RC6](ROOFLINE_STUDIO.md#upgrade-to-rc7).**
+**Back up HA before [upgrading from RC1 through RC7](ROOFLINE_STUDIO.md#upgrade-to-rc8).**
 Existing shows keep their groups. RC5 and earlier cannot read groups
 with multiple selections. Restore your backup when rolling those changes back.
 
@@ -98,7 +98,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.7**. The default branch still contains
+prereleases and select **1.9.0-rc.8**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the
