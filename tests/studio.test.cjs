@@ -420,6 +420,7 @@ async function designer(t, options = {}) {
         [b]: { counts: [12], runs: [{ ...run, x: 12, start: 2 }] },
       },
       shows: { ["e".repeat(32)]: show }, drafts: {}, schedules: {}, favourites: {}, revision: 1,
+      everyday: {mode:"fixed", selected:0, profiles:[], stages:[{id:"default", name:"Default"}]},
       effects: ["wave", "chase", "pulse", "fade", "multipulse", "accent"],
       session: busy ? { kind: "preview", mine: false, token: "f".repeat(32), due: Date.now() / 1000 + 300 } : null,
     };
@@ -567,13 +568,80 @@ test("Shows keeps IDs and confirmed deletion in the row menu and drafts private"
   assert.equal(await page.evaluate(() => window.commands.filter(({ op }) => op === "delete").length), 1);
 });
 
-test("Everyday edits four stages on a phone and manual Play hands off the current session", async (t) => {
+test("Everyday manages stages across profiles without changing existing assignments", async (t) => {
+  // Given two profiles on a new installation with one editable stage.
+  const { page, click, button, capture } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const demo = Object.values(window.workspace.shows)[0];
+    window.workspace.shows["1".repeat(32)] = { ...demo, name:"Wave", allow_brightness:true, allow_speed:true };
+  });
+  await click("Refresh");
+  await click("Everyday");
+  await click("Add profile");
+  await click("Add profile");
+  await page.getByRole("combobox", {name:"Default", exact:true}).selectOption({label:"Wave"});
+  await page.getByLabel("Default brightness").fill("25");
+  await page.getByLabel("Default speed").fill("0");
+  // When the user adds, renames and reorders the shared stage list.
+  await click("Edit stages");
+  assert.equal(await button("Remove stage").isDisabled(), true);
+  await page.getByLabel("Stage 1 name").fill('Dim & "quiet"');
+  await click("Add stage");
+  await page.getByLabel("Stage 2 name").fill("Welcome");
+  await button("Move up").last().click();
+  await click("Add stage");
+  await page.setViewportSize({width:320, height:740});
+  await capture("stage-editor");
+  assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  page.once("dialog", d => d.accept());
+  await button("Remove stage").last().click();
+  await click("Done");
+  await page.getByLabel("Welcome speed").fill("80");
+  await page.getByLabel("Welcome brightness").fill("90");
+  await click("Save");
+  await page.getByText("Everyday saved.").waitFor();
+  await capture("stage-profile");
+  // Then the original ID and individual levels survived. The new stage plays by ID.
+  const settings = await page.evaluate(() => window.workspace.everyday);
+  const first = settings.stages[0].id;
+  assert.deepEqual(settings.stages, [{id:first,name:"Welcome"},{id:"default",name:'Dim & "quiet"'}]);
+  assert.deepEqual(settings.profiles[0].stages, { default:{show:"e".repeat(32)}, [first]:{show:"e".repeat(32)} });
+  assert.deepEqual(settings.profiles[1].stages.default, {show:"1".repeat(32), speed:0, brightness_pct:25});
+  assert.deepEqual(settings.profiles[1].stages[first], {show:"1".repeat(32), speed:80, brightness_pct:90});
+  assert.equal(await page.getByLabel('Dim & "quiet" speed').inputValue(), "0");
+  await click("Edit stages");
+  await click("Add stage");
+  await click("Reset");
+  assert.equal(await page.locator(".stage-play").count(), 2);
+  await page.getByRole("combobox", {name:'Dim & "quiet"', exact:true}).selectOption({label:"No change"});
+  assert.equal(await page.locator(".stage-play").count(), 1);
+  await click("Edit stages");
+  await button("Move up").last().click();
+  await click("Save");
+  await page.getByText("Choose a starting show for this profile.").waitFor();
+  await click("Edit stages");
+  await button("Move up").last().click();
+  await click("Save");
+  await page.getByText("Everyday saved.").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.workspace.everyday.profiles[1].stages.default), {hold:true});
+  await click("Play Welcome");
+  const commands = await page.evaluate(() => window.commands.filter(m => !["status", "load", "save"].includes(m.op)));
+  assert.deepEqual(commands.map(m => m.op), ["play_everyday"]);
+  assert.equal(commands[0].stage, first);
+});
+
+test("Everyday edits RC8 stages on a phone and manual Play hands off the current session", async (t) => {
   // Given two shared shows with different brightness permissions.
   const { page, click, button, capture } = await designer(t);
   await click("Cancel");
   await page.evaluate(() => {
     const demo = Object.values(window.workspace.shows)[0];
     window.workspace.shows["1".repeat(32)] = { ...demo, name: "Trim", allow_brightness: true };
+    window.workspace.everyday.stages = [
+      {id:"dusk",name:"Dusk"}, {id:"twilight",name:"Twilight"},
+      {id:"late",name:"Late evening"}, {id:"overnight",name:"Overnight"},
+    ];
   });
   await click("Refresh");
   await click("Everyday");
