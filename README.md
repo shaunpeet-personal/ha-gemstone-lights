@@ -1,14 +1,13 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.6 · Prerelease for supervised testing.** In the
-[show designer](ROOFLINE_STUDIO.md#show-designer), choose multiple Show Zones
-across controllers for one group. Save private RGBW favourites, adjust
-brightness by percentage and tap a static bulb in the preview to edit it.
-Use the copy icon to try a variation without changing the original show.
+**1.9.0-rc.7 · Prerelease for supervised testing.** Studio keeps your
+show and group names and sends compact labels to the controllers. Play
+identifies local connection and firmware problems separately. Studio also
+checks delayed responses and can undo a confirmed partial power-on.
 
-**Back up HA before [upgrading from RC1 through RC5](ROOFLINE_STUDIO.md#upgrade-to-rc6).**
-Existing shows keep their groups. Earlier versions cannot read groups
-with multiple selections. If you save one, rolling back requires your backup.
+**Back up HA before [upgrading from RC1 through RC6](ROOFLINE_STUDIO.md#upgrade-to-rc7).**
+Existing shows keep their groups. RC5 and earlier cannot read groups
+with multiple selections. Restore your backup when rolling those changes back.
 
 Open [Setup → Track Sections](ROOFLINE_STUDIO.md#setup) to map visible and
 hidden wiring. Combine sections into [Show Zones](ROOFLINE_STUDIO.md#show-zones).
@@ -99,7 +98,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.6**. The default branch still contains
+prereleases and select **1.9.0-rc.7**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the

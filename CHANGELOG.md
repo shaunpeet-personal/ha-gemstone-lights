@@ -1,5 +1,17 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.7
+
+- Play identifies the affected controller and distinguishes an unavailable
+  local connection, an unreadable firmware version and unsupported firmware.
+- Keep the original titles in Studio and HA. Only the design and native
+  pattern labels sent to the controller are shortened when needed.
+- Check delayed playback without restarting effects. If a controller
+  powers on but keeps its previous identifiable design, verify ownership
+  again and switch only its power back off. Leave other changes alone.
+- [Upgrade RC1 through RC6 in place](ROOFLINE_STUDIO.md#upgrade-to-rc7).
+  No library conversion or manual renaming is required.
+
 ## Roofline Studio 1.9.0-rc.6
 
 - In the [show designer](ROOFLINE_STUDIO.md#show-designer), select Show Zones
@@ -13,7 +25,7 @@
   Use the bulb icon to browse numbers on long runs.
 - Duplicate a shared show or private draft as a separate show. Duplicate
   a group to reuse its appearance with a fresh selection.
-- [Upgrade RC1 through RC5 in place](ROOFLINE_STUDIO.md#upgrade-to-rc6).
+- [Upgrade RC1 through RC5 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.6/ROOFLINE_STUDIO.md#upgrade-to-rc6).
   Back up HA first. Earlier releases cannot read multi-selection groups.
 
 ## Roofline Studio 1.9.0-rc.5

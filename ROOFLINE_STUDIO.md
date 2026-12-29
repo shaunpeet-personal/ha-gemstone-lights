@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.6
+# Roofline Studio 1.9.0-rc.7
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,9 +9,9 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC6
+## Upgrade to RC7
 
-Use this procedure for RC1 through RC5. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC6. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -21,7 +21,7 @@ with multiple selections. This applies to both shared shows and private drafts.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.6**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.7**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -42,7 +42,7 @@ If you have made no changes, reinstall the previous prerelease in the same
 repository, restart HA and reload the browser. Check the library and entities.
 
 If you saved changes or the library is incomplete, restore the pre-upgrade
-backup, including the previous package and hidden storage. Earlier releases
+backup, including the previous package and hidden storage. RC5 and earlier
 cannot read multi-selection groups and RC4 or earlier cannot safely edit
 maps with RC5 section settings. Restoring a backup also reverts other changes
 covered by it. Keep a separate backup of later work if needed.
@@ -51,7 +51,7 @@ covered by it. Keep a separate backup of later work if needed.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.6**, restart HA and confirm the installed version.
+download **1.9.0-rc.7**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -59,7 +59,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.6` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.7` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -91,7 +91,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC5, use the [in-place upgrade](#upgrade-to-rc6).
+HACS 2.0.5. For RC1 through RC6, use the [in-place upgrade](#upgrade-to-rc7).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -504,13 +504,36 @@ Sensor attributes refresh with controller updates and Studio changes.
 Use `get_studio` for a fresh date check. The controller's actual playback
 can change outside Studio, so check physical state before intervening.
 
+### Local playback and recovery
+
+If a controller is unavailable locally, check Wi-Fi and **Allow Local Commands**
+in the Gemstone app. Wait for local control to return and refresh Studio.
+Cloud status alone cannot verify the local firmware. Native effects require
+a direct reading of Hub2 firmware 1.1.5. If a different version is reported,
+use Static on a working LAN connection.
+
+Studio sends ASCII design and pattern labels of at most 31 bytes, using
+a short suffix when it adapts a title. This conservative budget follows
+[Hub2 pattern testing](BLUETOOTH_PROTOCOL.md). The exact limit for LAN
+designs is unconfirmed. Existing show names, group names, IDs and schedule
+references stay intact. The controller's own display may show the shorter label.
+
 Studio refuses starts when a controller
 reports an active timer, playlist or unsupported mode. Before writing, Studio
 checks all targets, the LAN payload size, current settings and restorable
 snapshots. It saves a private recovery journal first. Commands use LAN only
-and require readback.
-If a partial write fails, Studio attempts to restore each owned controller.
-It checks the design identity and content before advancing or restoring.
+and require readback. Studio retries a missed settings read once and
+allows up to three playback reads after an acknowledged write. These
+checks never resend the show.
+
+If a start fails, Studio attempts to restore each owned controller.
+When a controller starts from off, repeated reads must show the same
+previous design or pattern, including its ID and name, with only power
+changed. Studio checks again before sending a power-only Off. A power
+change without an identifiable prior design is ambiguous. Check the lights
+manually in that case. A separate command producing the identical state
+cannot be distinguished from a partial start.
+Studio checks the design identity and content before advancing or restoring.
 A changed controller is left alone. Studio cannot prevent another HA automation,
 app or external scheduler from writing to the same controller. Avoid overlapping
 commands and pause competing triggers before testing.
@@ -633,12 +656,15 @@ independently of the HA pytest plugin. It saves synthetic maps, drafts,
 shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
-Both HA test runs passed 256 repository tests. The isolated package check
-passed 253 tests on the locked environment. The 40 browser tests and 13
+Both HA test runs passed 269 repository tests. The isolated package check
+passed 266 tests on the locked environment. The 41 browser tests and 13
 geometry tests covered Setup, controller discovery, show editing, schedules,
 preview ownership and restoration. Designer checks included multi-controller
 groups, zone conflicts, percentage rounding, RGBW favourites, individual
 bulbs and duplication without changing the original show or its schedules.
+RC7 coverage includes stale LAN data, firmware diagnostics, compact labels,
+delayed responses, a partial power-on across two controllers, interrupted
+recovery and a competing writer. Ruff and local hassfest passed.
 Browser data and device responses were simulated. Physical playback and
 restoration still require supervised testing.
 
