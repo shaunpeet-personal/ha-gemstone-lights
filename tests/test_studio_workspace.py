@@ -1435,6 +1435,82 @@ async def test_everyday_stage_definitions(workspace, hass, vendor):
     assert (await workspace())["revision"] == 4 and not vendor.writes
 
 
+async def test_default_schedule_and_inheritance(workspace, hass, vendor, freezer):
+    # Given migrated profiles and three typed attributes.
+    await everyday_settings(workspace)
+    fields = [
+        {"name": key, "key": key, "type": kind, "default": value}
+        for key, kind, value in [
+            ("sample", "boolean", False),
+            ("level", "number", 4),
+            ("label", "text", "test"),
+        ]
+    ]
+    d = await workspace(
+        "save", section="attributes", value={"fields": fields}, revision=3
+    )
+    (original,) = d["schedules"]
+    assert d["selection"]["default"] == original
+    show = {
+        **d["shows"][SHOW],
+        "properties": {"sample": False, "level": 0, "label": ""},
+    }
+    await workspace("save", section="shows", key=SHOW, value=show, revision=4)
+    await workspace(
+        "save",
+        section="attributes",
+        value={"fields": []},
+        revision=5,
+        error="studio_error",
+    )
+    await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        value={**show, "properties": {"level": True}},
+        revision=5,
+        error="studio_error",
+    )
+    # When a second schedule becomes default, only one retains the flag.
+    timed = {
+        "name": "Alternative",
+        "default": True,
+        "shows": [SECOND],
+        "properties": {"sample": True},
+    }
+    result = await workspace(
+        "save", section="schedules", key=SCHEDULE, value=timed, revision=5
+    )
+    assert not result["schedules"][original].get("default")
+    assert result["selection"]["default"] == SCHEDULE
+    assert result["selection"]["current"] == original
+    await action(hass, "start_everyday")
+    p = (await studio_info(hass))["playback"]
+    assert p["schedule_id"] == SCHEDULE and p["default"]
+    assert p["properties"] == {"sample": True, "label": "test", "level": 4}
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "stop_everyday")
+    freezer.tick(timedelta(seconds=4))
+    # Then a staged non-default schedule inherits unless the show supplies its own value.
+    await workspace(
+        "save",
+        section="schedules",
+        key=original,
+        value={**result["schedules"][original], "properties": {"sample": True}},
+        revision=6,
+    )
+    s = await studio_switch(hass, True)
+    assert (
+        s.attributes["schedule_id"] == original
+        and s.attributes["properties"] == show["properties"]
+    )
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="overnight")
+    assert (await studio_info(hass))["playback"]["properties"]["sample"] is True
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "stop_schedule", schedule_id=original)
+
+
 async def test_everyday_switch_stages_and_manual_override(
     workspace, hass, vendor, freezer
 ):

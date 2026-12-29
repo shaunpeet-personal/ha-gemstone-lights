@@ -428,7 +428,10 @@ async function designer(t, options = {}) {
     panel.hass = { states: {}, async callWS(msg) {
       const { op } = msg;
       window.commands.push(structuredClone(msg));
-      if (op === "save" && msg.section === "everyday") {
+      if (op === "save" && msg.section === "attributes") {
+        window.workspace.fields = structuredClone(msg.value.fields);
+        window.workspace.revision++;
+      } else if (op === "save" && msg.section === "everyday") {
         window.workspace.everyday = structuredClone(msg.value);
         window.workspace.revision++;
       } else if (op === "save") {
@@ -566,6 +569,43 @@ test("Shows keeps IDs and confirmed deletion in the row menu and drafts private"
   await button("Duplicate draft").waitFor();
   assert.equal(await drafts.locator("code").count(), 0);
   assert.equal(await page.evaluate(() => window.commands.filter(({ op }) => op === "delete").length), 1);
+});
+
+test("Setup fields are shared by profiles, schedules and shows", async (t) => {
+  // Given an installation defining an optional boolean.
+  const {page,click,capture}=await designer(t);
+  await click("Cancel");
+  await click("Setup");
+  await click("HA attributes");
+  await click("Add attribute");
+  await page.getByLabel("Attribute name").fill("Sample setting");
+  await page.getByLabel("HA key").fill("sample_setting");
+  await page.getByLabel("Default value").selectOption("false");
+  await click("Save attributes");
+  // When a staged schedule supplies a value and becomes the default.
+  await click("Schedules");
+  await click("New schedule");
+  await page.getByLabel("Schedule name").fill("Sample");
+  await page.getByLabel("Default schedule").check();
+  await page.getByText("HA attributes",{exact:true}).click();
+  await page.getByLabel("Sample setting").selectOption("true");
+  await page.getByRole("combobox",{name:"Playback",exact:true}).selectOption("stages");
+  await click("Edit profiles and stages");
+  await click("Add profile");
+  await click("Back to schedule");
+  await capture("schedule-fields");
+  await click("Save schedule");
+  const [item]=await page.evaluate(()=>Object.values(window.workspace.schedules));
+  assert.equal(item.default,true);
+  assert.equal(item.properties.sample_setting,true);
+  assert.equal(item.lighting.profiles.length,1);
+  // Then the show can inherit or explicitly override a true value.
+  await click("Shows");
+  await click("Open Demo");
+  await page.getByText("HA attributes",{exact:true}).click();
+  assert.equal(await page.getByLabel("Sample setting").inputValue(),"");
+  await page.getByLabel("Sample setting").selectOption("false");
+  assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
 });
 
 test("Everyday manages stages across profiles without changing existing assignments", async (t) => {
