@@ -1,11 +1,19 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.14
+
+- Set the front of each building by compass direction. Existing placements and custom angles are preserved.
+- Review selections by controller. Move bulbs between groups, combine smaller selections into one Show Zone and undo the change. Native effects still require exact controller zones.
+- Save at the top of the editor. A dot marks pending changes. Reverting an edit clears it.
+- Edit one colour at a time, reorder the palette and set brightness per colour. Advanced includes the four RGBW channels. Cloud fallback also applies group brightness to custom Fireworks rockets.
+- [Upgrade to RC14](ROOFLINE_STUDIO.md#upgrade-to-rc14). Back up before installing and restore that backup for rollback after edits.
+
 ## Roofline Studio 1.9.0-rc.13
 
 - Preview shows full screen or by group elevation. The designer scrolls as one page. Screen effects simulate native motion and colour.
 - Position multiple buildings, star Show Zones and select sections or static bulbs on a side elevation.
 - Organize shows with shared categories and manage custom attributes one at a time.
-- [Upgrade to RC13](ROOFLINE_STUDIO.md#upgrade-to-rc13). Back up before installing. Restore that backup to roll back after saving RC13 settings.
+- Upgrade to RC13. Back up before installing. Restore that backup to roll back after saving RC13 settings.
 
 ## Roofline Studio 1.9.0-rc.12
 

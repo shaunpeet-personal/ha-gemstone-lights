@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.13
+# Roofline Studio 1.9.0-rc.14
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,15 +9,16 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC13
+## Upgrade to RC14
 
-RC13 adds optional private building placement, favourite Show Zones and
-shared show categories. Until configured, controller maps keep their old
-coordinates and shows keep their names and IDs. Existing HA actions, entity
-IDs and automations continue to work. After saving new settings, restore
-the matching pre-upgrade backup to return to RC12 or earlier.
+Existing building angles, zone memberships, show IDs, brightness levels
+and HA actions carry over. No map or show rewrite is required. A colour
+without a stored level stays at 100%. RC13 and earlier cannot read the
+new per-colour levels. Restore the pre-upgrade backup to roll back after
+editing. For upgrades from RC12 or earlier, building placement,
+favourites and show categories are optional.
 
-Use this procedure for RC1 through RC12. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC13. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -37,7 +38,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.13**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.14**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -68,7 +69,7 @@ covered by it. Keep a separate backup of later work if needed.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.13**, restart HA and confirm the installed version.
+download **1.9.0-rc.14**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -76,8 +77,8 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.13` and that the directory contains `studio.js`, `editor.js`,
-   `setup.js`, `geometry.js`, `preview.js`, `scene.js` and `show_zones.js`. Keep `LICENSE`
+   reports `1.9.0-rc.14` and that the directory contains `studio.js`, `editor.js`,
+   `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
@@ -108,7 +109,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC12, use the [in-place upgrade](#upgrade-to-rc13).
+HACS 2.0.5. For RC1 through RC13, use the [in-place upgrade](#upgrade-to-rc14).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -175,8 +176,8 @@ before changing packages or restoring a backup.
 6. Each animated selection needs an exact controller-defined zone and Hub2
    firmware 1.1.5 for LAN playback. Use at most four animated zones per
    controller across all groups in the show. HA-only ranges
-   work for static colours. Screen animations approximate controller effects. Relative group brightness is independent
-   of the master. HA overrides are optional and default to off for each show.
+   work for static colours. Screen animations approximate controller effects. The master scales each group
+   and each colour. HA overrides are optional and default to off for each show.
 7. **Save draft** keeps work private to your HA account. **Share show** saves a
    library item for all Studio admins. Saving never starts playback. Another
    tab's changes invalidate stale saves. Refresh before editing again.
@@ -322,8 +323,19 @@ Hub2 firmware 1.1.5 and allow up to four animated zones per controller.
 
 In **Zones & bulbs**, tap **Choose Show Zones**, tick the zones you want and
 tap **Add**. Use **+ Show Zones** to add more. Zones can overlap in a map.
-The picker disables choices that reuse a physical bulb. Static colours
-follow each zone's selected order. Native effects use the controller's order.
+The picker lists the available count and the current owners. Choose one
+of two overlapping zones at a time. If a larger zone includes smaller
+selections, review the proposed combination or transfer. **Move & add**
+moves the overlapping bulbs and adds the available ones together as a
+single zone. Check any group that would become empty and be removed.
+**Cancel** leaves the original groups intact. **Undo selection change**
+is available before the next edit. Save to keep the change.
+
+A partial move out of an animated selection needs matching native zones
+for every remaining bulb. If a move is blocked, choose a whole zone,
+create the required remainder in Gemstone or switch the source group to
+Static. Each controller supports up to four animated zones. Static colours
+follow each selection's order. Native effects use the controller's order.
 
 Shared shows store the bulb addresses and native IDs they need to play.
 Private map names stay private. After a map change, use **Editing selection**
@@ -375,7 +387,9 @@ Use **Reset view** to fit everything again.
 ### Buildings, zones and categories
 
 In **Setup → Buildings**, assign controllers that share an origin to the
-same building. Add another building and choose a reference, side, edge
+same building. Choose **Front faces** for each building. The compass
+includes diagonals. Choose **Custom** to enter a different angle.
+This leaves section sides relative to the building front. Add another building and choose a reference, side, edge
 alignment and gap. Positions use mapped lamp extents. Left and right refer
 to facing the front. Distances use each map's measured bulb spacing or the
 building's fallback. Ground height adjusts vertical position. Placement
@@ -402,9 +416,11 @@ playback stay unchanged. Manage automation fields separately in
 Select a group, then expand the sections you need. Collapsed sections
 summarize the current settings.
 
-- **Colours & brightness** edits the RGBW palette, the group's relative
-  level and any individual static bulb levels. Pick a preset or set RGB
-  and the dedicated **White** channel (0–255). Tap the star to save up to
+- **Colours & brightness** lists colours in playback order. Tap a row to
+  edit one colour. Drag the handle or use the up and down arrows. The
+  brightness moves with the colour. Duplicate a row to reuse a colour
+  at a different level. Choose a preset or open **Advanced** to adjust
+  red, green, blue and white (0–255). Tap the star to save up to
   24 private favourites. Tap a saved swatch to apply it, then the filled
   star to remove it from favourites. Removing a favourite leaves the show
   colour intact. The preview approximates the combined emitters on an RGB
@@ -424,7 +440,15 @@ summarize the current settings.
   native zone's bulb numbers. Edit the selection freely. The native zone
   stays unchanged.
 
-Master and group levels accept decimal percentages. Studio stores the
+Save controls appear at the top. A grey button means there is nothing
+new to save, or a field needs correction. A dot marks pending changes.
+After saving a private draft, use **Share show** to publish it to the library.
+
+Colour, group and master levels multiply. A colour at 50% in a group at
+60% with a master at 80% sends roughly 24% of its original intensity.
+The same rule covers custom backgrounds and Fireworks rocket colours.
+A static bulb override replaces just the group level. Master, group
+and colour levels accept decimal percentages. Studio stores the
 nearest controller level (0–255) and displays rounded percentages when
 you reopen the show.
 
@@ -433,7 +457,8 @@ you reopen the show.
 In **Editing**, tap a static bulb, or tap the bulb icon to see numbered
 pages for the selected controller. Jump to a number, check **Include bulb**
 or clear it, and adjust brightness. A dot marks a brightness override.
-Hidden bulbs and bulbs assigned elsewhere are unavailable. **Done** keeps
+Hidden bulbs are unavailable. Selecting an occupied bulb offers
+a transfer from its current group. **Done** keeps
 the changes in the editor. **Cancel** discards them.
 
 You can also choose an assigned bulb under **Colours & brightness →
