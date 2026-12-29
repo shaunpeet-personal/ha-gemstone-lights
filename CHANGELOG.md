@@ -1,5 +1,21 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.6
+
+- In the [show designer](ROOFLINE_STUDIO.md#show-designer), select Show Zones
+  on several controllers for one group. Each selection keeps its own bulb
+  order and static brightness overrides or native zone.
+- Pick multiple zones together. Overlapping choices are disabled. Use
+  **Edit selection** for track sections, individual numbers and patterns.
+- Save private RGBW favourites and set brightness by percentage. Bright
+  colours mixed with white retain their tint in the on-screen preview.
+- Tap a static bulb in **Editing** to change its brightness or membership.
+  Use the bulb icon to browse numbers on long runs.
+- Duplicate a shared show or private draft as a separate show. Duplicate
+  a group to reuse its appearance with a fresh selection.
+- [Upgrade RC1 through RC5 in place](ROOFLINE_STUDIO.md#upgrade-to-rc6).
+  Back up HA first. Earlier releases cannot read multi-selection groups.
+
 ## Roofline Studio 1.9.0-rc.5
 
 - Use [Setup](ROOFLINE_STUDIO.md#setup) for Track Sections and Show Zones.
@@ -11,7 +27,7 @@
   coverage and stay out of Show Zones and show selections.
 - Open **Edit bulbs** for optional live identification. This changes real
   playback. Use **?** for instructions and restoration behaviour.
-- [Upgrade RC1 through RC4 in place](ROOFLINE_STUDIO.md#upgrade-to-rc5).
+- [Upgrade RC1 through RC4 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.5/ROOFLINE_STUDIO.md#upgrade-to-rc5).
   Back up HA before saving maps with new section settings.
 
 ## Roofline Studio 1.9.0-rc.4

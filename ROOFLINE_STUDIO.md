@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.5
+# Roofline Studio 1.9.0-rc.6
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,30 +9,19 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Designer changes after RC5
+## Upgrade to RC6
 
-The installation instructions below describe the published RC5 package.
-The designer instructions describe the development branch. Multi-selection
-groups, private favourites, percentage fields, interactive bulb editing and
-duplication are pending release.
+Use this procedure for RC1 through RC5. Existing maps, Show Zones and shows
+open without conversion. Older groups stay separate. A group with one
+selection still saves in the original format.
 
-Opening an existing show keeps its groups separate. A group with one
-selection still saves in the original format. A group with several
-selections uses a new format that RC5 cannot read. Take a full backup
-before upgrading. If you save multi-selection shows or drafts, restore the
-pre-upgrade backup along with the previous package when rolling back.
-Keep a separate backup of later work if you want to return to it.
-
-## Upgrade to RC5
-
-Use this procedure for RC1 through RC4. [Setup](#setup) replaces Mapping.
-Existing maps and Show Zones open without conversion. Assign sides when
-you are ready to view neighbouring sections together in Elevation.
+**Back up before upgrading.** RC5 and earlier versions cannot read a group
+with multiple selections. This applies to both shared shows and private drafts.
 
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.5**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.6**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -40,18 +29,29 @@ you are ready to view neighbouring sections together in Elevation.
    and positions for each controller. Review **Show Zones**, drafts, shared
    shows, schedules and entity IDs before resuming automations. You can do
    these checks without saving or starting playback.
-4. Before saving changes in RC5, you can roll back by reinstalling the previous
-   prerelease in the same repository, restarting HA and reloading the browser.
-   Older editors cannot save maps with new fields such as hidden sections,
-   sides, joins or measurements. If you have saved changes or the library
-   is incomplete, keep playback paused and restore the pre-upgrade backup.
-   This also reverts later changes covered by that backup.
+4. To try the [show designer](#show-designer), use the copy icon on a show.
+   Choose a group and open **Zones & bulbs**. Try **+ Show Zones** or tap a
+   static bulb in **Editing**. Cancel to discard the copy. **Save draft**
+   keeps it private. Either approach leaves the original show and its
+   schedules unchanged.
+
+### Roll back to a previous prerelease
+
+End playback and previews, verify restoration and pause competing automations.
+If you have made no changes, reinstall the previous prerelease in the same
+repository, restart HA and reload the browser. Check the library and entities.
+
+If you saved changes or the library is incomplete, restore the pre-upgrade
+backup, including the previous package and hidden storage. Earlier releases
+cannot read multi-selection groups and RC4 or earlier cannot safely edit
+maps with RC5 section settings. Restoring a backup also reverts other changes
+covered by it. Keep a separate backup of later work if needed.
 
 ## Fresh installation
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.5**, restart HA and confirm the installed version.
+download **1.9.0-rc.6**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -59,7 +59,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.5` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.6` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -91,7 +91,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC4, use the [in-place upgrade](#upgrade-to-rc5).
+HACS 2.0.5. For RC1 through RC5, use the [in-place upgrade](#upgrade-to-rc6).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -633,17 +633,14 @@ independently of the HA pytest plugin. It saves synthetic maps, drafts,
 shows and schedules through the packaged admin API, reloads the entry
 and verifies that the new library survives rollback byte for byte.
 
-Both HA test runs passed 245 repository tests. The isolated package check
-passed 242 tests on the locked environment. The 18 browser tests covered
-reconnects, controller renames, zero-zone mapping, mirrored placement,
-accents, draft and show editing, preset ordering, Play and Stop, and switching
-HA users with unsaved edits. They also covered Full show and group
-navigation, static copies of zone bulbs, the three animation modes,
-individual bulb overrides, sticky previews, multiple controller maps,
-collapsed settings, preview actions, background renewal, ownership,
-timeout and restoration retry.
-Browser data and device responses were simulated. Studio still requires
-hardware testing.
+Both HA test runs passed 256 repository tests. The isolated package check
+passed 253 tests on the locked environment. The 40 browser tests and 13
+geometry tests covered Setup, controller discovery, show editing, schedules,
+preview ownership and restoration. Designer checks included multi-controller
+groups, zone conflicts, percentage rounding, RGBW favourites, individual
+bulbs and duplication without changing the original show or its schedules.
+Browser data and device responses were simulated. Physical playback and
+restoration still require supervised testing.
 
 For the 2026.12.3 rehearsal, use a separate Python 3.14 environment with
 `homeassistant==2026.12.3`, `home-assistant-frontend==20261125.7`,
@@ -661,11 +658,9 @@ loaded before pytest and the plugin's import of the removed
 helper. Pytest reported one assertion-rewrite warning for an already
 imported dependency. The offline HACS rehearsal required no such adjustment.
 
-All ten HACS integration checks passed locally on 2026-12-27. The HACS
-Action validation manager used the local Studio files and public GitHub
-metadata from the fork, including Issues and topics. The feature branch
-passed the hosted workflow at `6192c9f`. Repeat that workflow on the final
-candidate and verify the actual download before distribution.
+The [designer validation run](https://github.com/shaunpeet-personal/ha-gemstone-lights/actions/runs/52417304949)
+passed the HACS action, hassfest and behaviour tests on `f6d2ceb`. Repeat
+the workflow on the release commit and verify the tagged download.
 
 ## Installation data stays local
 

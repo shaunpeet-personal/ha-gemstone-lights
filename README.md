@@ -1,19 +1,18 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.5 · Prerelease for supervised testing.** Open
-[Setup → Track Sections](ROOFLINE_STUDIO.md#setup) to see a section in 3D,
-on the full layout and in its side elevation. Tap the unmapped bulb count
-to find gaps. Reserve hidden wiring and combine visible sections into
-[Show Zones](ROOFLINE_STUDIO.md#show-zones). The **?** tab opens Help.
+**1.9.0-rc.6 · Prerelease for supervised testing.** In the
+[show designer](ROOFLINE_STUDIO.md#show-designer), choose multiple Show Zones
+across controllers for one group. Save private RGBW favourites, adjust
+brightness by percentage and tap a static bulb in the preview to edit it.
+Use the copy icon to try a variation without changing the original show.
 
-**In development after RC5** — The [show designer](ROOFLINE_STUDIO.md#show-designer)
-can share one group across controllers, pick several Show Zones, save private
-RGBW favourites, adjust individual bulbs in the preview and duplicate designs.
-Back up HA before saving a multi-selection group. RC5 cannot read that group format.
+**Back up HA before [upgrading from RC1 through RC5](ROOFLINE_STUDIO.md#upgrade-to-rc6).**
+Existing shows keep their groups. Earlier versions cannot read groups
+with multiple selections. If you save one, rolling back requires your backup.
 
-[Upgrade RC1 through RC4 in place](ROOFLINE_STUDIO.md#upgrade-to-rc5).
-Existing maps open in their original positions. Back up HA first. Earlier
-versions cannot safely edit maps saved with the new section settings.
+Open [Setup → Track Sections](ROOFLINE_STUDIO.md#setup) to map visible and
+hidden wiring. Combine sections into [Show Zones](ROOFLINE_STUDIO.md#show-zones).
+The **?** tab opens Help.
 
 For a first installation, use a disposable Home Assistant instance.
 Studio and upstream Gemstone Lights share `custom_components/gemstone_lights`.
@@ -100,7 +99,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.5**. The default branch still contains
+prereleases and select **1.9.0-rc.6**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the
