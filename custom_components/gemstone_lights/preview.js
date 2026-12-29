@@ -1,9 +1,8 @@
-import { bulbs, draw, rgb } from "./geometry.js";
+import { rgb, track } from "./geometry.js";
+import { gestures, installation, lamp, nearest, project } from "./scene.js";
 
 export const designerStyles = `
-  :host {scroll-padding-top:var(--preview-space,0px)}
-  .designer-head {position:sticky;top:0;z-index:3;background:var(--primary-background-color,#f4f6fa);
-    padding:4px 0 8px;margin:0 0 4px}
+  .designer-head {padding:4px 0 8px;margin:0 0 4px}
   .scope-bar {display:flex;gap:6px;align-items:center;margin:0 0 8px}
   .scope-bar button {width:44px;flex:none;background:var(--card-background-color,#fff);border:1px solid var(--line)}
   .scope-menu {position:relative;min-width:0;flex:1}
@@ -13,13 +12,38 @@ export const designerStyles = `
   .glyph {display:inline-block;width:19px;height:19px;margin:0;flex:none;vertical-align:middle}
   #preview {position:relative;padding:6px;background:#10243b;color:#fff;
     border-radius:17px;box-shadow:0 6px 18px #06183128}
-  #preview:has(.scene) {background:radial-gradient(ellipse at 50% 100%,#1a4153,#091a30 95%)}
+  #preview:has(.scene) {background:radial-gradient(ellipse at 50% 100%,#101621,#020408 95%)}
+  #preview .scene canvas {touch-action:pan-y}
+  #preview .cinema-error:not(:empty) {padding:8px;background:#812a35;color:#fff;border-radius:8px;position:relative;z-index:2}
+  .site-layout {display:block;width:100%;height:clamp(150px,26dvh,320px);border-radius:12px;background:#071424;margin:8px 0}
+  #preview .wall-picker {padding:0 6px;background:#17283c;color:#fff;max-width:min(30%,200px);margin:0;font-size:.87rem}
+  #preview.cinema {position:fixed;inset:0;z-index:1000;border-radius:0;display:flex;flex-direction:column;
+    justify-content:center;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right))
+    max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:#030508}
+  #preview.cinema .scene {height:auto;min-height:0;flex:1}
+  #preview.cinema .scene canvas {touch-action:none}
+  #preview .screen-title {display:flex;align-items:center;gap:8px}
+  #preview .screen-title strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  #preview .screen-title button {white-space:nowrap}
+  #preview.quiet :is(.screen-title,.view-bar,.preview-bar) {opacity:0;pointer-events:none}
+  #preview.quiet:focus-within :is(.screen-title,.view-bar,.preview-bar) {opacity:1;pointer-events:auto}
+  #preview .view-bar {flex-wrap:wrap}
+  #preview .camera {max-width:100%}
+  @media(orientation:landscape) and (max-height:540px) {
+    #preview.cinema:has(.scene) .scene {position:absolute;inset:0}
+    #preview.cinema .screen-title,#preview.cinema .preview-bar,#preview.cinema .view-bar,
+    #preview.cinema #preview-info {position:relative;z-index:1;background:#04070bb0}
+    #preview.cinema:has(.scene) .view-bar {margin-top:auto}
+  }
   #preview button {color:#dbebf5;min-width:0;font-size:.88rem;gap:6px;padding:4px 9px}
   #preview[data-pending]::after {content:attr(data-pending);position:absolute;inset:0;border-radius:inherit;
     display:grid;place-items:center;background:#10243bea;color:white;font-weight:600}
   #preview button:focus-visible {outline:2px solid #ffda8f;outline-offset:-2px}
   .preview-bar,.view-bar,.camera,.views,.live-actions {display:flex;align-items:center;gap:4px}
   #preview .preview-bar button {min-height:40px}
+  #preview .preview-bar button:is([data-action=expand],[data-action=pause]) {padding:4px}
+  #preview .preview-bar:has(.wall-picker:not([hidden])) {flex-wrap:wrap}
+  #preview .preview-bar .destination {padding-inline:8px}
   #preview .info {width:40px;padding:0}
   #preview .info .glyph {width:22px;height:22px}
   #preview .info[aria-expanded=true] {color:white;background:#2b5068}
@@ -106,14 +130,20 @@ export const designerStyles = `
   }
   @media (min-width:620px) and (max-height:540px) {
     /* Use the free space between corner controls on a landscape phone. */
-    #preview-info[hidden] + .scene {margin:-34px 170px -38px;height:106px}
+    #preview:not(.cinema) #preview-info[hidden] + .scene {height:106px}
   }
 `;
 
 const symbols = {
   sections: "M3 19V9l6-5 6 5h6v10 M3 14h.1 M9 9h.1 M15 14h.1 M21 14h.1",
   zones: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-  attributes: "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11 M8 4h4v4H8zM14 10h4v4h-4zM6 16h4v4H6z",
+  attributes: "M3 3h9l10 10-9 9L3 12z M7 7h.2v.2H7z",
+  categories: "M2 6V4h7l3 3h10v13H2z M2 10h20",
+  buildings: "M2 21h20M4 21V4h10v17M14 10h6v11M7 8h4M7 12h4M7 16h4",
+  up: "M12 20V4M5 11l7-7 7 7",
+  expand: "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6",
+  pause: "M8 5v14M16 5v14",
+  reset: "M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v4l3 2",
   controllers: "M3 7h18v11H3z M7 12h.2m4 0h.2M16 12h1M7 4v3m5-3v3m5-3v3",
   refresh: "M20 4v6h-6M4 20v-6h6M4 9a8.5 8.5 0 0 1 16 1M20 15a8.5 8.5 0 0 1-16-1",
   help: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4.4 2.65c-1.1.6-1.4 1.1-1.4 2.35 M12 17v.25",
@@ -176,20 +206,10 @@ export function cameraControls() {
   ).join("")}</div>`;
 }
 
-function addPalette(palette, group, master) {
-  group.bulbs.forEach((n, i) => {
-    const index = group.mirror_colors && !group.animation ? Math.min(i, group.bulbs.length - 1 - i) : i;
-    const level = group.bulb_levels?.[n] ?? group.level;
-    palette.set(n, rgb(group.colors[index % group.colors.length], master * level / 65025));
-  });
-}
-
 // Number the actual selection, even when the output has no saved map or app zones.
-function drawSelection(canvas, group, master, edit) {
-  const palette = new Map();
-  addPalette(palette, group, master);
+function drawSelection(canvas, group, master, edit, time) {
   const ctx = canvas.getContext("2d");
-  const count = palette.size;
+  const count = group.bulbs.length;
   const { width, height } = canvas;
   const rows = Math.max(1, Math.min(Math.floor(height / 62), Math.ceil(count * 60 / width)));
   const columns = Math.ceil(count / rows);
@@ -215,7 +235,7 @@ function drawSelection(canvas, group, master, edit) {
     const size = Math.min(columns, count - row * columns);
     const x = width / 2 + (i % columns - (size - 1) / 2) * dx;
     const y = dy * (row + .5) - (labels ? 14 : 0);
-    const color = palette.get(n);
+    const color = lamp(group, i, master, time);
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fillStyle = ctx.shadowColor = color;
@@ -234,56 +254,187 @@ function drawSelection(canvas, group, master, edit) {
   });
 }
 
-function drawInstallation(canvas, data, show, camera) {
-  const palettes = new Map();
-  let missing = 0;
-  for (const style of show.groups) for (const target of style.targets) {
-    const group = { ...style, ...target };
-    missing += group.bulbs.length;
-    if (JSON.stringify(group.counts) !== JSON.stringify(data.controllers[group.controller]?.counts)) continue;
-    if (!palettes.has(group.controller)) palettes.set(group.controller, new Map());
-    addPalette(palettes.get(group.controller), group, show.brightness);
+function drawLights(canvas, view, master, time) {
+  const ctx = canvas.getContext("2d");
+  const radius = Math.max(3, Math.min(11, Math.sqrt(canvas.width * canvas.height / view.length) / 7));
+  // Draw the structure first, then glows and solid cores so adjacent unlit
+  // bulbs cannot paint over lit ones on the far side of the site.
+  ctx.strokeStyle = "#303946";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let previous;
+  for (const p of view) {
+    if (previous && previous.controller === p.controller && previous.index === p.index) ctx.lineTo(p.u, p.v);
+    else ctx.moveTo(p.u, p.v);
+    previous = p;
   }
-  const runs = [];
-  for (const [controller, map] of Object.entries(data.maps)) {
-    if (JSON.stringify(map.counts) !== JSON.stringify(data.controllers[controller]?.counts)) continue;
-    const palette = palettes.get(controller);
-    for (const run of map.runs) {
-      if (run.hidden) continue;
-      runs.push({ ...run, controller });
-      if (palette) for (const n of bulbs(run)) if (palette.has(n)) missing--;
+  ctx.stroke();
+  const dot = (p, color, r) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(p.u, p.v, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const lit = [];
+  for (const p of view) {
+    const color = p.source && lamp(p.source, p.order, master, time);
+    if (!color || color === "#000000") dot(p, "#384454", Math.min(3, radius / 2));
+    else {
+      dot(p, color + "1c", radius * 2.6);
+      dot(p, color + "44", radius * 1.6);
+      lit.push([p, color]);
     }
   }
-  if (!runs.length) return { empty: "Save a map in Setup to see the full layout." };
-  draw(canvas, runs, camera.angle, false, -1, palettes, camera.zoom);
-  return { caption: missing ? `${missing} selected but unmapped` : "All mapped runs" };
+  for (const [p, color] of lit) dot(p, color, radius);
+}
+
+export function drawSite(canvas, data, buildings, selected) {
+  canvas.width = canvas.clientWidth * 2;
+  canvas.height = canvas.clientHeight * 2;
+  const points = installation({...data, buildings});
+  const view = project(canvas, points, {zoom:.93, angle:0});
+  const ctx = canvas.getContext("2d");
+  for (const point of view) {
+    ctx.fillStyle = selected?.controllers.includes(point.controller) ? "#ffd16d"
+      : buildings.some(b => b.controllers.includes(point.controller)) ? "#54e8d0" : "#62768c";
+    ctx.beginPath();
+    ctx.arc(point.u, point.v, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function editingViews(data, group) {
+  const views = [];
+  group.targets.forEach((target, index) => {
+    const {controller, counts, bulbs} = target;
+    const map = data.maps[controller];
+    const runs = JSON.stringify(map?.counts) === JSON.stringify(counts) ? map.runs : [];
+    const selected = new Set(bulbs);
+    const prefix = group.targets.length > 1 ? `${index + 1} · ${data.controllers[controller]?.name ?? "Unavailable"} · ` : "";
+    for (const side of ["Front","Right","Rear","Left"]) {
+      const points = runs.flatMap((r, i) => r.side !== side ? [] : track(r).map(p => ({...p, controller, index:i})));
+      if (!points.some(p => selected.has(p.n))) continue;
+      views.push({label: prefix + side, side, points, index});
+      points.forEach(p => selected.delete(p.n));
+    }
+    if (selected.size || !bulbs.length) views.push({label: prefix + "Bulbs", index});
+  });
+  return views;
+}
+
+export function stopPainting(camera) {
+  if (!camera) return;
+  cancelAnimationFrame(camera.frame);
+  clearTimeout(camera.fade);
 }
 
 export function paintPreview(dock, data, show, group, camera, name, edit) {
+  stopPainting(camera);
   const canvas = dock.querySelector("canvas");
   if (!canvas || !canvas.clientWidth) return;
   canvas.width = canvas.clientWidth * 2;
   canvas.height = canvas.clientHeight * 2;
-  let empty, caption;
   const full = !group || camera.full;
-  canvas.onclick = null;
+  const picker = dock.querySelector(".wall-picker");
+  const views = full ? [] : editingViews(data, group);
+  const active = group?.targets.findIndex(t => t === group.target);
+  const choice = views.find(v => v.index === active && (v.side ?? "Bulbs") === camera.side)
+    ?? views.find(v => v.index === active);
+  if (picker) {
+    picker.hidden = !views.some(v => v.side) && views.length < 2;
+    picker.replaceChildren(...views.map((v, i) => new Option(v.label, i, false, v === choice)));
+    picker.onchange = () => {
+      const view = views[Number(picker.value)];
+      camera.side = view.side ?? "Bulbs";
+      camera.choose(view.index);
+    };
+  }
+  const source = group && {...group, ...group.target};
   const interactive = edit && !full && !group.animation;
   canvas.toggleAttribute("data-editable", !!interactive);
-  const picker = dock.querySelector("[data-action=tuneBulb]");
-  if (picker) picker.hidden = !interactive;
-  if (full) {
-    ({ empty, caption } = drawInstallation(canvas, data, show, camera));
-  } else if (group?.bulbs.length) {
-    drawSelection(canvas, group, show.brightness, interactive ? edit : null);
-    const count = group.bulbs.length;
-    caption = `${name} · ${count} bulb${count === 1 ? "" : "s"}`;
-  } else {
-    empty = "Choose bulbs or a native zone to start.";
-    if (interactive) canvas.onclick = () => edit(1);
+  const tune = dock.querySelector("[data-action=tuneBulb]");
+  if (tune) tune.hidden = !interactive;
+  const styles = full ? show.groups : [group];
+  const animated = styles.some(g => g.animation && !["accent","gradient"].includes(g.animation));
+  const parts = new Map();
+  let missing = 0;
+  for (const style of styles) for (const target of style.targets) {
+    const { controller, bulbs, counts } = target;
+    missing += bulbs.length;
+    if (JSON.stringify(counts) !== JSON.stringify(data.controllers[controller]?.counts)) continue;
+    if (!parts.has(controller)) parts.set(controller, new Map());
+    const combined = {...style, ...target};
+    const addresses = parts.get(controller);
+    bulbs.forEach((n, order) => addresses.set(n, { source: combined, order }));
   }
-  const animated = full ? show.groups.some((g) => g.animation) : group.animation;
+  const points = full ? installation(data) : choice?.points ?? [];
+  for (const p of points) {
+    const assigned = parts.get(p.controller)?.get(p.n);
+    if (assigned) { Object.assign(p, assigned); missing--; }
+  }
+  let empty, caption;
+  if (full) {
+    if (!points.length) empty = "Save a map in Setup to see the full layout.";
+    else caption = missing ? `${missing} selected but unmapped` : "All mapped runs";
+  } else if (source.bulbs.length) {
+    const count = source.bulbs.length;
+    caption = `${name} · ${count} bulb${count === 1 ? "" : "s"}`;
+  } else empty = "Choose bulbs or a native zone to start.";
   dock.querySelector(".scene span").textContent = empty || "";
   dock.querySelector("[data-description]").textContent = caption
-    ? caption + (animated ? " · Palette only" : "") : "";
+    ? caption + (animated ? " · Simulated effects" : "") : "";
   canvas.setAttribute("aria-label", empty || caption);
+  const pause = dock.querySelector("[data-action=pause]");
+  if (pause) {
+    pause.hidden = !animated;
+    pause.innerHTML = icon(camera.paused ? "play" : "pause");
+    pause.setAttribute("aria-label", camera.paused ? "Resume animation" : "Pause animation");
+  }
+  let view;
+  const draw = (now) => {
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    const seconds = ((camera.paused || now) - camera.start) / 1000;
+    if (view.length) drawLights(canvas, view, show.brightness, seconds);
+    else if (!full && source.bulbs.length) drawSelection(canvas, source, show.brightness, interactive && edit, seconds);
+  };
+  const projectView = () => {
+    const wide = dock.classList.contains("cinema") && canvas.clientWidth > canvas.clientHeight * 1.5;
+    view = project(canvas, points, full ? {...camera, zoom:camera.zoom * (wide ? .9 : 1)} : {angle: 0, zoom: 1}, choice?.side);
+    draw(performance.now());
+  };
+  projectView();
+  canvas.onclick = null;
+  if (!full && interactive) {
+    if (view.length) canvas.onclick = e => {
+      const point = nearest(view, canvas, e.offsetX, e.offsetY);
+      if (point) edit(point.n);
+    };
+    else if (source.bulbs.length) draw(performance.now());
+    else canvas.onclick = () => edit(1);
+  }
+  if (full && dock.classList.contains("cinema")) gestures(canvas, camera, projectView);
+  let last = 0;
+  const tick = now => {
+    if (!canvas.isConnected) return;
+    if (now - last >= 40 && !document.hidden && canvas.clientWidth) {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < innerHeight) draw(now);
+      last = now;
+    }
+    camera.frame = requestAnimationFrame(tick);
+  };
+  if (animated && !camera.paused && !empty) camera.frame = requestAnimationFrame(tick);
+  dock.classList.remove("quiet");
+  if (dock.classList.contains("cinema")) {
+    const reveal = () => {
+      clearTimeout(camera.fade);
+      dock.classList.remove("quiet");
+      camera.fade = setTimeout(() => {
+        if (dock.querySelector(".scene") && !dock.querySelector(".cinema-error:not(:empty)") && dock.querySelector("#preview-info")?.hidden)
+          dock.classList.add("quiet");
+      }, 4000);
+    };
+    dock.onpointermove = dock.onpointerdown = dock.onkeydown = reveal;
+    reveal();
+  }
 }

@@ -35,6 +35,7 @@ async def async_setup_studio(hass: HomeAssistant, _component: str) -> None:
                 "setup.js",
                 "geometry.js",
                 "preview.js",
+                "scene.js",
                 "show_zones.js",
             )
         ]

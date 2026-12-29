@@ -490,18 +490,24 @@ export const helpPage = `<h1>Help</h1>
     <p>Use the ruler to enter the distance between bulbs for feet or metres. Otherwise, one unit is one bulb spacing. Set the lowest bulb and choose the slope in wiring order. A gable rises and falls at the same angle.</p>
     <p>Mirror another run appears when two sections have equal visible counts and the destination is manually positioned.</p>
   </details>
-  <details class="paper"><summary>Show Zones and native effects</summary>
+  <details class="paper"><summary>Buildings</summary>
+    <p>In Setup → Buildings, assign controllers that share map coordinates to the same building. Place other buildings relative to one already saved. Set the gap between the mapped edges. Left and right are as you face the front. Use measured spacing on the map or set the fallback on the building.</p>
+  </details>
+  <details class="paper"><summary>Show Zones and visual selection</summary>
+    <p>Star a Show Zone and save the map. Favourites come first, followed by other zones in name order. In the designer, filter the Show Zones list by Favourites only.</p>
+    <p>Select by elevation uses sections with a side. Choose a wall and tap a section. For static groups, tap individual bulbs or two ends of a range on that side. Pinch to zoom and drag to pan. Gold is selected, teal is available and grey is in use. Undo reverses one selection. Done returns to the editor.</p>
     <p>Under Setup, open Show Zones. Review suggestions from Gemstone or combine sections. For individual bulbs open Advanced and edit Bulb ranges. A dash marks a partly selected section. Hidden bulbs rule out a native zone that contains them.</p>
     <p>Static colours follow your selection order. Effects require an exact match on the controller. Create any missing zone in the Gemstone app using the displayed numbers, then tap the refresh icon beside the link status. Names can differ.</p>
   </details>
   <details class="paper"><summary>Design and preview a show</summary>
+    <p>Add shared categories in Setup → Show Categories. Choose one in Full show. Collapse categories or filter them in Shows. A category has no effect on playback or schedules.</p>
     <p>Search Shows by name, group, effect or schedule. Choose a schedule to see its shows, or Unscheduled to find shows outside every schedule. Tap a row to edit. Preview opens the on-screen 3D view without operating the lights.</p>
     <p>Full show controls master brightness and Home Assistant overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
     <p>In Zones &amp; bulbs, choose Show Zones across controllers. Use Edit selection for track sections, patterns and individual numbers. Each physical bulb can appear once in a show. Each selection starts the palette from the beginning.</p>
     <p>Tap a static bulb in Editing or use the bulb icon. Pick a number, include or exclude it and set its brightness. A dot marks an override. Use group level clears it. Choose Done to keep your edits.</p>
     <p>Tap the star to save a colour to your private favourites. Tap a swatch to reuse it. Tap a filled star to remove it. White controls the dedicated white channel (0–255). On-screen colours are approximate.</p>
     <p>Open ⋮ on a show or draft and choose Duplicate show or Duplicate draft to make a separate copy. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
-    <p>Stationary and Moving use one native zone per selection, up to four per controller. The screen previews the palette. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
+    <p>Stationary and Moving use one native zone per selection, up to four per controller. Editing shows each mapped side of the group. Full 3D includes all groups. Screen effects approximate the controller. Expand for a larger view. Drag to rotate, pinch to zoom and drag while zoomed to pan. Pause affects only the screen. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
   </details>
   <details class="paper"><summary>Schedules and custom attributes</summary>
     <p>Choose one Default schedule for dates with no unique match. Leave its dates blank for year-round use. A timed rotation changes shows after a set interval. Profiles and stages keep one profile until stopped. Each schedule has its own stages.</p>
