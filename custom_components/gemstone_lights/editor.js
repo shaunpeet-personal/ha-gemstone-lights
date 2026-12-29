@@ -174,6 +174,12 @@ const stationary = new Set([
   "multipulse", "pulse", "starry", "sway", "tremor",
 ]);
 const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Stationary" : "Moving";
+const effectDefaults = {
+  fireworks: { count: 1, rocket_color: 0xffffff, travel: 50 },
+  tremor: { intensity: 50 },
+};
+const colourValue = (group, key) => key === "rocket" ? group.effect_settings.rocket_color
+  : key === "background" ? group.background ?? 0 : group.colors[key];
 const effectName = (effect) => ({ isofade: "IsoFade", multipulse: "Multi Pulse" })[effect]
   ?? effect.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const display = (value) => Number(value.toFixed(2));
@@ -496,7 +502,7 @@ export class StudioEditor {
 
   brightness(label, level, accept) {
     return `<div class="percentage">${this.field(label, asPercent(level),
-      (v) => accept(asLevel(v)), "number", { max: 100 })}</div>`;
+      (v) => accept(asLevel(v)), "number", { max: 100, decimal: true })}</div>`;
   }
 
   bind(object, key, label, type = "text", options = {}) {
@@ -1312,7 +1318,7 @@ export class StudioEditor {
       : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
     for (const strip of this.main.querySelectorAll("[data-colour]")) {
       const key = strip.dataset.colour;
-      const color = key === "background" ? g.background ?? 0 : g.colors[key];
+      const color = colourValue(g, key);
       const saved = this.favouriteKey(color);
       const star = strip.querySelector("[data-action=favourite]");
       const title = saved ? "Remove favourite" : "Save favourite";
@@ -1450,7 +1456,7 @@ export class StudioEditor {
         color = pack(hex, color >>> 24);
         update(color);
       }, "color")}
-      ${this.field(label === "Background" ? "Background white" : "White", color >>> 24, (v) => {
+      ${this.field(key === "rocket" ? "Rocket white" : label === "Background" ? "Background white" : "White", color >>> 24, (v) => {
         if (v < 0 || v > 255) throw Error("White must be between 0 and 255.");
         color = pack(rgb(color & 0xffffff), v);
         update(color);
@@ -1632,6 +1638,22 @@ export class StudioEditor {
     return this.data.effects.filter((effect) => modeOf(effect) === mode);
   }
 
+  nativeSettings(group) {
+    if (!effectDefaults[group.animation]) return "";
+    const settings = group.effect_settings;
+    const toggle = this.field("Custom settings", !!settings, (enabled, input) => {
+      input.checked = !!settings;
+      this.act("effectSettings", enabled);
+    }, "checkbox", { view: true });
+    if (!settings) return toggle;
+    if (group.animation === "tremor")
+      return toggle + this.bind(settings, "intensity", "Intensity (%)", "number", { max: 100 });
+    return toggle + `<div class="form">
+      ${this.bind(settings, "count", "Firework count", "number", { min: 1 })}
+      ${this.bind(settings, "travel", "Rocket travel (%)", "number", { max: 100 })}</div>
+      ${this.colourFields("Rocket colour", settings.rocket_color, (v) => { settings.rocket_color = v; }, "rocket")}`;
+  }
+
   animationControls(group, issue) {
     const mode = modeOf(group.animation);
     const choices = ["Static", "Stationary", "Moving"].map((name) =>
@@ -1642,12 +1664,14 @@ export class StudioEditor {
     const modes = `<div class="modes" role="group" aria-label="Animation type">${choices}</div>`;
     const help = issue ? hint(issue) : "";
     const settings = group.animation ? `
-      ${this.bind(group, "animation", "Effect", "select", {
+      ${this.field("Effect", group.animation, (v) => this.act("effect", v), "select", {
+        actionPicker: true, view: true,
         items: this.effectsFor(mode).map((e) => [e, effectName(e)]),
       })}
       ${this.bind(group, "speed", "Speed", "number")}
       ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
       ${this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
+      ${this.nativeSettings(group)}
       ${hint("Background behaviour depends on the effect.")}
       ${hint("Choose a native zone under Zones & bulbs. Up to four zones per controller can play effects.")}`
       : hint("Use Zones & bulbs for fixed colours, spacing and symmetry.");
@@ -1733,6 +1757,7 @@ export class StudioEditor {
       }
       if (memory.mirror) group.mirror_colors = true;
       delete group.animation;
+      delete group.effect_settings;
       return;
     }
     if (!group.animation) {
@@ -1758,6 +1783,7 @@ export class StudioEditor {
     const effects = this.effectsFor(mode);
     const preferred = memory[mode] ?? (mode === "Stationary" ? "pulse" : "wave");
     group.animation = effects.includes(preferred) ? preferred : effects[0];
+    delete group.effect_settings;
   }
 
   groupControls(group) {
@@ -2304,7 +2330,10 @@ export class StudioEditor {
           break;
         }
         case "groupDevice":
-          if (group.targets.length === 1 && target.bulbs.length) delete group.animation;
+          if (group.targets.length === 1 && target.bulbs.length) {
+            delete group.animation;
+            delete group.effect_settings;
+          }
           Object.assign(target, {
             controller: arg,
             counts: this.data.controllers[arg].counts,
@@ -2314,6 +2343,17 @@ export class StudioEditor {
           delete target.bulb_levels;
           this.modeMemory.delete(target);
           this.zoneChoices.delete(target);
+          this.markEdited();
+          break;
+        case "effect":
+          if (arg === group.animation) return;
+          group.animation = arg;
+          delete group.effect_settings;
+          this.markEdited();
+          break;
+        case "effectSettings":
+          if (arg) group.effect_settings = { ...effectDefaults[group.animation] };
+          else delete group.effect_settings;
           this.markEdited();
           break;
         case "mode":
@@ -2337,13 +2377,14 @@ export class StudioEditor {
           break;
         case "swatch": {
           const [key, packed] = arg.split("/");
-          if (key === "background") group.background = Number(packed);
+          if (key === "rocket") group.effect_settings.rocket_color = Number(packed);
+          else if (key === "background") group.background = Number(packed);
           else group.colors[key] = Number(packed);
           this.markEdited();
           break;
         }
         case "favourite": {
-          const color = arg === "background" ? group.background ?? 0 : group.colors[arg];
+          const color = colourValue(group, arg);
           const key = this.favouriteKey(color);
           await this.command({
             section: "favourites", revision: this.data.revision,

@@ -17,6 +17,8 @@ selection still saves in the original format.
 
 **Back up before upgrading.** RC5 and earlier versions cannot read a group
 with multiple selections. This applies to both shared shows and private drafts.
+Builds without **Custom settings** cannot read groups saved with those
+options. Keep a backup from before editing for rollback.
 
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
@@ -350,12 +352,20 @@ summarize the current settings.
   effects such as Pulse and Fade, and **Moving** for effects such as Wave
   and Chase. Selecting a native effect reveals its speed, direction and
   RGBW background in this section. Each effect determines how it uses them.
+  For Fireworks, turn on **Custom settings** to set the firework count,
+  rocket travel and RGBW rocket colour. Tremor offers intensity. Leave
+  the switch off to use the controller defaults. Changing the effect or
+  turning the switch off clears these custom values.
 - **Zones & bulbs** opens automatically for a new group. To combine custom
   ranges use **+ Selection** after choosing the first set of bulbs. Where
   Show Zones exist, open **Edit selection** to reach these controls.
   For static lighting, **Copy bulbs from zone** takes a one-time copy of a
   native zone's bulb numbers. Edit the selection freely. The native zone
   stays unchanged.
+
+Master and group levels accept decimal percentages. Studio stores the
+nearest controller level (0–255) and displays rounded percentages when
+you reopen the show.
 
 ### Individual brightness
 

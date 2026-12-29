@@ -132,6 +132,12 @@ def check_groups(groups):
     if sum(len(selections(group)) for group in groups) > 128:
         raise vol.Invalid("Use at most 128 selections per show")
     for group in groups:
+        if "effect_settings" in group:
+            fields = EFFECT_SETTINGS.get(group.get("animation"))
+            if not fields:
+                raise vol.Invalid("Choose an effect that supports native settings")
+            schema = {key: validator for key, _, validator in fields}
+            vol.Schema(schema, required=True)(group["effect_settings"])
         for target in selections(group):
             if "bulb_levels" not in target:
                 continue
@@ -143,6 +149,30 @@ def check_groups(groups):
             if not selected.issuperset(target["bulb_levels"]):
                 raise vol.Invalid("Choose brightness only for bulbs in this selection")
     return groups
+
+
+# Only generate known, versioned pattern fields. Never forward arbitrary options.
+EFFECT_SETTINGS = {
+    "fireworks": (
+        ("count", "Firework Count", integer(1, 255)),
+        ("rocket_color", "Rocket Color", COLOR),
+        ("travel", "Rocket Travel %", integer(0, 100)),
+    ),
+    "tremor": (("intensity", "Intensity Percentage", integer(0, 100)),),
+}
+
+
+def native_parameters(group):
+    """Build the optional v0 payload in the controller's parameter order."""
+    settings = group.get("effect_settings")
+    if settings is None:
+        return {}
+    fields = EFFECT_SETTINGS[group["animation"]]
+    parameters = {
+        str(index): {"name": label, "value": settings[key]}
+        for index, (key, label, _) in enumerate(fields)
+    }
+    return {"extraParameters": {**parameters, "version": 0}}
 
 
 SELECTION = {
@@ -158,6 +188,7 @@ APPEARANCE = {
     "level": LEVEL,
     vol.Optional("mirror_colors"): bool,
     vol.Optional("animation"): vol.In(EFFECTS),
+    vol.Optional("effect_settings"): dict,
     vol.Optional("background"): integer(0, 0xFFFFFFFF),
     vol.Optional("reverse", default=False): bool,
     vol.Optional("speed", default=128): LEVEL,
@@ -479,6 +510,7 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
                         else group["speed"],
                         "brightness": group["level"],
                         "backgroundColor": group.get("background", 0),
+                        **native_parameters(group),
                     },
                 }
             )
