@@ -1,5 +1,14 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.9
+
+- Define Everyday stages and their order. Choose a show, brightness and
+  animation speed per profile, or ignore a later stage for that profile.
+- Keep RC8 stage IDs across renames. Invalid stage signals leave lights
+  and profile rotation unchanged without interrupting the HA automation.
+- [Upgrade RC1 through RC8 in place](ROOFLINE_STUDIO.md#upgrade-to-rc9).
+  Back up before installing. Restore the backup if reverting after editing Everyday.
+
 ## Roofline Studio 1.9.0-rc.8
 
 - [Everyday](ROOFLINE_STUDIO.md#everyday-lighting) supports fixed, random or sequential
@@ -10,7 +19,7 @@
   Stage signals leave manual playback alone. Stop restores the original lighting.
 - New shows require opt-in for direct HA starts. Existing direct starts stay available.
   Stop current follows the automatic session across midnight.
-- [Upgrade RC1 through RC7 in place](ROOFLINE_STUDIO.md#upgrade-to-rc8).
+- [Upgrade RC1 through RC7 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.8/ROOFLINE_STUDIO.md#upgrade-to-rc8).
   Keep a backup before saving new settings or shows.
 
 ## Roofline Studio 1.9.0-rc.7

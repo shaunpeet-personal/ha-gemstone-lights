@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.8
+# Roofline Studio 1.9.0-rc.9
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,9 +9,9 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC8
+## Upgrade to RC9
 
-Use this procedure for RC1 through RC7. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC8. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -21,17 +21,21 @@ Builds without **Custom settings** cannot read groups saved with those
 options. Keep a backup from before editing for rollback.
 RC7 and earlier cannot use Everyday profiles or the direct activation flag on
 new shows. Restore the backup if reverting after saving these settings.
+RC9 reads RC8 profiles without rewriting them. RC8 cannot interpret custom
+stages, stage speeds or **No change**. Restore the backup and the earlier
+automation settings if you roll back after editing Everyday.
 
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.8**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.9**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
    same admin. In **Setup → Track Sections**, check the section names, wiring
    and positions for each controller. Review **Show Zones**, drafts, shared
-   shows, schedules and entity IDs before resuming automations. You can do
+   shows, schedules, Everyday profiles, stage IDs and entity IDs before
+   resuming automations. You can do
    these checks without saving or starting playback.
 4. To try the [show designer](#show-designer), use **⋮ → Duplicate show** on a show.
    Choose a group and open **Zones & bulbs**. Try **+ Show Zones** or tap a
@@ -55,7 +59,7 @@ covered by it. Keep a separate backup of later work if needed.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.8**, restart HA and confirm the installed version.
+download **1.9.0-rc.9**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -63,7 +67,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.8` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.9` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -95,7 +99,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC7, use the [in-place upgrade](#upgrade-to-rc8).
+HACS 2.0.5. For RC1 through RC8, use the [in-place upgrade](#upgrade-to-rc9).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -429,32 +433,56 @@ keeps these exact addresses even if the map subsequently changes.
 
 ## Everyday lighting
 
-1. Share at least one show. Open **Everyday → Add profile** and name it.
-2. Choose a show for **Dusk**. While all four selections match, changing
-   Dusk fills the others. Choose different shows to change which bulbs are on.
-   All stages of one profile use the same controllers.
-3. Set an optional master level per stage. Blank uses the saved show level or a
-   permitted start override. A filled stage level takes priority. Enable **Allow
-   HA brightness override** on the show to edit these levels.
-4. Under **On activation**, choose one profile, a random profile, or the next
+**RC9** makes stages editable. RC8 profiles keep their existing IDs,
+shows and levels. Back up before saving changes. If you roll back to RC8,
+restore the earlier library and any automations that refer to those stages.
+
+1. Open **Everyday → Edit stages**. Name the first stage and add as many
+   others as you need. Use the arrows to change the order. The first stage
+   is the default when Everyday starts. **Done** returns to the profiles.
+2. Share at least one show. Choose **Add profile** and name it. Select a show
+   for the first stage. While the shows match, changing the first fills the
+   others. Use another show to change the bulbs, colours or effects. All shows
+   in one profile must use the same controllers.
+3. Set optional brightness and animation speed per stage. Enable the corresponding
+   overrides in **Full show** first. A blank field uses the permitted start
+   override, then the saved show value. A filled field takes priority.
+4. Choose **No change** on any later stage this profile should ignore. One
+   profile can dim twice while another responds only to the last signal.
+   A start directed at **No change** leaves idle lights off and keeps the next
+   profile in the rotation.
+5. Under **On activation**, choose one profile, a random profile, or the next
    profile in list order. Save. The choice lasts through every stage of that
    activation. Use the play button beside a stage to try it manually.
 
+Stages are shared across profiles. A new stage copies each profile's last
+setting. Deleting a stage removes its assignments across all profiles and
+leaves the shows in the library. Stop Everyday before saving changes.
+
 The **Roofline Studio** switch and the power button on **Shows** use the same
 selection. A single matching schedule wins. A tie displays a warning and
-uses Everyday. Without a match, Everyday starts at Dusk. Configure at least
+uses Everyday. Without a match, Everyday starts at the first stage. Configure at least
 one profile for fallback. Neither a date change nor a stage signal turns on
 idle lights. Studio contains no daily start, dimming or stop times.
 
 Use HA's **Switch: Turn on** action on the Roofline Studio switch. For each
-later transition use **Gemstone Lights: Set lighting stage** with `dusk`,
-`twilight`, `late` or `overnight`. For example, an automation can send
+later transition use **Gemstone Lights: Set lighting stage** with a saved
+name or the **HA ID** shown in **Edit stages**. Use the ID if you may rename
+the stage. The order does not constrain HA. If you named a stage Quiet,
+you can send it directly from any other stage.
 
 ```yaml
 - action: gemstone_lights.set_stage
   data:
-    stage: twilight
+    stage: Quiet
 ```
+
+Studio ignores case and surrounding spaces. The action field `stage` also
+accepts the YAML alias `mode`. Send only one. A blank, unknown, non-text
+or ambiguous stage leaves playback and the profile sequence unchanged.
+This applies to `set_stage`, `start_everyday` and `start_current_schedule`,
+even when a schedule matches. Omitting the field on a start uses normal
+selection. Reserve `unknown`, `unavailable`, `none` and `null` for missing values.
 
 Stage signals affect only an automated everyday session. Manual shows,
 rotations, previews and identification ignore them. Duplicate stage signals
@@ -553,7 +581,8 @@ include ordered show IDs, minutes, order, date range, annual recurrence,
 enabled state and eligibility. Private drafts, maps, favourites, session tokens and
 restoration data are excluded. Inspect `studio.current_schedule_id` or
 `studio.candidate_schedule_ids` for today's matches. `studio.everyday` exposes
-the selected mode, profiles and their stages. Switch attributes include the
+the profile selection mode, ordered stage IDs and names, and each profile's
+assignments. Switch attributes include the
 current profile, stage, manual ownership and schedule conflicts.
 
 `studio.playback` reports the Studio session state and, where applicable,
