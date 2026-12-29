@@ -497,8 +497,9 @@ export const helpPage = `<h1>Help</h1>
     <p>Stationary and Moving use one native zone per selection, up to four per controller. The screen previews the palette. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
   </details>
   <details class="paper"><summary>Everyday and the Studio switch</summary>
-    <p>Add a profile and choose a show for Dusk. It fills the other stages until you choose different shows. Leave a percentage blank for the saved brightness. Enable brightness overrides in Full show to edit levels.</p>
-    <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant sends Dusk, Twilight, Late evening or Overnight with Set lighting stage. Studio keeps the selected profile until switched off.</p>
+    <p>In Everyday, open Edit stages to name and order the signals shared by all profiles. The first stage starts the lights. New stages copy the last choice in each profile. Removing a stage removes its settings from every profile.</p>
+    <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides in Full show to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
+    <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant controls timing with Set lighting stage. Send the stage name or its HA ID. The ID stays the same if you rename a stage. Unknown values leave the lights alone.</p>
     <p>Power starts the matching schedule. With no match or a tie it uses Everyday. Tap Play on a show, schedule or stage to take manual control. Stage changes leave your choice alone. Stop restores the original lights. Power off turns off lights Studio still controls, including a manual show.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>

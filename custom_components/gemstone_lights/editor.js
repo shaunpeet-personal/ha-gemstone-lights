@@ -147,7 +147,23 @@ export const styles = `
   .power,.stage-play {min-width:44px;padding:8px;border:1px solid var(--line)}
   .power[aria-pressed=true] {background:#087166}
   .everyday-row {display:grid;grid-template-columns:minmax(0,1fr) 82px 44px;gap:8px;align-items:center;margin:10px 0}
-  .everyday-row .percentage,.stage-play {margin-top:24px}
+  .everyday-row .percentage,.stage-play {align-self:end}
+  .stage-speed {grid-column:1/3;display:flex;align-items:center;gap:8px;color:var(--muted)}
+  .stage-speed label {width:82px}
+  .stage-speed input {margin:0}
+  .stage-item {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,44px);gap:4px;align-items:center;margin:14px 0}
+  .stage-item label,.stage-item input {margin:0}
+  .stage-item small {grid-column:1/-1;color:var(--muted)}
+  .stage-item code {user-select:all}
+  .everyday-head {display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .everyday-head h1 {margin:0}
+  .everyday-head button {border:1px solid var(--line)}
+  @media(max-width:490px) {
+    .everyday-head {display:grid;grid-template-columns:1fr 1fr}
+    .everyday-head h1 {grid-column:1/-1}
+  }
+  .stage-item button {padding:6px;border:1px solid var(--line)}
+  .stage-item [data-action="stageUp"] .glyph {transform:rotate(180deg)}
   .stage-choice {position:relative;display:block;margin-top:5px}
   .stage-choice select {position:absolute;inset:0;margin:0;height:100%;opacity:0;cursor:pointer}
   .stage-choice .run-label {font-weight:500;justify-content:start;text-align:left;padding:7px 26px 7px 9px}
@@ -244,7 +260,6 @@ const idleWarning = () => `<button type="button" class="idle-warning" data-actio
   title="Preview ending soon. Extend for 15 minutes." aria-label="Extend">${icon("warning")}Extend</button>`;
 const tabs = ["Shows", "Everyday", "Schedules", "Setup", "Help"];
 const tabIcons = { Everyday: "everyday", Schedules: "calendar", Setup: "settings", Help: "help" };
-const stages = { dusk: "Dusk", twilight: "Twilight", late: "Late evening", overnight: "Overnight" };
 // Categories are for browsing only. Saved groups retain the original native effect ID.
 const stationary = new Set([
   "accent", "eyeball", "fade", "flicker", "glitch", "glitter", "isofade",
@@ -599,10 +614,11 @@ export class StudioEditor {
       this.banner.replaceChildren();
       return;
     }
+    const stage = session.everyday && this.data.everyday.stages.find(s => s.id === session.everyday.stage);
     const label = {
       identify: "Identifying",
       preview: "Live preview",
-      show: session.everyday ? `${session.everyday.name} · ${stages[session.everyday.stage]}` : `Playing · ${session.name}`,
+      show: session.everyday ? `${session.everyday.name} · ${stage?.name ?? session.everyday.stage}` : `Playing · ${session.name}`,
       schedule: `${session.name} · ${session.show_name}`,
     }[session.kind];
     const preview = session.kind === "preview";
@@ -812,16 +828,36 @@ export class StudioEditor {
     this.main.querySelector(".show-title output").textContent = String(count);
   }
 
+  stageEditor(stages) {
+    const rows = stages.map((stage, i) => {
+      const control = (label, action, glyph, disabled) =>
+        `<button class="${action === "removeStage" ? "remove" : ""}" data-action="${action}" data-arg="${i}"
+          title="${label}" aria-label="${label}"${disabled ? " disabled" : ""}>${icon(glyph)}</button>`;
+      return `<div class="stage-item">
+        ${this.field(`Stage ${i + 1} name`, stage.name, v => { stage.name = v; }, "text", {compact:true})}
+        ${control("Move up", "stageUp", "chevron", i === 0)}
+        ${control("Move down", "stageDown", "chevron", i === stages.length - 1)}
+        ${control("Remove stage", "removeStage", "remove", stages.length === 1)}
+        <small>${i === 0 ? "Start · " : ""}HA ID · <code>${escape(stage.id)}</code></small>
+      </div>`;
+    });
+    return `<div class="inline"><h1>Stages</h1>${button("Done", "closeStages")}</div>
+      <div class="paper">${rows.join("")}${button("Add stage", "addStage")}</div>`;
+  }
+
   everyday() {
     if (!this.dirty || !this.item) {
-      this.item = structuredClone(this.data.everyday ?? { mode: "fixed", selected: 0, profiles: [] });
+      this.item = structuredClone(this.data.everyday);
       this.selected = Math.min(this.selected, Math.max(0, this.item.profiles.length - 1));
     }
     const settings = this.item;
     const profiles = settings.profiles;
+    const save = actions(button("Save", "saveEveryday", "", "primary"), button("Reset", "resetEveryday"));
+    if (this.editingStages) return this.stageEditor(settings.stages) + save;
     const choices = profiles.map((p, i) => [String(i), p.name]);
     const shows = Object.entries(this.data.shows).map(([id, show]) => [id, show.name])
       .sort((a, b) => byName.compare(a[1], b[1]));
+    const canSetSpeed = show => show?.allow_speed && show.groups.some(g => g.animation);
     const profile = profiles[this.selected];
     const start = settings.mode === "fixed" ? String(settings.selected) : settings.mode;
     const on = this.field("On activation", start, (v) => {
@@ -832,37 +868,51 @@ export class StudioEditor {
       this.selected = Number(v);
       this.render();
     }, "select", {items: choices, view: true});
-    const rows = profile && Object.entries(stages).map(([stage, label]) => {
+    const rows = profile && settings.stages.map(({id:stage, name:label}, index) => {
       const step = profile.stages[stage];
       const show = this.data.shows[step.show];
       const choose = (v) => {
-        const paired = stage === "dusk" && Object.values(profile.stages).every(s => s.show === step.show);
-        for (const s of paired ? Object.values(profile.stages) : [step]) {
-          s.show = v;
-          if (!this.data.shows[v].allow_brightness) delete s.brightness_pct;
+        if (v === "hold") {
+          profile.stages[stage] = {hold:true};
+        } else {
+          const paired = index === 0 && Object.values(profile.stages).every(s => s.show === step.show);
+          for (const s of paired ? Object.values(profile.stages) : [step]) {
+            delete s.hold;
+            s.show = v;
+            if (!this.data.shows[v].allow_brightness) delete s.brightness_pct;
+            if (!canSetSpeed(this.data.shows[v])) delete s.speed;
+          }
         }
         this.markEdited();
         this.render();
       };
       const field = this.bindings.push(input => choose(input.value)) - 1;
       const prefix = profile.name + " · ";
-      const title = show?.name.startsWith(prefix) ? show.name.slice(prefix.length) : show?.name;
-      const choice = `<label>${label}<span class="stage-choice">
-        <select data-field="${field}" aria-label="${label}">
+      const title = step.hold ? "No change" : show?.name.startsWith(prefix) ? show.name.slice(prefix.length) : show?.name;
+      const choice = `<label>${escape(label)}<span class="stage-choice">
+        <select data-field="${field}" aria-label="${escape(label)}">
+        ${index || step.hold ? `<option value="hold"${step.hold ? " selected" : ""}${index ? "" : " disabled"}>No change</option>` : ""}
         ${shows.map(([id, name]) => `<option value="${escape(id)}"${id === step.show ? " selected" : ""}>${escape(name)}</option>`).join("")}
         </select><span class="run-label" aria-hidden="true">${escape(title || show?.name || "Select show")}</span>${icon("chevron")}
         </span></label>`;
+      if (step.hold) return `<div class="everyday-row">${choice}</div>`;
       const pct = asPercent(show?.brightness ?? 0);
       const level = show?.allow_brightness
         ? this.field(label + " brightness", step.brightness_pct ?? "", (v) => {
           if (v === "") delete step.brightness_pct;
           else step.brightness_pct = v;
         }, "number", {min: 1, max: 100, optional: true, placeholder: String(pct), compact: true})
-        : `<label><input disabled aria-label="${label} brightness" value="${pct}"></label>`;
+        : `<label><input disabled aria-label="${escape(label)} brightness" value="${pct}"></label>`;
+      const speed = canSetSpeed(show)
+        ? `<div class="stage-speed">Speed ${this.field(label + " speed", step.speed ?? "", v => {
+          if (v === "") delete step.speed;
+          else step.speed = v;
+        }, "number", {optional:true, compact:true})}</div>` : "";
       return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>
-        <button class="stage-play" data-action="playStage" data-arg="${stage}" aria-label="Play ${label}" title="Play ${label}">${icon("play")}</button></div>`;
+        <button class="stage-play" data-action="playStage" data-arg="${escape(stage)}" aria-label="Play ${escape(label)}" title="Play ${escape(label)}">${icon("play")}</button>${speed}</div>`;
     });
-    return `<div class="inline"><h1>Everyday</h1>${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
+    return `<div class="everyday-head"><h1>Everyday</h1>${button("Edit stages", "editStages")}
+      ${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
       ${profile ? `<div class="paper"><div class="profile-choice">${on}<div class="everyday-tools">${picker}
         ${button("Remove", "removeProfile", "", "remove")}</div></div>
         ${this.field("Profile name", profile.name, (v) => {
@@ -872,7 +922,7 @@ export class StudioEditor {
               if (option.value === String(this.selected)) option.textContent = v;
         })}
         ${rows.join("")}</div>` : hint(shows.length ? "Add a profile to choose lighting for each stage." : "Share a show to get started.")}
-      ${this.dirty || profile ? actions(button("Save", "saveEveryday", "", "primary"), button("Reset", "resetEveryday")) : ""}`;
+      ${this.dirty || profile ? save : ""}`;
   }
 
   rotation() {
@@ -2178,6 +2228,7 @@ export class StudioEditor {
 
   go(page) {
     this.page = page;
+    this.editingStages = false;
     this.helpOpen = false;
     this.help.replaceChildren();
     this.root.host.style.removeProperty("--preview-space");
@@ -2278,6 +2329,46 @@ export class StudioEditor {
         case "power":
           await this.command(session ? {op:"light_off", token:session.token} : {op:"light_on", revision:this.data.revision});
           return;
+        case "editStages":
+          this.editingStages = true;
+          break;
+        case "closeStages":
+          if (this.item.stages.some(s => !s.name.trim())) throw Error("Name each stage.");
+          this.editingStages = false;
+          break;
+        case "addStage": {
+          const {stages, profiles} = this.item;
+          const key = "stage_" + id().slice(0, 16);
+          const last = stages.at(-1).id;
+          let number = stages.length + 1;
+          while (stages.some(s => s.name.trim().toLowerCase() === "stage " + number)) number++;
+          stages.push({id:key, name:"Stage " + number});
+          for (const p of profiles) p.stages[key] = {...p.stages[last]};
+          this.markEdited();
+          this.render();
+          const input = this.main.querySelector(".stage-item:last-of-type input");
+          input.focus();
+          input.select();
+          return;
+        }
+        case "stageUp":
+        case "stageDown": {
+          const stages = this.item.stages;
+          const from = Number(arg);
+          const to = from + (action === "stageUp" ? -1 : 1);
+          if (!stages[to]) return;
+          [stages[from], stages[to]] = [stages[to], stages[from]];
+          this.markEdited();
+          break;
+        }
+        case "removeStage": {
+          const {stages, profiles} = this.item;
+          if (stages.length === 1 || !window.confirm(`Remove “${stages[arg].name}” from all profiles?`)) return;
+          const [removed] = stages.splice(Number(arg), 1);
+          for (const p of profiles) delete p.stages[removed.id];
+          this.markEdited();
+          break;
+        }
         case "addProfile": {
           const show = Object.keys(this.data.shows)[0];
           const profiles = this.item.profiles;
@@ -2286,7 +2377,7 @@ export class StudioEditor {
           let number = profiles.length + 1;
           while (profiles.some(p => p.name === "Profile " + number)) number++;
           profiles.push({ name: "Profile " + number,
-            stages: Object.fromEntries(Object.keys(stages).map(k => [k, {show}])) });
+            stages: Object.fromEntries(this.item.stages.map(s => [s.id, {show}])) });
           this.markEdited();
           break;
         }
@@ -2299,12 +2390,29 @@ export class StudioEditor {
           break;
         case "resetEveryday":
           this.dirty = false;
+          this.editingStages = false;
           break;
-        case "saveEveryday":
+        case "saveEveryday": {
+          if (this.item.stages.some(s => !s.name.trim())) {
+            this.editingStages = true;
+            this.render();
+            throw Error("Name each stage.");
+          }
+          const first = this.item.stages[0].id;
+          const missing = this.item.profiles.findIndex(p => p.stages[first].hold);
+          if (missing >= 0) {
+            this.editingStages = false;
+            this.selected = missing;
+            this.render();
+            this.main.querySelector(".stage-choice select").focus();
+            throw Error("Choose a starting show for this profile.");
+          }
           await this.command({op:"save", section:"everyday", value:this.item, revision:this.data.revision});
           this.dirty = false;
+          this.editingStages = false;
           this.message("Everyday saved.");
           break;
+        }
         case "playStage":
           if (this.dirty) throw Error("Save the profile first.");
           await this.command({op:"play_everyday",profile:this.selected,stage:arg,revision:this.data.revision,...(session ? {token:session.token} : {})});

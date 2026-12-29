@@ -135,6 +135,7 @@ const symbols = {
   more: "M12 5v.2M12 12v.2M12 19v.2",
   bulbs: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 21h4",
   chevron: "M6 9l6 6 6-6",
+  remove: "M6 6l12 12M6 18 18 6",
   left: "M4 10a8 8 0 1 1 1 7M4 4v6h6",
   right: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
   in: "M4 12h16M12 4v16",
