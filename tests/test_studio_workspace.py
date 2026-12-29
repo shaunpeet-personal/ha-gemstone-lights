@@ -670,6 +670,118 @@ async def test_secondary_selection_guards(workspace, vendor, loaded_entry, hass)
     assert (await workspace())["revision"] == 1
 
 
+def idle_design():
+    return {
+        "onState": False,
+        "architectural": {
+            "id": "saved-design",
+            "name": "Previous",
+            "brightness": 25,
+            "staticColors": [{"color": 255, "lights": [0, 2]}],
+        },
+    }
+
+
+async def test_delayed_controller_readback(workspace, vendor):
+    # Given a busy controller with an intermittent settings read and stale frame.
+    (key,) = (await workspace())["controllers"]
+    vendor.states["hub"] = idle_design()
+    vendor.settings_failures["hub"] = 1
+    vendor.post_write_readbacks["hub"] = [503, {**idle_design(), "onState": True}]
+    # When the new design arrives after the initial power change.
+    result = await workspace("preview", value=design(key))
+    # Then the original command is not replayed, and Stop retains the old snapshot.
+    assert result["session"]["kind"] == "preview" and len(vendor.writes) == 1
+    assert vendor.states["hub"]["architectural"]["name"] == "Sample"
+    await workspace("stop", token=result["session"]["token"])
+    assert not vendor.states["hub"]["onState"]
+    assert vendor.states["hub"]["architectural"] == idle_design()["architectural"]
+
+
+async def test_power_only_start_restores_both_controllers(
+    workspace, vendor, loaded_entry, hass
+):
+    # Given an acknowledged second POST that applies only the power bit.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    value = design(one)
+    value["groups"] += design(two)["groups"]
+    vendor.states["aux"] = idle_design()
+    vendor.power_only_starts.add("aux")
+    # When a shared show starts, the second controller retains its old design.
+    await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    message = await workspace(
+        "play", section="shows", key=SHOW, revision=1, error="studio_error"
+    )
+    # Then both original states return through LAN and the second needs only Off.
+    result = await workspace()
+    assert result["controllers"][two]["name"] in message
+    assert "powered on without starting" in message
+    assert [w[:2] for w in vendor.writes] == [
+        ("local", "hub"),
+        ("local", "aux"),
+        ("local", "hub"),
+        ("local", "aux"),
+    ]
+    assert vendor.writes[-1][3] == {"onState": False}
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+    assert vendor.states["aux"] == idle_design()
+    assert not result["session"] and not result["notice"]
+
+
+@pytest.mark.parametrize("read_count", [1, 3, 4])
+async def test_partial_start_rechecks_ownership(workspace, vendor, read_count):
+    # Given another writer taking over during verification, restore or final compare.
+    (key,) = (await workspace())["controllers"]
+    vendor.states["hub"] = idle_design()
+    vendor.power_only_starts.add("hub")
+    vendor.post_write_readbacks["hub"] = [
+        {**idle_design(), "onState": True}
+    ] * read_count
+    replacement = {**idle_design(), "onState": True}
+    replacement["architectural"]["id"] = "other-owner"
+    vendor.post_write_readbacks["hub"] += [replacement] * 3
+    # When Studio sees an identical appearance with a different identity.
+    await workspace("preview", value=design(key), error="studio_error")
+    result = await workspace()
+    if result["session"]:
+        assert result["session"]["restoring"]
+        result = await workspace("stop", token=result["session"]["token"])
+    # Then never send a power-off, even if the old pattern matched earlier.
+    assert len(vendor.writes) == 1 and not result["session"]
+    assert "outside Studio" in result["notice"]
+
+
+async def test_partial_start_survives_interrupted_restore(workspace, vendor):
+    # Given a power-only start followed by an outage on the first restore read.
+    (key,) = (await workspace())["controllers"]
+    vendor.states["hub"] = idle_design()
+    vendor.power_only_starts.add("hub")
+    switched = {**idle_design(), "onState": True}
+    vendor.post_write_readbacks["hub"] = [switched, switched, switched, 503]
+    await workspace("preview", value=design(key), error="studio_error")
+    pending = (await workspace())["session"]
+    assert pending["restoring"] and len(vendor.writes) == 1
+    # When the connection returns and the user retries Stop.
+    result = await workspace("stop", token=pending["token"])
+    # Then the same frame is eligible for just the outstanding power correction.
+    assert not result["session"] and not result["notice"]
+    assert vendor.writes[-1][3] == {"onState": False}
+    assert vendor.states["hub"] == idle_design()
+
+
+async def test_partial_start_needs_a_previous_identity(workspace, vendor):
+    # Given an off controller with no identifiable prior content.
+    (key,) = (await workspace())["controllers"]
+    vendor.states["hub"] = {"onState": False}
+    vendor.power_only_starts.add("hub")
+    # When a bare power change is observed.
+    await workspace("preview", value=design(key), error="studio_error")
+    # Then Studio cannot attribute the switch to its own command.
+    assert len(vendor.writes) == 1 and vendor.states["hub"]["onState"]
+    assert "outside Studio" in (await workspace())["notice"]
+
+
 async def test_partial_write_compensates_first_controller(
     workspace, vendor, loaded_entry, hass
 ):

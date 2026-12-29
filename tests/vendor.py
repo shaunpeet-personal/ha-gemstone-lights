@@ -25,6 +25,9 @@ class Vendor:
         self.local_states = {}
         self.settings = {}
         self.reject_local_writes = set()
+        self.power_only_starts = set()
+        self.post_write_readbacks = {}
+        self.settings_failures = {}
         self.zones = {
             "hub": [
                 {"id": "front", "name": "Front", "lights": [10, 11, 12]},
@@ -117,6 +120,9 @@ class Vendor:
             self.writes.append(("local", device, url.path, deepcopy(playing)))
             if device in self.reject_local_writes:
                 return CallbackResult(status=503)
+            if device in self.power_only_starts and playing.get("onState"):
+                self.states[device]["onState"] = True
+                return CallbackResult(status=200)
             native_zones = (playing.get("architectural") or {}).get(
                 "zonePatterns"
             ) or []
@@ -140,4 +146,15 @@ class Vendor:
             if key == "currentlyPlaying"
             else self.settings.get(device, {"firmware": "1.1.5"})
         )
+        if key == "hubSettings" and self.settings_failures.get(device):
+            self.settings_failures[device] -= 1
+            return CallbackResult(status=503)
+        if (
+            key == "currentlyPlaying"
+            and self.post_write_readbacks.get(device)
+            and any(write[1] == device for write in self.writes)
+        ):
+            data = self.post_write_readbacks[device].pop(0)
+            if isinstance(data, int):
+                return CallbackResult(status=data)
         return CallbackResult(payload={"state": {"reported": {key: deepcopy(data)}}})
