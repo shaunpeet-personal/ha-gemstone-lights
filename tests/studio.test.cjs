@@ -427,7 +427,10 @@ async function designer(t, options = {}) {
     panel.hass = { states: {}, async callWS(msg) {
       const { op } = msg;
       window.commands.push(structuredClone(msg));
-      if (op === "save") {
+      if (op === "save" && msg.section === "everyday") {
+        window.workspace.everyday = structuredClone(msg.value);
+        window.workspace.revision++;
+      } else if (op === "save") {
         window.workspace[msg.section][msg.key] = structuredClone(msg.value);
         window.workspace.revision++;
       }
@@ -562,6 +565,58 @@ test("Shows keeps IDs and confirmed deletion in the row menu and drafts private"
   await button("Duplicate draft").waitFor();
   assert.equal(await drafts.locator("code").count(), 0);
   assert.equal(await page.evaluate(() => window.commands.filter(({ op }) => op === "delete").length), 1);
+});
+
+test("Everyday edits four stages on a phone and manual Play hands off the current session", async (t) => {
+  // Given two shared shows with different brightness permissions.
+  const { page, click, button, capture } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const demo = Object.values(window.workspace.shows)[0];
+    window.workspace.shows["1".repeat(32)] = { ...demo, name: "Trim", allow_brightness: true };
+  });
+  await click("Refresh");
+  await click("Everyday");
+  await click("Add profile");
+  await page.getByLabel("Profile name").fill("Evening");
+  const select = (name) => page.getByRole("combobox", { name, exact: true });
+  // When editing one shared base and a separate overnight show.
+  await select("Dusk").selectOption({ label: "Trim" });
+  assert.equal(await select("Late evening").inputValue(), "1".repeat(32));
+  await select("Overnight").selectOption({ label: "Demo" });
+  assert.equal(await page.getByLabel("Overnight brightness").isDisabled(), true);
+  await page.getByLabel("Dusk brightness").fill("60");
+  await page.getByLabel("Twilight brightness").fill("30");
+  await page.getByLabel("Twilight brightness").fill("");
+  await select("On activation").selectOption("random");
+  assert.equal(await button("Play Dusk").isDisabled(), true);
+  await click("Save");
+  await page.getByText("Everyday saved.").waitFor();
+  await capture("everyday");
+  // Then editing is silent and the stage can be played explicitly after saving.
+  const config = await page.evaluate(() => window.workspace.everyday);
+  assert.equal(config.mode, "random");
+  assert.equal(config.profiles[0].stages.dusk.brightness_pct, 60);
+  assert.equal(config.profiles[0].stages.twilight.brightness_pct, undefined);
+  assert.equal(config.profiles[0].stages.overnight.show, "e".repeat(32));
+  for (const width of [320, 390, 850]) {
+    await page.setViewportSize({width, height: 720});
+    assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  }
+  await click("Play Dusk");
+  await click("Shows");
+  await click("Turn on lighting");
+  await page.evaluate(() => {
+    window.workspace.session = { kind: "schedule", name: "Mix", show_name: "Demo", token:"9".repeat(32) };
+  });
+  await click("Refresh");
+  await page.locator(".show-row").first().getByRole("button", {name: "Play"}).click();
+  await click("Turn off lighting");
+  const playback = await page.evaluate(() => window.commands.filter(m => !["status", "load", "save"].includes(m.op)));
+  assert.deepEqual(playback.map(m => m.op), ["play_everyday", "light_on", "play", "light_off"]);
+  assert.equal(playback[0].stage, "dusk");
+  assert.equal(playback[2].token, "9".repeat(32));
+  assert.equal(playback[3].token, "9".repeat(32));
 });
 
 // Read the real canvas to catch collisions between identical controller-local addresses.
@@ -1821,7 +1876,7 @@ test("the Help tab preserves unsaved work and keeps Stop available", async (t) =
   await page.setViewportSize({ width: 320, height: 720 });
   const nav = page.locator("nav button");
   assert.deepEqual(await nav.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))),
-    ["Shows", "Schedules", "Setup", "Help"]);
+    ["Shows", "Everyday", "Schedules", "Setup", "Help"]);
   const name = page.getByLabel("Group name", { exact: true });
   await name.fill("Unsaved");
   await click("Preview live");
