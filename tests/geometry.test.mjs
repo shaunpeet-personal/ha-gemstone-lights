@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { installation, lamp, sample } from "../custom_components/gemstone_lights/scene.js";
 import { draw, pack, reflectedRun, rgb, track } from "../custom_components/gemstone_lights/geometry.js";
 
 import {
@@ -249,4 +250,40 @@ test("bright RGBW mixes retain their tint without changing controller channels",
   assert.equal(warm, 0xff99ccff);
   assert.equal(rgb(pack("#000000", 128)), "#808080");
   assert.equal(rgb(warm, 0), "#000000");
+});
+
+test("relative placement preserves shared origins, converts distances and leaves maps unchanged", () => {
+  // Given adjacent controllers in one building and a narrower outbuilding with metric spacing.
+  const line = { ...up, finish: 2 };
+  const data = { controllers:{a:{counts:[6]}, b:{counts:[6]}, c:{counts:[6]}},
+    maps:{a:{counts:[6], runs:[line]}, b:{counts:[6], runs:[{...line,x:6}]},
+      c:{counts:[6], runs:[line], measure:{spacing:30.48,unit:"m"}}} };
+  const initial = structuredClone(data.maps);
+  assert.equal(installation(data)[12].x, 0);
+  // When the buildings align on their right edges with a measured gap.
+  const base = {id:"main", controllers:["a","b"],unit:"ft", spacing:12, rotation:0,ground:0,offset:0};
+  data.buildings = [base, {...base,id:"annex",controllers:["c"],relative:"main",side:"Rear",align:"end",gap:8}];
+  const points = installation(data);
+  // Then the second building moves as a unit and local addresses stay independent.
+  near(points[6].x, 6);
+  near(points[12].x, 6);
+  near(points.at(-1).x, 11);
+  near(points.at(-1).y, 8);
+  assert.deepEqual(data.maps, initial);
+});
+
+test("screen samples preserve native controls, direction and zero levels", () => {
+  // Given a directional launch with a custom rocket colour.
+  const group = {animation:"fireworks",colors:[255],level:255,bulbs:[1,2,3,4,5],speed:100,
+    effect_settings:{count:1, travel:80, rocket_color:65280}};
+  // When the launch is reversed the light starts at the opposite end.
+  assert.equal(sample(group,0,0), 65280);
+  assert.equal(sample({...group,reverse:true},4,0),65280);
+  assert.notEqual(sample(group,0,0),sample(group,0,.5));
+  // Then a disabled tremor stays constant and off remains black.
+  const steady = {...group,animation:"tremor",effect_settings:{intensity:0}};
+  assert.equal(sample(steady,0,0),sample(steady,0,1));
+  assert.equal(lamp(group,0,0,.5),"#000000");
+  assert.equal(lamp({...group,bulb_levels:{1:0}},0,255,0),"#000000");
+  assert.notEqual(lamp({...group,animation:"glitter"},1,255,0),lamp({...group,animation:"glitter"},1,255,.3));
 });

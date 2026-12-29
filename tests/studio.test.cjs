@@ -112,7 +112,7 @@ async function installPanel(page) {
     if (url.origin !== "https://studio.invalid") return route.abort();
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
-    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/show_zones.js"].includes(url.pathname))
+    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/scene.js", "/show_zones.js"].includes(url.pathname))
       return route.abort();
     return route.fulfill({
       path: path.join(__dirname, "../custom_components/gemstone_lights", url.pathname),
@@ -447,6 +447,9 @@ async function designer(t, options = {}) {
       if (op === "save" && msg.section === "attributes") {
         window.workspace.fields = structuredClone(msg.value.fields);
         window.workspace.revision++;
+      } else if (op === "save" && ["buildings", "categories"].includes(msg.section)) {
+        window.workspace[msg.section] = structuredClone(msg.value.items);
+        window.workspace.revision++;
       } else if (op === "save" && msg.section === "everyday") {
         window.workspace.everyday = structuredClone(msg.value);
         window.workspace.revision++;
@@ -619,7 +622,11 @@ test("Setup fields are shared by profiles, schedules and shows", async (t) => {
   await page.getByLabel("Attribute name").fill("Sample setting");
   await page.getByLabel("HA key").fill("sample_setting");
   await page.getByLabel("Default value").selectOption("false");
-  await click("Save attributes");
+  await click("Save");
+  assert.equal(await page.getByLabel("Attribute name").count(), 0);
+  await click("Edit Sample setting");
+  assert.equal(await page.getByLabel("HA key").count(), 0);
+  await click("Cancel");
   // When a staged schedule supplies a value and becomes the default.
   await click("Schedules");
   await click("New schedule");
@@ -1068,7 +1075,7 @@ test("touch navigation leaves the native dropdown closed on all three pickers", 
   assert.equal(await button("New show").count(), 0);
   await click("Save");
   await click("Shows");
-  // Then the designer keeps its sticky preview and one tap advances a group.
+  // Then the designer shows the group preview and one tap advances a group.
   await click("Open Demo");
   await checkArrows("group", page.locator("#show-scope"));
   await click("Cancel");
@@ -1267,7 +1274,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   await field("Show name").fill("Evening");
   await click("+ Group");
   await page.getByText("Edit selection", { exact: true }).click();
-  await picker.selectOption("0");
+  await picker.selectOption("1");
   // When switching to an effect or assigning a second group would change the selection.
   await fold("animation").click();
   await click("Moving");
@@ -1277,8 +1284,8 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   await click("Previous group");
   await click("+ Group");
   await page.getByText("Edit selection", { exact: true }).click();
-  await picker.selectOption("1");
-  await page.getByText(/Bulb 4 is already in another group/).waitFor();
+  await picker.selectOption("0");
+  assert.match(await page.locator("#message").textContent(), /Bulb 4 is already in another group/);
   assert.equal(await picker.inputValue(), "");
   await page.getByLabel(/Bulbs, for example/).fill("8");
   await click("Share show");
@@ -1696,7 +1703,7 @@ test("static levels stay local when trying native effects or changing controller
   assert.ok(groups.every((g) => !("bulb_levels" in g)));
 });
 
-test("Full 3D keeps wire addresses distinct and stays visible while scrolling", async (t) => {
+test("Full 3D keeps wire addresses distinct and scrolls with the editor", async (t) => {
   // Given two controller maps sharing bulb numbers and one unmapped bulb.
   const { page, click, fold, capture } = await designer(t);
   const dock = page.locator("#preview"), canvas = dock.locator("canvas");
@@ -1714,9 +1721,9 @@ test("Full 3D keeps wire addresses distinct and stays visible while scrolling", 
   await fold("colours").click();
   await fold("bulbs").click();
   await page.locator("gemstone-roofline-studio").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await capture("sticky");
-  // Then the scene stays pinned and shows both palettes, with incomplete coverage called out.
-  assert.equal((await page.locator(".designer-head").boundingBox()).y, 0);
+  await capture("scrolled");
+  // Then the preview scrolls out of view without losing either controller.
+  assert.ok((await page.locator(".designer-head").boundingBox()).y < 0);
   const selector = await page.locator("#show-scope").boundingBox();
   assert.ok(selector.y + selector.height <= (await dock.boundingBox()).y);
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
@@ -1737,7 +1744,7 @@ test("Full 3D keeps wire addresses distinct and stays visible while scrolling", 
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 });
 
-test("the preview and group picker stay pinned inside an auto-height HA panel", async (t) => {
+test("the preview and group picker scroll away inside an auto-height HA panel", async (t) => {
   // Given a long editor in an auto-height custom panel beside the HA sidebar.
   const { page, fold, button, capture } = await designer(t);
   await page.evaluate(() => { document.body.style.height = "auto"; });
@@ -1746,12 +1753,6 @@ test("the preview and group picker stay pinned inside an auto-height HA panel", 
   await fold("bulbs").click();
   const host = page.locator("gemstone-roofline-studio");
   const head = page.locator(".designer-head");
-  // Hit the visible controls directly so locator clicks cannot scroll them into view.
-  const pressPinned = async (label) => {
-    const box = await button(label).boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  };
-
   // When scrolling over the editor, let the browser choose the scroll container.
   for (const [width, height] of [[1100, 800], [360, 700], [740, 360]]) {
     await page.setViewportSize({ width, height });
@@ -1761,34 +1762,35 @@ test("the preview and group picker stay pinned inside an auto-height HA panel", 
     await page.waitForFunction(() =>
       window.scrollY + document.querySelector("gemstone-roofline-studio").scrollTop > 200);
 
-    // Then only Studio scrolls. Both the group picker and preview stay above the controls.
+    // Then only Studio scrolls and the header follows the content.
     assert.equal(await page.evaluate(() => window.scrollY), 0);
-    assert.equal((await head.boundingBox()).y, 0);
-    assert.ok((await page.locator("#show-scope").boundingBox()).y >= 0);
+    assert.ok((await head.boundingBox()).y < 0);
+    assert.ok((await page.locator("#show-scope").boundingBox()).y < 0);
     const preview = await page.locator("#preview").boundingBox();
-    assert.ok(preview.y > 0 && preview.y + preview.height < height);
+    assert.ok(preview.y < 0);
     await capture("panel-scroll-" + width);
   }
 
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
 
-  // Changing preview mode while scrolled keeps both live actions within reach.
-  await pressPinned("Preview live");
+  // When returning to the top, live controls remain together.
+  await host.evaluate(el => { el.scrollTop = 0; });
+  await button("Preview live").click();
   const stop = await button("Stop live preview").boundingBox();
   const apply = await button("Apply & restart").boundingBox();
-  assert.equal((await head.boundingBox()).y, 0);
+  assert.ok((await head.boundingBox()).y >= 0);
   assert.equal(stop.y, apply.y);
   assert.ok(stop.y > 0 && stop.y + stop.height <= page.viewportSize().height);
   await capture("panel-scroll-live");
-  await pressPinned("Stop live preview");
+  await button("Stop live preview").click();
   await button("Preview live").waitFor();
 
-  // Switching groups from the pinned controls returns to the first field.
-  await pressPinned("Next group");
+  // The picker still advances one group at a time.
+  await button("Next group").click();
   const field = page.getByLabel("Group name");
   assert.equal(await field.inputValue(), "Motion");
   const name = await field.boundingBox();
-  assert.ok(name.y >= (await head.boundingBox()).height && name.y + name.height <= page.viewportSize().height);
+  assert.ok(name.y >= (await head.boundingBox()).height);
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load", "preview", "stop"]);
 });
 
@@ -2490,4 +2492,144 @@ test("five static selections stay intact when the controller cannot animate all 
   assert.equal(group.animation, undefined);
   assert.deepEqual(group.targets.map((t) => t.bulbs), [[1], [2], [3], [4], [5]]);
   assert.ok(group.targets.every((t) => !t.zone));
+});
+
+test("local effects share the site and side previews, with a landscape player", async t => {
+  // Given two controllers and an animated selection on a mapped wall.
+  const { page, click, button, capture } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    for (const map of Object.values(window.workspace.maps)) map.runs[0].side = "Front";
+    Object.values(window.workspace.shows)[0].groups[1].animation = "tremor";
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Previous group");
+  const canvas = page.locator("#preview canvas");
+  const image = () => canvas.evaluate(c => c.toDataURL());
+  const moving = async () => {
+    const frame = await image();
+    await page.waitForFunction(frame => document.querySelector("gemstone-roofline-studio")
+      .shadowRoot.querySelector("#preview canvas").toDataURL() !== frame, frame);
+  };
+  // When pausing an elevation, changing view, expanding and returning to an edit.
+  assert.equal(await page.getByLabel("Group elevation").locator("option:checked").innerText(), "Front");
+  await moving();
+  await click("Pause animation");
+  const paused = await image();
+  await page.waitForTimeout(130);
+  assert.equal(await image(), paused);
+  await click("Resume animation");
+  await click("Full 3D");
+  await moving();
+  await page.getByLabel("Group name").fill("Changed");
+  await click("Expand preview");
+  await click("Close");
+  assert.equal(await page.getByLabel("Group name").inputValue(), "Changed");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Cancel");
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await page.setViewportSize({width:780, height:360});
+  await click("Preview Demo");
+  await moving();
+  // Then the player fills the viewport, preserves edits in the editor and sends no light commands.
+  await capture("site-landscape");
+  assert.ok((await canvas.boundingBox()).width > 750);
+  assert.ok((await canvas.boundingBox()).height > 330);
+  await click("Reset view");
+  await click("Back to shows");
+  assert.ok(await button("Open Demo").isVisible());
+  assert.ok(await page.evaluate(() => window.commands.every(m => m.op === "load" || m.op === "status")));
+});
+
+test("compact categories and buildings use separate setup lists", async t => {
+  // Given one show without a category and a pair of controllers.
+  const {page,click,capture}=await designer(t);
+  await click("Cancel");
+  await click("Setup");
+  await click("Buildings");
+  for (const name of ["First", "Second"]) {
+    await click("Add building");
+    await page.getByLabel("Building name").fill(name);
+    await page.getByRole("checkbox", {name}).check();
+    if (name === "Second") {
+      await page.getByLabel("Relative to").selectOption({label:"First"});
+      await page.getByLabel("Gap (ft)").fill("12");
+    }
+    await click("Save");
+  }
+  const sites = await page.evaluate(() => window.workspace.buildings);
+  assert.equal(sites[1].relative, sites[0].id);
+  assert.equal(sites[1].gap, 12);
+  // When a category is created and assigned, the row moves without a new show ID.
+  await click("Show Categories");
+  await click("Add category");
+  await page.getByLabel("Category name").fill("Decorative");
+  await click("Save");
+  await click("Edit Decorative");
+  await page.getByLabel("Category name").fill("Special");
+  await click("Save");
+  await click("Shows");
+  await click("Open Demo");
+  await page.getByLabel("Show category").selectOption({label:"Special"});
+  page.once("dialog", dialog => dialog.accept());
+  await click("Share show");
+  await capture("categories");
+  await click("Special · 1");
+  assert.equal(await page.locator(".show-row").isVisible(), false);
+  await page.getByLabel("Filter by category").selectOption({label:"Special"});
+  // Then filtering reveals the match without losing the collapsed state.
+  assert.equal(await page.locator(".show-row").isVisible(), true);
+  await page.getByLabel("Filter by category").selectOption("");
+  assert.equal(await page.locator(".show-row").isVisible(), false);
+  assert.equal(await page.evaluate(() => Object.keys(window.workspace.shows).length), 1);
+});
+
+test("zone favourites and visual selection share visible wall membership", async t => {
+  // Given one mapped controller with an existing zone and an excluded lamp.
+  const {page, click, fold, capture} = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const map = Object.values(window.workspace.maps)[0];
+    map.runs[0].side = "Front";
+    map.runs[0].skip = [10];
+    map.show_zones = [{name:"West", bulbs:[1]}, {name:"East", bulbs:[2]}];
+  });
+  await reloadWorkspace(page);
+  await click("Setup");
+  await click("Show Zones");
+  const picker = page.locator("#zone-scope");
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["East", "West"]);
+  await click("Next Show Zone");
+  await click("Favourite zone");
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["★ West","East"]);
+  // When the wall is selected, both the zone editor and the designer use the same exclusions.
+  await click("Select by elevation");
+  await click("Run · 1/11");
+  await click("Done");
+  assert.equal(await page.locator("[data-zone-count]").textContent(), "11 bulbs");
+  await click("Save");
+  await click("Shows");
+  await click("Open Demo");
+  await click("Next group");
+  await fold("bulbs").click();
+  await click("Select by elevation");
+  await capture("visual");
+  await click("Run · 5/11");
+  await click("Undo");
+  await click("Clear side");
+  const selection = page.locator(".visual-select canvas");
+  const {width,height} = await selection.boundingBox();
+  await selection.click({position:{x:13, y:height / 2 + (width - 26) * 5 / 22}});
+  await page.getByRole("dialog").getByText("1 bulb", {exact:true}).waitFor();
+  await click("Done");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Share show");
+  // Then only the tapped lamp remains and the starred zone still has all visible lamps.
+  const state = await page.evaluate(() => window.workspace);
+  assert.deepEqual(Object.values(state.shows)[0].groups[0].bulbs, [1]);
+  const zone = Object.values(state.maps)[0].show_zones[0];
+  assert.equal(zone.favourite, true);
+  assert.equal(zone.bulbs.length, 11);
+  assert.ok(!zone.bulbs.includes(10));
 });

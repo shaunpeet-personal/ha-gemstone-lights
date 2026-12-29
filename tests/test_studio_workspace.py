@@ -138,6 +138,80 @@ async def test_private_workspace_and_revision(
     assert not vendor.writes
 
 
+async def test_private_site_and_shared_categories(workspace, vendor, hass):
+    # Given a private building and a shared category used in two libraries.
+    initial = await workspace()
+    (key,) = initial["controllers"]
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+    building = dict(
+        id=SHOW,
+        name="Main",
+        controllers=[key],
+        side="Rear",
+        align="centre",
+        unit="m",
+        gap=3,
+        offset=0,
+        rotation=0,
+        ground=0,
+        spacing=24,
+    )
+    await workspace(
+        "save", section="buildings", revision=0, value={"items": [building]}
+    )
+    first, second = {"name": "Plain", "id": SHOW}, {"name": "Bold", "id": SECOND}
+    await workspace(
+        "save", section="categories", revision=1, value={"items": [first, second]}
+    )
+    show = {**design(key), "category": SHOW}
+    await workspace(
+        "save", section="drafts", key=SHOW, revision=2, value=show, user=other
+    )
+    saved = await workspace("save", section="shows", key=SHOW, revision=3, value=show)
+    assert saved["buildings"] == [building] and not saved["drafts"]
+    assert not (await workspace(user=other))["buildings"]
+    # When duplicate ownership, a cycle or an unknown category is proposed, reject the entire edit.
+    for items in (
+        [building, {**building, "id": SECOND, "name": "Annex"}],
+        [{**building, "relative": SHOW}],
+    ):
+        await workspace(
+            "save",
+            section="buildings",
+            revision=4,
+            value={"items": items},
+            error="studio_error",
+        )
+    await workspace(
+        "save",
+        section="categories",
+        revision=4,
+        value={"items": [first, first]},
+        error="studio_error",
+    )
+    await workspace(
+        "save",
+        section="drafts",
+        revision=4,
+        key=SECOND,
+        value={**show, "category": SCHEDULE},
+        error="studio_error",
+    )
+    # Then a valid removal can move all references without changing bulbs or playback.
+    updated = await workspace(
+        "save",
+        section="categories",
+        revision=4,
+        value={"items": [second], "replace": SECOND},
+    )
+    assert updated["shows"][SHOW]["category"] == SECOND
+    assert updated["shows"][SHOW]["groups"] == saved["shows"][SHOW]["groups"]
+    assert (await workspace(user=other))["drafts"][SHOW]["category"] == SECOND
+    await workspace("save", section="categories", revision=5, value={"items": []})
+    assert "category" not in (await workspace(user=other))["drafts"][SHOW]
+    assert not vendor.writes
+
+
 async def test_favourite_colours_stay_private(workspace, vendor, hass):
     # Given an existing workspace with a private draft and a packed RGBW colour.
     (key,) = (await workspace())["controllers"]
