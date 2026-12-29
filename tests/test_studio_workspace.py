@@ -1209,6 +1209,232 @@ async def studio_switch(hass, on):
     return hass.states.get(entity)
 
 
+@pytest.fixture
+async def rc8_library(hass, hass_storage, entry):
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "hub")}
+    )
+    key = f"{DOMAIN}.studio_library"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {
+            "revision": 9,
+            "users": {},
+            "shows": {SHOW: design(device.id)},
+            "schedules": {},
+            "everyday": {
+                "mode": "fixed",
+                "selected": 0,
+                "profiles": [everyday_profile(SHOW)],
+            },
+        },
+    }
+    return hass_storage[key]["data"]
+
+
+async def test_everyday_rc8_storage(rc8_library, workspace, hass, vendor, freezer):
+    # Given a previously saved RC8 library, loading does not rewrite it.
+    settings = (await workspace())["everyday"]
+    assert settings["profiles"] == rc8_library["everyday"]["profiles"]
+    assert "stages" not in rc8_library["everyday"]
+    assert settings["stages"][2] == {"id": "late", "name": "Late evening"}
+    await action(hass, "start_everyday", stage="late")
+    assert vendor.states["hub"]["architectural"]["brightness"] == 31
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+    # When the original stages are renamed and reordered, old automation IDs still work.
+    settings["stages"][2]["name"] = "Soft"
+    settings["stages"].reverse()
+    await workspace("save", section="everyday", revision=9, value=settings)
+    await workspace(
+        "save",
+        section="everyday",
+        revision=10,
+        value=rc8_library["everyday"],
+        error="studio_error",
+    )
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_current_schedule", stage="late")
+    # Then name and ID select the same step with no duplicate restart.
+    await action(hass, "set_stage", stage="Soft")
+    assert len(vendor.writes) == 3
+    assert vendor.states["hub"]["architectural"]["brightness"] == 31
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_everyday_profile_can_ignore_a_stage(workspace, hass, vendor, freezer):
+    # Given two profiles, only the first ignores the middle signal.
+    await everyday_settings(workspace, "ordered")
+    settings = (await workspace())["everyday"]
+    settings["profiles"][0]["stages"]["twilight"] = {"hold": True}
+    await workspace("save", section="everyday", value=settings, revision=3)
+    settings["stages"][0], settings["stages"][1] = (
+        settings["stages"][1],
+        settings["stages"][0],
+    )
+    await workspace(
+        "save", section="everyday", value=settings, revision=4, error="studio_error"
+    )
+    # When explicitly starting with a skipped stage, idle stays idle and the sequence stays put.
+    await action(hass, "start_everyday", stage="twilight")
+    assert not vendor.writes
+    assert (await studio_switch(hass, True)).attributes["profile"] == "Outline"
+    await action(hass, "set_stage", stage="twilight")
+    assert len(vendor.writes) == 1
+    assert (await studio_info(hass))["playback"]["stage"] == "dusk"
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+    # Then the next profile responds to that same signal.
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, True)
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="twilight")
+    assert (await studio_info(hass))["playback"]["stage"] == "twilight"
+    assert vendor.states["hub"]["architectural"]["brightness"] == 89
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_custom_stage_order_and_overrides(workspace, hass, vendor, freezer):
+    # Given a new installation, a single editable stage can run on its own.
+    initial = await workspace()
+    (key,) = initial["controllers"]
+    settings = initial["everyday"]
+    assert settings["stages"] == [{"id": "default", "name": "Default"}]
+    wave = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    wave["allow_speed"] = True
+    await workspace("save", section="shows", key=SHOW, value=wave, revision=0)
+    settings["profiles"] = [{"name": "Trim", "stages": {"default": {"show": SHOW}}}]
+    await workspace("save", section="everyday", value=settings, revision=1)
+    assert (await studio_switch(hass, True)).attributes["stage"] == "default"
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+    # When a new first stage is added, the original ID survives a rename.
+    settings["stages"][0]["name"] = "Quiet"
+    settings["stages"].insert(0, {"id": "arrival", "name": "Welcome home"})
+    settings["profiles"][0]["stages"]["arrival"] = {
+        "show": SHOW,
+        "brightness_pct": 40,
+        "speed": 0,
+    }
+    await workspace("save", section="everyday", value=settings, revision=2)
+    assert (await studio_info(hass))["everyday"] == settings
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_everyday", brightness_pct=20, speed=50)
+    first = vendor.writes[-1][3]["architectural"]
+    assert first["zonePatterns"][0]["pattern"]["speed"] == 0
+    assert first["brightness"] == 102
+    assert (await studio_info(hass))["playback"]["stage"] == "arrival"
+
+    # Then a name or ID targets the same stage and overrides do not leak to the next.
+    before = len(vendor.writes)
+    await action(hass, "set_stage", stage="  WELCOME Home ")
+    assert len(vendor.writes) == before
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", mode="Quiet")
+    await action(hass, "set_stage", stage="default")
+    assert len(vendor.writes) == before + 1
+    second = vendor.writes[-1][3]["architectural"]
+    assert second["brightness"] == 51
+    assert second["zonePatterns"][0]["pattern"]["speed"] == 50
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_invalid_stage_signals_are_inert(workspace, hass, vendor, freezer):
+    # Given ordered RC8 profiles and no active playback.
+    await everyday_settings(workspace, "ordered")
+    invalid = [
+        {"stage": value}
+        for value in (
+            "deleted",
+            "",
+            "  ",
+            "unknown",
+            "unavailable",
+            False,
+            3,
+            None,
+            [],
+            {},
+        )
+    ] + [{"mode": "invalid"}, {"mode": "late", "stage": "dusk"}]
+    # When an automation passes a stale name or bad template, starts do not consume a turn.
+    for args in invalid:
+        await action(hass, "start_everyday", **args)
+        await action(hass, "start_current_schedule", **args)
+    assert not vendor.writes
+    await action(hass, "start_everyday", stage=" Late EVENING ")
+    active = (await workspace())["session"]
+    assert active["everyday"] == {"index": 0, "name": "Outline", "stage": "late"}
+    for args in [*invalid, {}]:
+        await action(hass, "set_stage", **args)
+    await workspace(
+        "play_everyday",
+        profile=0,
+        stage="gone",
+        revision=3,
+        token=active["token"],
+        error="studio_error",
+    )
+    assert (await workspace())["session"]["token"] == active["token"]
+    assert len(vendor.writes) == 1
+    # Then the next valid action still runs and the next start advances only once.
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="OVERNIGHT")
+    assert (await studio_info(hass))["playback"]["stage"] == "overnight"
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+    freezer.tick(timedelta(seconds=4))
+    assert (await studio_switch(hass, True)).attributes["profile"] == "Other"
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_everyday_stage_definitions(workspace, hass, vendor):
+    # Given RC8 settings, a fifth stage can be mapped differently by each profile.
+    await everyday_settings(workspace)
+    settings = (await workspace())["everyday"]
+    assert [s["id"] for s in settings["stages"]] == [
+        "dusk",
+        "twilight",
+        "late",
+        "overnight",
+    ]
+    settings["stages"].append({"id": "extra", "name": "Extra"})
+    settings["profiles"][0]["stages"]["extra"] = {"show": SHOW}
+    await workspace(
+        "save", section="everyday", value=settings, revision=3, error="invalid_format"
+    )
+    settings["profiles"][1]["stages"]["extra"] = {"show": SECOND}
+    await workspace("save", section="everyday", value=settings, revision=3)
+    # When an edit is empty, ambiguous, reserved or violates show permissions.
+    await workspace(
+        "save",
+        section="everyday",
+        value={**settings, "stages": []},
+        revision=4,
+        error="invalid_format",
+    )
+    for name in (" DUSK ", "late", "Unavailable", "UNKNOWN", "late evening"):
+        settings["stages"][-1]["name"] = name
+        await workspace(
+            "save", section="everyday", value=settings, revision=4, error="studio_error"
+        )
+    settings["stages"][-1]["name"] = "Extra"
+    settings["profiles"][1]["stages"]["extra"]["speed"] = 25
+    await workspace(
+        "save", section="everyday", value=settings, revision=4, error="studio_error"
+    )
+    # Then the last valid settings survive without playing any lights.
+    assert (await studio_info(hass))["everyday"]["stages"][-1]["name"] == "Extra"
+    assert (await workspace())["revision"] == 4 and not vendor.writes
+
+
 async def test_everyday_switch_stages_and_manual_override(
     workspace, hass, vendor, freezer
 ):
@@ -1259,6 +1485,8 @@ async def test_everyday_fallback_and_direct_permissions(
     preset = {"name": "Cycle", "minutes": 3, "shows": [SECOND]}
     await workspace("save", section="schedules", key=SCHEDULE, value=preset, revision=3)
     # When a season is unique it ignores everyday stage changes.
+    await action(hass, "start_current_schedule", stage="invalid")
+    assert not vendor.writes
     assert (await studio_switch(hass, True)).attributes["schedule_id"] == SCHEDULE
     await action(hass, "set_stage", stage="twilight")
     assert len(vendor.writes) == 1
@@ -1285,7 +1513,7 @@ async def test_everyday_fallback_and_direct_permissions(
 
 
 async def test_everyday_validation_and_stage_audition(workspace, hass, vendor, freezer):
-    # Given random selection, all four stages are required and references stay protected.
+    # Given an RC8 profile, its original stage assignments and show references are required.
     settings = await everyday_settings(workspace, "random")
     await workspace(
         "delete", section="shows", key=SECOND, revision=3, error="studio_error"
