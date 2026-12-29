@@ -15,7 +15,7 @@ def encode_cloud_design(design: dict[str, Any]) -> dict[str, Any]:
     """Encode zone dimmers that cloud play otherwise replaces with the master level.
 
     The design's master brightness remains supported. Scale only each zone's
-    palette and background, leaving its animation and all other metadata intact.
+    RGBW colours, including the optional version-zero Fireworks rocket.
     """
     encoded = deepcopy(design)
     for entry in encoded.get("zonePatterns") or []:
@@ -28,6 +28,16 @@ def encode_cloud_design(design: dict[str, Any]) -> dict[str, Any]:
             pattern["backgroundColor"] = scale_color(
                 pattern["backgroundColor"], brightness
             )
+        extra = pattern.get("extraParameters")
+        if (
+            pattern.get("animation") == "fireworks"
+            and isinstance(extra, dict)
+            and extra.get("version") == 0
+            and isinstance(rocket := extra.get("1"), dict)
+            and rocket.get("name") == "Rocket Color"
+            and type(rocket.get("value")) is int
+        ):
+            rocket["value"] = scale_color(rocket["value"], brightness)
         pattern["brightness"] = 255
     return encoded
 

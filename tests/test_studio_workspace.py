@@ -414,6 +414,63 @@ async def test_individual_bulb_levels_follow_physical_labels(workspace, vendor, 
     await action(hass, "stop_show", show_id=SHOW)
 
 
+async def test_colour_levels_scale_palette_only_at_playback(workspace, vendor, hass):
+    # Given a static group with one override and a native fireworks group.
+    (key,) = (await workspace())["controllers"]
+    value = design(
+        key,
+        bulbs=[1, 2, 3],
+        colors=[0xFFFFFFFF, 255],
+        color_levels=[128, 0],
+        bulb_levels={"3": 255},
+    )
+    value["groups"] += design(
+        key,
+        bulbs=[11, 12, 13],
+        animation="fireworks",
+        zone="front",
+        colors=[0xFFFFFFFF, 0x80808080],
+        color_levels=[64, 255],
+        background=0xFFFFFFFF,
+        background_level=128,
+        effect_settings={"count": 2, "travel": 30, "rocket_color": 0xFFFFFFFF},
+        rocket_level=32,
+    )["groups"]
+    # When the master is overridden, neither native brightness nor stored RGBW words change.
+    saved = await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    await action(hass, "start_show", show_id=SHOW, brightness_pct=40)
+    # Then static brightness combines the colour with the group or bulb level.
+    frame = vendor.writes[-1][3]["architectural"]
+    assert frame["brightness"] == 102
+    assert frame["staticColors"] == [
+        {"lights": [0], "color": 0x40404040},
+        {"lights": [1], "color": 0},
+        {"lights": [2], "color": 0x80808080},
+    ]
+    native = frame["zonePatterns"][0]["pattern"]
+    assert native["colors"] == [0x40404040, 0x80808080]
+    assert native["brightness"] == 128 and native["backgroundColor"] == 0x80808080
+    assert native["extraParameters"]["1"]["value"] == 0x20202020
+    assert saved["shows"][SHOW]["groups"][0]["colors"] == [0xFFFFFFFF, 255]
+    assert (await workspace())["shows"] == saved["shows"]
+
+
+async def test_invalid_colour_levels_never_reach_playback(workspace, vendor):
+    # Given a single-entry palette.
+    (key,) = (await workspace())["controllers"]
+    # When arrays are malformed or include an unavailable rocket.
+    for options in (
+        {"color_levels": []},
+        {"color_levels": [0, 1]},
+        {"color_levels": [256]},
+        {"color_levels": [True]},
+        {"rocket_level": 1},
+    ):
+        await workspace("preview", value=design(key, **options), error="invalid_format")
+    # Then the library and hardware are unchanged.
+    assert not vendor.writes and not (await workspace())["shows"]
+
+
 async def test_invalid_bulb_levels_never_reach_playback(workspace, vendor):
     # Given a static group with bulbs 1, 3 and 4 and an exact native zone.
     (key,) = (await workspace())["controllers"]

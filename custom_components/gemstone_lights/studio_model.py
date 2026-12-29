@@ -167,6 +167,14 @@ def check_groups(groups):
     if sum(len(selections(group)) for group in groups) > 128:
         raise vol.Invalid("Use at most 128 selections per show")
     for group in groups:
+        if "color_levels" in group and len(group["color_levels"]) != len(
+            group["colors"]
+        ):
+            raise vol.Invalid("Choose one brightness per colour")
+        if "rocket_level" in group and (
+            group.get("animation") != "fireworks" or "effect_settings" not in group
+        ):
+            raise vol.Invalid("Enable custom fireworks for rocket brightness")
         if "effect_settings" in group:
             fields = EFFECT_SETTINGS.get(group.get("animation"))
             if not fields:
@@ -202,6 +210,13 @@ def native_parameters(group):
     settings = group.get("effect_settings")
     if settings is None:
         return {}
+    if "rocket_level" in group:
+        settings = {
+            **settings,
+            "rocket_color": scale_color(
+                settings["rocket_color"], group["rocket_level"]
+            ),
+        }
     fields = EFFECT_SETTINGS[group["animation"]]
     parameters = {
         str(index): {"name": label, "value": settings[key]}
@@ -220,6 +235,9 @@ SELECTION = {
 APPEARANCE = {
     "name": NAME,
     "colors": PALETTE,
+    vol.Optional("color_levels"): vol.All([LEVEL], vol.Length(min=1, max=20)),
+    vol.Optional("background_level"): LEVEL,
+    vol.Optional("rocket_level"): LEVEL,
     "level": LEVEL,
     vol.Optional("mirror_colors"): bool,
     vol.Optional("animation"): vol.In(EFFECTS),
@@ -691,6 +709,14 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
                 )
             used.add((key, bulb))
             pixels.append(bulb - 1)
+        # Preserve the full RGBW words in the library. Only the compiled
+        # controller palette gets the individual colour multipliers.
+        colors = group["colors"]
+        if "color_levels" in group:
+            colors = [
+                scale_color(c, level)
+                for c, level in zip(colors, group["color_levels"], strict=True)
+            ]
         if "animation" in group or "zone" in group:
             zone = device["native"].get(group.get("zone"))
             if not zone or group["bulbs"] != zone["bulbs"] or "animation" not in group:
@@ -709,18 +735,20 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
                         "name": controller_name(group["name"]),
                         "animation": group["animation"],
                         "direction": int(group["reverse"]),
-                        "colors": group["colors"],
+                        "colors": colors,
                         "speed": speed
                         if show["allow_speed"] and speed is not None
                         else group["speed"],
                         "brightness": group["level"],
-                        "backgroundColor": group.get("background", 0),
+                        "backgroundColor": scale_color(
+                            group.get("background", 0),
+                            group.get("background_level", 255),
+                        ),
                         **native_parameters(group),
                     },
                 }
             )
         else:
-            colors = group["colors"]
             levels = group.get("bulb_levels", {})
             by_color = {}
             for i, pixel in enumerate(pixels):

@@ -4,6 +4,34 @@ import asyncio
 from copy import deepcopy
 
 from custom_components.gemstone_lights.light import GemstoneLight, GemstoneZoneLight
+from custom_components.gemstone_lights.state import encode_cloud_design
+
+
+def test_cloud_fireworks_gain_only_affects_the_known_rocket_parameter():
+    # Given a rocket colour, a distance and a future parameter format.
+    pattern = {
+        "animation": "fireworks",
+        "brightness": 128,
+        "colors": [255],
+        "extraParameters": {
+            "version": 0,
+            "1": {"name": "Rocket Color", "value": 0x20202020},
+            "2": {"name": "Rocket Travel %", "value": 30},
+        },
+    }
+    future = deepcopy(pattern)
+    future["extraParameters"]["version"] = 1
+    # When a zone dimmer is folded into the RGBW channels.
+    result = encode_cloud_design(
+        {"zonePatterns": [{"pattern": pattern}, {"pattern": future}]}
+    )
+    # Then the saved colour and unrelated settings remain unchanged.
+    current, unknown = result["zonePatterns"]
+    extra = current["pattern"]["extraParameters"]
+    assert extra["1"]["value"] == 0x10101010
+    assert extra["2"]["value"] == 30
+    assert unknown["pattern"]["extraParameters"] == future["extraParameters"]
+    assert pattern["extraParameters"]["1"]["value"] == 0x20202020
 
 
 async def test_cloud_zone_echo_preserves_logical_palette_and_brightness(
