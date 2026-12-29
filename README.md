@@ -1,14 +1,14 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.11 · Prerelease for supervised testing.** The Roofline Studio
+**1.9.0-rc.12 · Prerelease for supervised testing.** The Roofline Studio
 switch starts today's matching schedule or the eligible default. Choose a
 timed rotation or [profiles and stages](ROOFLINE_STUDIO.md#everyday-lighting).
 Define your stages in Studio. Home Assistant signals when to change stages.
 Each profile can change the show, brightness or speed, or keep playing.
 Manual Play takes control until you stop it or explicitly turn the switch off.
 
-**Back up HA before [upgrading from RC9 or earlier](ROOFLINE_STUDIO.md#upgrade-to-rc11).**
-The first save can migrate the library. Restore the pre-upgrade backup to roll back.
+**Back up HA before [upgrading from an earlier prerelease](ROOFLINE_STUDIO.md#upgrade-to-rc12).**
+RC11 storage is unchanged. The first save from older versions can migrate the library. Restore the pre-upgrade backup to roll back.
 Read about [custom attributes and temporary shows](ROOFLINE_STUDIO.md#ha-attributes-and-temporary-shows).
 Existing shows keep their groups. RC5 and earlier cannot read groups
 with multiple selections. Restore your backup when rolling those changes back.
@@ -23,12 +23,13 @@ Installing, updating or removing either package can overwrite or delete
 the other. Read the [installation and rollback guide](ROOFLINE_STUDIO.md)
 before connecting any controller.
 
-The bundled **Roofline Studio** sidebar opens **Shows** for administrators.
+The bundled **Roofline Studio** sidebar opens **Home** for administrators.
+Use Home for playback, **Shows** to edit or preview designs and **Schedules**
+to manage rotations or stages. The default schedule appears first.
 Start with an empty library, discover the configured controllers and map
 individual bulbs without app zones. Mirror a roofline, adjust individual
 static bulbs, or choose stationary and moving effects for native zones.
-Save private drafts or shared shows. Use **Play** and **Stop** directly
-in Studio. Schedule presets shuffle shows by default or follow a chosen
+Save private drafts or shared shows. Use **Play** and **Stop** on Home. Schedule presets shuffle shows by default or follow a chosen
 order, with one interval for the whole preset. Dates select a season.
 People or HA automations decide when to start and stop the lights.
 
@@ -102,7 +103,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.11**. The default branch still contains
+prereleases and select **1.9.0-rc.12**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the

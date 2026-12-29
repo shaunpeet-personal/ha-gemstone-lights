@@ -1,5 +1,12 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.12
+
+- Start on Home to see playback, choose a show, schedule or profile stage, check controller health and follow mapping progress.
+- Preview shows on screen from the library. Manage schedules with the default first. Copy an automation ID from the item menu when needed.
+- Open Track Sections, Show Zones, Custom Attributes and Controllers separately in Setup. The map scrolls with the form. Arrow taps keep the dropdown closed.
+- [Upgrade to RC12](ROOFLINE_STUDIO.md#upgrade-to-rc12). RC11 users keep the existing library, identifiers and automation actions.
+
 ## Roofline Studio 1.9.0-rc.11
 
 - Choose a default schedule. Any schedule can rotate shows or select a profile with HA-controlled stages. Existing Everyday profiles become the default.
