@@ -49,8 +49,10 @@ class Target:
         except HomeAssistantError as err:
             raise HomeAssistantError(f"{self.details['name']} — {err}") from err
 
-    async def write(self, expected, state):
-        await self.coordinator.async_studio_write(self.device, expected, state)
+    async def write(self, expected, state, *, power_only=False):
+        await self.coordinator.async_studio_write(
+            self.device, expected, state, power_only=power_only
+        )
 
 
 def targets(hass, unloading=None):

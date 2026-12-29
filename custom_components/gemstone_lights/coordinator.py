@@ -61,6 +61,14 @@ _COMMAND_SETTLE_SECONDS = 5
 _REBOOT_GRACE = timedelta(seconds=90)
 
 
+class StudioPartialStart(HomeAssistantError):
+    """A confirmed power change left the old design playing after a Studio POST."""
+
+    def __init__(self, playback):
+        self.playback = playback
+        super().__init__("The controller powered on without starting the design.")
+
+
 class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll controller state and cache the design/pattern catalog."""
 
@@ -575,8 +583,17 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise HomeAssistantError("A direct LAN connection is required.")
         try:
             settings = await client.async_get_settings()
-        except GemstoneLocalError as err:
-            raise HomeAssistantError("Cannot verify the controller outputs.") from err
+        except GemstoneLocalError:
+            # A busy hub can miss the settings read immediately after the snapshot.
+            # Retry the read only, never a mismatching layout or a lighting command.
+            try:
+                async with asyncio.timeout(2):
+                    await asyncio.sleep(0.2)
+                    settings = await client.async_get_settings()
+            except GemstoneLocalError, TimeoutError:
+                raise HomeAssistantError(
+                    "Cannot verify controller outputs over LAN. Check the connection."
+                ) from None
         if animated:
             require_animation_firmware(settings.get("firmware"))
         if settings.get("pixelCount") != counts:
@@ -585,7 +602,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
     @serialized
-    async def async_studio_write(self, device_id, expected, state):
+    async def async_studio_write(self, device_id, expected, state, *, power_only=False):
         """Compare immediately before a LAN-only write, then verify the result."""
         delay = LOCAL_WRITE_GAP - (monotonic() - self._last_write.get(device_id, 0))
         if delay > 0:
@@ -597,19 +614,55 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         client = self._local[device_id]
         try:
-            await client.async_play(state)
+            if power_only:
+                await client.async_set_power(state["onState"])
+            else:
+                await client.async_play(state)
         except GemstoneLocalError as err:
             raise HomeAssistantError(
                 "Could not confirm the Studio LAN command."
             ) from err
         finally:
             self._last_write[device_id] = monotonic()
-        actual = await self.async_read_local_playback(device_id)
-        if not matches_playback(actual, state):
-            raise HomeAssistantError(
-                "The controller did not confirm the requested playback."
-            )
+        actual = await self._verify_studio_write(device_id, expected, state)
         self._publish_command(device_id, actual)
+
+    async def _verify_studio_write(self, device_id, before, requested):
+        """Allow a delayed frame, without retransmitting or claiming a new owner."""
+        # An on/off bit alone cannot identify the previous design. Only a fresh,
+        # acknowledged start from off can produce a compensating power-off.
+        previous = before.get("architectural") or before.get("pattern") or {}
+        can_restore_power = (
+            not before["onState"]
+            and requested["onState"]
+            and previous.get("id")
+            and previous.get("name")
+        )
+        power_change = {**before, "onState": True}
+        partial_reads = 0
+        for delay in (0, 0.2, 0.5):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                async with asyncio.timeout(2):
+                    actual = await self.async_read_local_playback(device_id)
+            except HomeAssistantError, TimeoutError:
+                continue
+            if matches_playback(actual, requested):
+                return actual
+            if can_restore_power and actual == power_change:
+                partial_reads += 1
+            elif actual == before:
+                partial_reads = 0
+            else:
+                # A different design, timer or writer is never ours to undo.
+                break
+        else:
+            if partial_reads >= 2:
+                raise StudioPartialStart(power_change)
+        raise HomeAssistantError(
+            "The controller did not confirm the requested playback."
+        )
 
     def _local_client(
         self, device_id: str, info: dict[str, Any]

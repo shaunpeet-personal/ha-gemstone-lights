@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
+from .coordinator import StudioPartialStart
 from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback
 from .storage import GemstoneStore
@@ -452,7 +453,13 @@ class StudioPlayer:
             try:
                 for k, command in commands.items():
                     await resolved[k].write(observed[k], command)
-            except HomeAssistantError, asyncio.CancelledError:
+            except HomeAssistantError as err:
+                if isinstance(err, StudioPartialStart):
+                    self.session["claims"][k]["partial"] = err.playback
+                await self.restore(resolved)
+                name = resolved[k].details["name"]
+                raise HomeAssistantError(f"{name} — {err}") from err
+            except asyncio.CancelledError:
                 await self.restore(resolved)
                 raise
             self.changed()
@@ -473,7 +480,8 @@ class StudioPlayer:
             try:
                 async with target.coordinator.studio_lock(target.device):
                     actual = await target.read()
-                    if any(
+                    partial = actual == claim.get("partial")
+                    if partial or any(
                         matches_playback(actual, claim[k])
                         for k in ("sent", "previous")
                         if k in claim
@@ -481,7 +489,10 @@ class StudioPlayer:
                         await target.coordinator.async_check_studio_layout(
                             target.device, claim["counts"], animated=False
                         )
-                        await target.write(actual, claim["original"])
+                        # Recheck the exact frame before undoing only the power change.
+                        await target.write(
+                            actual, claim["original"], power_only=partial
+                        )
                     elif not matches_playback(actual, claim["original"]):
                         self.notice = "Playback changed outside Studio. The newer setting was left in place."
             except HomeAssistantError:
