@@ -1,5 +1,8 @@
 """Portable Studio documents and conversion to Hub2 playback."""
 
+import hashlib
+import re
+import unicodedata
 from datetime import date
 from uuid import uuid4
 
@@ -13,6 +16,20 @@ from .state import scale_color
 KEY = vol.All(str, vol.Match(r"^[0-9a-f]{32}\Z"))
 NAME = vol.All(str, str.strip, vol.Length(min=1, max=80))
 EFFECTS = [effect for effect in ANIMATIONS if effect != "motionless"]
+# Conservative Hub2 limit based on pattern readback. Keep Studio names intact.
+CONTROLLER_NAME_BYTES = 31
+
+
+def controller_name(name):
+    """Use compact ASCII labels on the wire, including for nested patterns."""
+    if len(name) <= CONTROLLER_NAME_BYTES and re.fullmatch(r"[a-zA-Z0-9 _.-]+", name):
+        return name
+    normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    label = re.sub(r"[^a-zA-Z0-9]+", " ", normalized).strip() or "Studio"
+    # Distinguish long titles with the same prefix, including non-Latin names.
+    suffix = hashlib.sha256(name.encode()).hexdigest()[:8]
+    prefix = label[: CONTROLLER_NAME_BYTES - len(suffix) - 1].rstrip()
+    return f"{prefix}-{suffix}"
 
 
 def integer(low, high):
@@ -395,6 +412,7 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
     if not show["groups"]:
         raise HomeAssistantError("Add at least one group to the show.")
     brightness = show["brightness"]
+    label = controller_name(show["name"])
     if show["allow_brightness"] and brightness_pct is not None:
         brightness = round(brightness_pct * 255 / 100)
     designs = {}
@@ -421,7 +439,7 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
             key,
             {
                 "id": str(uuid4()),
-                "name": show["name"],
+                "name": label,
                 "preview": False,
                 "brightness": brightness,
                 "staticColors": [],
@@ -452,7 +470,7 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
                     "zoneId": group["zone"],
                     "pattern": {
                         "id": str(uuid4()),
-                        "name": group["name"],
+                        "name": controller_name(group["name"]),
                         "animation": group["animation"],
                         "direction": int(group["reverse"]),
                         "colors": group["colors"],
