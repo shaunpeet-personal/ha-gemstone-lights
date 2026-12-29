@@ -245,11 +245,15 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await page.getByText("Shared show saved.").waitFor();
   await click("Play");
   await page.getByText("Playing · Sample").waitFor();
-  await page.locator(".tile[data-playing]").getByRole("button", { name: "Stop" }).click();
-  await page.locator(".tile").last().getByRole("button", { name: "Open" }).click();
+  await page.getByRole("searchbox").fill("no match");
+  assert.equal(await page.locator(".show-row[data-playing]").isHidden(), true);
+  assert.equal(await page.locator("#session").getByRole("button", { name: "Stop" }).isVisible(), true);
+  await click("Clear filters");
+  await page.locator(".show-row[data-playing]").getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Sample" }).click();
   await fill("Show name", "Alternate");
   await click("Share show");
-  await page.getByRole("heading", { name: "Alternate" }).waitFor();
+  await page.getByRole("button", { name: "Open Alternate" }).waitFor();
   await click("Schedules");
   await click("New schedule");
   assert.equal(await page.getByLabel("Playback order").inputValue(), "random");
@@ -462,10 +466,103 @@ async function designer(t, options = {}) {
     if (process.env.STUDIO_SCREENSHOTS)
       await page.screenshot({ path: path.join(process.env.STUDIO_SCREENSHOTS, name + ".png") });
   };
-  await click("Open");
+  await click("Open Demo");
   if (!options.overview) await click("Next group");
   return { page, button, click, fold, capture };
 }
+
+test("Shows sorts full-width rows and combines search with schedule membership", async (t) => {
+  // Given a scheduled show, two numbered shows and a private draft.
+  const { page, click } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const { shows, drafts, schedules } = window.workspace;
+    const [key] = Object.keys(shows);
+    const show = shows[key];
+    show.name = "Winter’s End · Aurora";
+    shows["1".repeat(32)] = { ...show, name: "Scene 10", groups: [show.groups[0]] };
+    shows["2".repeat(32)] = { ...show, name: "Scene 2", groups: [show.groups[0]] };
+    drafts["3".repeat(32)] = { ...show, name: "Sketch" };
+    schedules["4".repeat(32)] = { name: "Winter’s End", shows: [key], minutes: 5 };
+    schedules["5".repeat(32)] = { name: "Backup", shows: [key], minutes: 5, enabled: false };
+  });
+  await click("Refresh");
+  const titles = () => page.locator(".show-row:visible strong").allTextContents();
+  const search = page.getByRole("searchbox");
+  const filter = page.getByRole("combobox", { name: "Filter by schedule" });
+  const all = ["Aurora", "Scene 2", "Scene 10", "Sketch"];
+  assert.deepEqual(await titles(), all);
+  for (const width of [320, 390, 840]) {
+    await page.setViewportSize({ width, height: 740 });
+    assert.equal(await page.locator("gemstone-roofline-studio").evaluate((panel) =>
+      panel.scrollWidth <= panel.clientWidth), true);
+    assert.equal(await page.locator(".show-row").evaluateAll((rows) => rows.every((row) =>
+      row.clientWidth === row.parentElement.clientWidth && row.scrollWidth <= row.clientWidth)), true);
+  }
+  // When searching a group or effect, a preset narrows results to its shared shows.
+  await search.fill("motion");
+  assert.deepEqual(await titles(), ["Aurora", "Sketch"]);
+  await filter.selectOption({ label: "Backup" });
+  await search.fill("WAVE");
+  assert.deepEqual(await titles(), ["Aurora"]);
+  await click("Open Winter’s End · Aurora");
+  assert.equal(await page.getByLabel("Show name").inputValue(), "Winter’s End · Aurora");
+  await click("Cancel");
+  // Then returning preserves both filters and search also recognises schedule names.
+  assert.equal(await search.inputValue(), "WAVE");
+  assert.equal(await filter.inputValue(), "5".repeat(32));
+  await filter.selectOption({ label: "Winter’s End" });
+  await search.fill("backup");
+  assert.deepEqual(await titles(), ["Aurora"]);
+  await search.fill("Winter's End");
+  assert.deepEqual(await titles(), ["Aurora"]);
+  await filter.selectOption({ label: "Unscheduled" });
+  assert.deepEqual(await titles(), []);
+  await click("Clear filters");
+  assert.deepEqual(await titles(), all);
+  await filter.selectOption({ label: "Unscheduled" });
+  assert.deepEqual(await titles(), ["Scene 2", "Scene 10"]);
+  assert.equal(await page.locator(".show-title output").textContent(), "2");
+  assert.equal(await page.evaluate(() => window.commands.every(({ op }) => ["load", "status"].includes(op))), true);
+});
+
+test("Shows keeps IDs and confirmed deletion in the row menu and drafts private", async (t) => {
+  // Given a shared show and a draft on a small phone.
+  const { page, click, button } = await designer(t);
+  await click("Save draft");
+  await click("Cancel");
+  await page.setViewportSize({ width: 320, height: 480 });
+  const shared = page.getByRole("list", { name: "Shows" });
+  const drafts = page.getByRole("list", { name: "Private drafts" });
+  assert.equal(await drafts.getByRole("button", { name: "Play" }).count(), 0);
+  // When opening the overflow menu from the keyboard, its actions fit in the viewport.
+  const more = shared.getByRole("button", { name: "More actions for Demo" });
+  await more.press("Enter");
+  const options = shared.getByRole("group", { name: "Actions for Demo" });
+  await options.waitFor();
+  assert.equal(await options.locator("code").textContent(), "e".repeat(32));
+  assert.equal(await options.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  }), true);
+  await page.keyboard.press("Escape");
+  await options.waitFor({ state: "hidden" });
+  await more.click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await click("Delete");
+  assert.equal(await button("Play").isVisible(), true);
+  // Then only a confirmed delete removes the show, leaving a searchable draft without an ID.
+  await more.click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await click("Delete");
+  await shared.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".library").isHidden(), true);
+  await page.getByRole("searchbox").fill("Demo");
+  await click("More actions for Demo");
+  await button("Duplicate draft").waitFor();
+  assert.equal(await drafts.locator("code").count(), 0);
+  assert.equal(await page.evaluate(() => window.commands.filter(({ op }) => op === "delete").length), 1);
+});
 
 // Read the real canvas to catch collisions between identical controller-local addresses.
 function litColours(canvas) {
@@ -1142,7 +1239,7 @@ test("custom settings follow their effect and decimal brightness keeps precision
   await click("Cancel");
   await page.evaluate(() => window.workspace.effects.push("fireworks", "tremor"));
   await click("Refresh");
-  await click("Open");
+  await click("Open Demo");
   await page.getByLabel("Master brightness").fill("45.9");
   await click("Previous group");
   await fold("animation").click();
@@ -1773,7 +1870,7 @@ test("one appearance spans controllers and round trips with legacy groups", asyn
   assert.equal(motion.zone, "edge");
   assert.equal(motion.targets, undefined);
   await click("Cancel");
-  await page.getByRole("button", { name: "Open", exact: true }).last().click();
+  await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Demo" }).click();
   await click("Next group");
   // Then removing a selection restores the single-controller representation.
   await fold("bulbs").click();
@@ -1845,7 +1942,7 @@ test("RGBW favourites persist separately and percentage displays preserve old ra
     show.groups[0].bulb_levels = { "3": 87 };
   });
   await click("Refresh");
-  await click("Open");
+  await click("Open Demo");
   assert.equal(await page.getByLabel("Master brightness").inputValue(), "71");
   await click("Next group");
   await fold("colours").click();
@@ -1925,7 +2022,7 @@ test("the numbered picker pages through large controllers and guards reserved ad
     show.groups.push({ ...show.groups[0], name: "Taken", bulbs: [9] });
   });
   await click("Refresh");
-  await click("Open");
+  await click("Open Demo");
   await click("Next group");
   await click("Edit individual bulbs");
   assert.equal(await button("Bulb 6 · Hidden").isDisabled(), true);
@@ -1968,12 +2065,14 @@ test("duplicate shared shows and private drafts under independent keys without c
     return structuredClone(library);
   });
   await click("Refresh");
+  await click("More actions for Demo");
   await click("Duplicate show");
   assert.equal(await page.getByLabel("Show name").inputValue(), "Demo (copy)");
   await capture("designer-copy");
   await click("Save draft");
   await click("Cancel");
   // When the draft is duplicated and the new copy gets its own brightness and identity.
+  await click("More actions for Demo (copy)");
   await click("Duplicate draft");
   await page.getByLabel("Show name").fill("Variation");
   await page.getByLabel("Master brightness").fill("40");
