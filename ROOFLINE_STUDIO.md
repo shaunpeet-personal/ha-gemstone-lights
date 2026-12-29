@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.12
+# Roofline Studio 1.9.0-rc.13
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,12 +9,15 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC12
+## Upgrade to RC13
 
-RC12 changes the panel only. It uses the RC11 library format, existing HA
-actions and entity IDs. No controller or automation changes are required.
+RC13 adds optional private building placement, favourite Show Zones and
+shared show categories. Until configured, controller maps keep their old
+coordinates and shows keep their names and IDs. Existing HA actions, entity
+IDs and automations continue to work. After saving new settings, restore
+the matching pre-upgrade backup to return to RC12 or earlier.
 
-Use this procedure for RC1 through RC11. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC12. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -34,7 +37,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.12**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.13**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -65,7 +68,7 @@ covered by it. Keep a separate backup of later work if needed.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.12**, restart HA and confirm the installed version.
+download **1.9.0-rc.13**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -73,8 +76,8 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.12` and that the directory contains `studio.js`, `editor.js`,
-   `setup.js`, `geometry.js`, `preview.js` and `show_zones.js`. Keep `LICENSE`
+   reports `1.9.0-rc.13` and that the directory contains `studio.js`, `editor.js`,
+   `setup.js`, `geometry.js`, `preview.js`, `scene.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
@@ -105,7 +108,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC11, use the [in-place upgrade](#upgrade-to-rc12).
+HACS 2.0.5. For RC1 through RC12, use the [in-place upgrade](#upgrade-to-rc13).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -172,8 +175,7 @@ before changing packages or restoring a backup.
 6. Each animated selection needs an exact controller-defined zone and Hub2
    firmware 1.1.5 for LAN playback. Use at most four animated zones per
    controller across all groups in the show. HA-only ranges
-   work for static colours. The drawing previews the palette, with actual
-   animation left to the controller. Relative group brightness is independent
+   work for static colours. Screen animations approximate controller effects. Relative group brightness is independent
    of the master. HA overrides are optional and default to off for each show.
 7. **Save draft** keeps work private to your HA account. **Share show** saves a
    library item for all Studio admins. Saving never starts playback. Another
@@ -358,16 +360,44 @@ numbered labels such as **Group 1** until you name them. Switching keeps
 your edits and leaves playback alone. **Save draft**, **Share show** and
 **Preview live** always apply to the whole show.
 
-The preview stays in view as you scroll. While editing a group, use the
-lower-right switch to choose a view. **Editing** shows the active selection
-in selection order, even without a map. Bulb numbers appear when
-there is room. **Full 3D** draws every mapped run and colours the mapped
-bulbs in the whole show. Rotate and zoom to check placement. Set positions
-relative to the same origin in each controller's **Layout** so the runs line
-up. Bulb numbers are independent on each controller. Tap the info icon
-at the upper left for the selection or unmapped bulb count and the scope
-of live playback. Both views show the palette. Use **Preview live**
-to check actual motion on hardware.
+The designer preview scrolls with the controls. **Editing** shows a side
+elevation of the group. Choose another side or controller from the menu.
+**Bulbs** shows the selection in wire order when an elevation is unavailable.
+**Full 3D** shows all groups. The info icon gives the unmapped count.
+Screen motion, brightness, timing and colours are simulations. **Pause**
+only affects the screen. Use **Preview live** for a hardware check.
+
+Choose **Preview** from Shows or expand the designer to use the available
+screen, including landscape on phones. Drag to rotate, pinch or double-tap
+to zoom and drag when zoomed in to pan. Tap the scene to reveal controls.
+Use **Reset view** to fit everything again.
+
+### Buildings, zones and categories
+
+In **Setup → Buildings**, assign controllers that share an origin to the
+same building. Add another building and choose a reference, side, edge
+alignment and gap. Positions use mapped lamp extents. Left and right refer
+to facing the front. Distances use each map's measured bulb spacing or the
+building's fallback. Ground height adjusts vertical position. Placement
+affects your 3D view only. Removing a building keeps its maps intact.
+
+Star a Show Zone and save the map. Favourites appear first within their
+controller, then other zones, both in natural name order. Filter favourites
+in the designer's multiple-zone picker. Tap **Select by elevation** to
+toggle whole sections in a zone or pick individual lamps, ranges and
+sections in a static group. Choose a side and zoom for precision. A range
+uses wire numbers on that side. Gold means selected, teal available and
+grey in use. Hidden lamps stay excluded. **Undo** reverses a step and
+**Done** returns to the editor. Save the map or show to retain edits.
+
+Create categories in **Setup → Show Categories** and assign one per show
+in **Full show**. The category filter works alongside search and schedule
+filters. Removing a category can move its shows and drafts to another
+category or leave them uncategorised. Existing schedule membership and
+playback stay unchanged. Manage automation fields separately in
+**Setup → Custom Attributes**. Existing HA keys stay fixed when renaming.
+
+### Group controls
 
 Select a group, then expand the sections you need. Collapsed sections
 summarize the current settings.

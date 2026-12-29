@@ -1,5 +1,12 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.13
+
+- Preview shows full screen or by group elevation. The designer scrolls as one page. Screen effects simulate native motion and colour.
+- Position multiple buildings, star Show Zones and select sections or static bulbs on a side elevation.
+- Organize shows with shared categories and manage custom attributes one at a time.
+- [Upgrade to RC13](ROOFLINE_STUDIO.md#upgrade-to-rc13). Back up before installing. Restore that backup to roll back after saving RC13 settings.
+
 ## Roofline Studio 1.9.0-rc.12
 
 - Start on Home to see playback, choose a show, schedule or profile stage, check controller health and follow mapping progress.
