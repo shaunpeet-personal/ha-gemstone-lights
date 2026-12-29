@@ -591,7 +591,7 @@ export class StudioEditor {
     if (current) current.disabled = !!blocked || (session?.kind === "schedule" && session.key === current.dataset.arg);
     const power = this.main.querySelector(".power");
     if (power) {
-      power.disabled = !!blocked || (!session && !this.data.selection?.current && !this.data.everyday?.profiles.length);
+      power.disabled = !!blocked || (!session && !this.data.selection?.current && !this.data.selection?.default && !this.data.everyday?.profiles.length);
       const on = !!session && !blocked;
       power.setAttribute("aria-pressed", String(on));
       power.title = on ? "Turn off lighting" : "Turn on lighting";
@@ -603,7 +603,8 @@ export class StudioEditor {
         session?.everyday?.stage === control.dataset.arg));
     }
     for (const control of this.main.querySelectorAll("[data-play]")) {
-      const active = session && control.dataset.play === `${session.kind}s/${session.key}`;
+      const active = session && (control.dataset.play === `${session.kind}s/${session.key}` ||
+        (session.schedule_id && control.dataset.play === "schedules/" + session.schedule_id));
       control.closest(".tile, .show-row").toggleAttribute("data-playing", !!active);
       control.textContent = active ? (session.restoring ? "Retry" : "Stop") : "Play";
       control.dataset.action = active ? "stop" : "play";
@@ -614,7 +615,7 @@ export class StudioEditor {
       this.banner.replaceChildren();
       return;
     }
-    const stage = session.everyday && this.data.everyday.stages.find(s => s.id === session.everyday.stage);
+    const stage = session.everyday && (this.data.schedules[session.schedule_id]?.lighting ?? this.data.everyday).stages.find(s => s.id === session.everyday.stage);
     const label = {
       identify: "Identifying",
       preview: "Live preview",
@@ -689,6 +690,8 @@ export class StudioEditor {
   }
 
   get currentTab() {
+    if (this.page === "Attributes") return "Setup";
+    if (this.profileSchedule) return "Schedules";
     return this.page === "Editor" ? "Shows" : this.page === "Rotation" ? "Schedules" : this.page;
   }
 
@@ -730,7 +733,8 @@ export class StudioEditor {
       this.page === "Editor"
         ? this.editor()
         : this.page === "Setup"
-          ? this.mapper()
+          ? this.mapper() + actions(button("HA attributes", "attributes"))
+          : this.page === "Attributes" ? this.attributes()
           : this.page === "Rotation"
             ? this.rotation()
             : this.library();
@@ -742,7 +746,8 @@ export class StudioEditor {
   }
 
   currentPreset() {
-    const { current, candidates } = this.data.selection ?? {};
+    const { candidates } = this.data.selection ?? {};
+    const current = this.data.selection?.current ?? this.data.selection?.default;
     const item = this.data.schedules[current];
     if (item)
       return `<div class="paper season"><div class="inline"><div><small>Current schedule</small>
@@ -759,8 +764,9 @@ export class StudioEditor {
     const state = key === current ? "Current" : candidates.includes(key) ? "Matches today"
       : eligible.includes(key) ? "Available" : item.enabled === false ? "Manual only" : "Outside dates";
     const dates = item.start ? `${item.start} – ${item.end}${item.annual ? " · Annual" : ""}` : "Any date";
-    return hint(`${state} · ${dates}`) +
-      hint(`${item.shows.length} ${item.shows.length === 1 ? "show" : "shows"} · ${item.order === "random" ? "Random" : "In order"} · ${item.minutes} min each`);
+    return hint(`${item.default ? "Default · " : ""}${state} · ${dates}`) +
+      (item.lighting ? hint(`${item.lighting.profiles.length} profiles · ${item.lighting.stages.length} stages`) :
+      hint(`${item.shows.length} ${item.shows.length === 1 ? "show" : "shows"} · ${item.order === "random" ? "Random" : "In order"} · ${item.minutes} min each`));
   }
 
   library() {
@@ -846,13 +852,14 @@ export class StudioEditor {
   }
 
   everyday() {
-    if (!this.dirty || !this.item) {
+    if (!this.profileSchedule && (!this.dirty || !this.item)) {
       this.item = structuredClone(this.data.everyday);
       this.selected = Math.min(this.selected, Math.max(0, this.item.profiles.length - 1));
     }
     const settings = this.item;
     const profiles = settings.profiles;
-    const save = actions(button("Save", "saveEveryday", "", "primary"), button("Reset", "resetEveryday"));
+    const save = this.profileSchedule ? actions(button("Back to schedule","saveEveryday","","primary")) :
+      actions(button("Save", "saveEveryday", "", "primary"), button("Reset", "resetEveryday"));
     if (this.editingStages) return this.stageEditor(settings.stages) + save;
     const choices = profiles.map((p, i) => [String(i), p.name]);
     const shows = Object.entries(this.data.shows).map(([id, show]) => [id, show.name])
@@ -911,7 +918,7 @@ export class StudioEditor {
       return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>
         <button class="stage-play" data-action="playStage" data-arg="${escape(stage)}" aria-label="Play ${escape(label)}" title="Play ${escape(label)}">${icon("play")}</button>${speed}</div>`;
     });
-    return `<div class="everyday-head"><h1>Everyday</h1>${button("Edit stages", "editStages")}
+    return `<div class="everyday-head"><h1>${this.profileSchedule ? "Profiles" : "Everyday"}</h1>${button("Edit stages", "editStages")}
       ${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
       ${profile ? `<div class="paper"><div class="profile-choice">${on}<div class="everyday-tools">${picker}
         ${button("Remove", "removeProfile", "", "remove")}</div></div>
@@ -922,7 +929,46 @@ export class StudioEditor {
               if (option.value === String(this.selected)) option.textContent = v;
         })}
         ${rows.join("")}</div>` : hint(shows.length ? "Add a profile to choose lighting for each stage." : "Share a show to get started.")}
-      ${this.dirty || profile ? save : ""}`;
+      ${this.dirty || profile || this.profileSchedule ? save : ""}`;
+  }
+
+  propertyInput(field, values, key, setup = false) {
+    const name = setup ? "Default value" : field.name;
+    const inherit = setup ? "Unset" : "Inherit";
+    const own = Object.hasOwn(values, key);
+    if (field.type === "boolean")
+      return this.field(name, own ? String(values[key]) : "", v => {
+        if (v === "") delete values[key];
+        else values[key] = v === "true";
+      }, "select", {items:[["",inherit],["true","Yes"],["false","No"]]});
+    const number = field.type === "number";
+    return this.field(name, own, v => {
+      if (v) values[key] = number ? 0 : "";
+      else delete values[key];
+      this.markEdited();
+      this.render();
+    }, "checkbox") + (own ? this.field(name+" value", values[key], v => { values[key] = v; },
+      number ? "number" : "text", {decimal:true,min:-Number.MAX_SAFE_INTEGER,max:Number.MAX_SAFE_INTEGER,length:160}) : "");
+  }
+
+  properties(item) {
+    if (!this.data.fields?.length) return "";
+    const values = item.properties ??= {};
+    return `<details class="ha-fields" ${this.main.querySelector(".ha-fields[open]") ? "open" : ""}><summary>HA attributes</summary>
+      ${this.data.fields.map(f => this.propertyInput(f,values,f.key)).join("")}</details>`;
+  }
+
+  attributes() {
+    return `<div class="inline"><h1>HA attributes</h1>${button("Add attribute","addAttribute")}</div>
+      ${this.item.fields.map((f,i) => `<div class="paper">
+        ${this.bind(f,"name","Attribute name")}
+        ${this.bind(f,"key","HA key")}
+        ${this.field("Type", f.type, t => {
+          f.type=t; delete f.default; this.markEdited(); this.render();
+        }, "select", {items:[["boolean","Yes / No"],["number","Number"],["text","Text"]]})}
+        ${this.propertyInput(f,f,"default",true)}
+        ${button("Remove","removeAttribute",i,"remove")}</div>`).join("")}
+      ${actions(button("Save attributes","saveAttributes","","primary"),button("Cancel","nav","Setup"))}`;
   }
 
   rotation() {
@@ -935,16 +981,29 @@ export class StudioEditor {
     item.end ??= "";
     return `<h1>Schedule</h1><div class="paper">
       ${this.bind(item, "name", "Schedule name")}
+      ${this.bind(item, "default", "Default schedule", "checkbox")}
+      ${this.properties(item)}
+      ${this.field("Playback",item.lighting ? "stages" : "rotation",v=>{
+        if (v==="stages") {
+          item.lighting=this.pendingProfiles ?? {mode:"fixed",selected:0,profiles:[],stages:[{id:"default",name:"Default"}]};
+        } else {
+          this.pendingProfiles=item.lighting;
+          delete item.lighting;
+        }
+        this.markEdited();
+        this.render();
+      },"select",{items:[["rotation","Timed rotation"],["stages","Profiles and stages"]]})}
+      ${item.lighting ? actions(button("Edit profiles and stages","editProfiles")) : `
       <div class="form">
       ${this.field("Playback order", item.order, (v) => this.act("order", v), "select", {
         items: [["random", "Random"], ["ordered", "In order"]],
       })}
       ${this.bind(item, "minutes", "Minutes per show", "number", { min: 1, max: 1440 })}</div>
-      ${hint("One duration applies to all shows. Dates never turn the lights on or off.")}
+      ${hint("One duration applies to all shows. Dates never turn the lights on or off.")}`}
       ${this.bind(item, "enabled", "Include in current schedules and allow HA starts", "checkbox")}
       <div class="form">${this.bind(item, "start", "Start date", "date")}${this.bind(item, "end", "End date", "date")}</div>
       ${this.bind(item, "annual", "Repeat date range annually", "checkbox")}
-      <h2>Shows in this preset</h2>
+      ${item.lighting ? "" : `<h2>Shows in this preset</h2>
       ${hint(random ? "Play every show once before shuffling again." : "Play from top to bottom and repeat until stopped.")}
       ${item.shows
         .map(
@@ -962,7 +1021,7 @@ export class StudioEditor {
       <h2>Add a show</h2>${hint("Choose shows that use the same controllers.")}
       ${Object.keys(this.data.shows).length ? actions(...Object.entries(this.data.shows)
         .filter(([key]) => !random || !item.shows.includes(key))
-        .map(([key, s]) => button("+ " + s.name, "member", key))) : hint("Save a shared show first.")}
+        .map(([key, s]) => button("+ " + s.name, "member", key))) : hint("Save a shared show first.")}`}
       </div>${actions(button("Save schedule", "save", "schedules", "primary"), button("Cancel", "nav", "Schedules"))}`;
   }
 
@@ -2200,6 +2259,7 @@ export class StudioEditor {
         ${this.brightness("Master brightness", show.brightness, (level) => { show.brightness = level; })}</div>
       ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
       ${this.field("Allow direct HA activation", show.allow_direct !== false, (v) => { show.allow_direct = v; }, "checkbox")}
+      ${this.properties(show)}
       ${show.groups.some((g) => g.animation) ? this.bind(show, "allow_speed", "Allow HA speed override", "checkbox") : ""}
       </div>
       <div class="groups-heading"><h2>Groups</h2>${button("+ Group", "addGroup", "", "primary")}</div>
@@ -2227,6 +2287,7 @@ export class StudioEditor {
   }
 
   go(page) {
+    this.profileSchedule = this.pendingProfiles = null;
     this.page = page;
     this.editingStages = false;
     this.helpOpen = false;
@@ -2329,6 +2390,31 @@ export class StudioEditor {
         case "power":
           await this.command(session ? {op:"light_off", token:session.token} : {op:"light_on", revision:this.data.revision});
           return;
+        case "attributes":
+          if (!this.leave()) return;
+          this.go("Attributes");
+          this.item={fields:structuredClone(this.data.fields ?? [])};
+          break;
+        case "addAttribute":
+          this.item.fields.push({name:"",key:"",type:"boolean"});
+          this.markEdited();
+          break;
+        case "removeAttribute":
+          this.item.fields.splice(Number(arg),1);
+          this.markEdited();
+          break;
+        case "saveAttributes":
+          if (this.item.fields.some(f=>!/^[a-z][a-z0-9_]{0,47}$/.test(f.key))) throw Error("Use a lowercase HA key starting with a letter. Digits and underscores are allowed.");
+          await this.command({op:"save",section:"attributes",value:this.item,revision:this.data.revision});
+          this.go("Setup");
+          this.message("Attributes saved.");
+          break;
+        case "editProfiles":
+          this.profileSchedule=this.item;
+          this.item=this.item.lighting;
+          this.page="Everyday";
+          this.selected=0;
+          break;
         case "editStages":
           this.editingStages = true;
           break;
@@ -2407,6 +2493,13 @@ export class StudioEditor {
             this.main.querySelector(".stage-choice select").focus();
             throw Error("Choose a starting show for this profile.");
           }
+          if (this.profileSchedule) {
+            this.item=this.profileSchedule;
+            this.profileSchedule=null;
+            this.page="Rotation";
+            this.editingStages=false;
+            break;
+          }
           await this.command({op:"save", section:"everyday", value:this.item, revision:this.data.revision});
           this.dirty = false;
           this.editingStages = false;
@@ -2415,7 +2508,9 @@ export class StudioEditor {
         }
         case "playStage":
           if (this.dirty) throw Error("Save the profile first.");
-          await this.command({op:"play_everyday",profile:this.selected,stage:arg,revision:this.data.revision,...(session ? {token:session.token} : {})});
+          if (this.saved.schedules && !this.data.selection.eligible.includes(this.saved.schedules) &&
+            !window.confirm("This schedule is outside its dates or manual only. Play it now?")) return;
+          await this.command({op:"play_everyday",key:this.saved.schedules,confirm_manual:true,profile:this.selected,stage:arg,revision:this.data.revision,...(session ? {token:session.token} : {})});
           return;
         case "playCurrent":
         case "play": {
@@ -2456,6 +2551,15 @@ export class StudioEditor {
             return;
           }
           if (!this.leave()) return;
+          if (arg==="Everyday") {
+            const fallback=Object.entries(this.data.schedules).find(([,s])=>s.default);
+            if(fallback && !fallback[1].lighting) {
+              this.go("Rotation");
+              this.saved.schedules=fallback[0];
+              this.item=structuredClone(fallback[1]);
+              break;
+            }
+          }
           this.go(arg);
           break;
         case "clearFilters":
@@ -2494,6 +2598,8 @@ export class StudioEditor {
         case "save": {
           const key = arg === "maps" ? this.device : this.saved[arg] || id();
           const value = arg === "maps" ? this.mapDocument() : this.page === "Editor" ? showDocument(this.item) : this.item;
+          if (arg==="schedules" && value.default && Object.entries(this.data.schedules).some(([k,s])=>s.default&&k!==key)
+            && !window.confirm("Replace the current default schedule?")) return;
           if (
             arg === "shows" &&
             this.saved.shows &&

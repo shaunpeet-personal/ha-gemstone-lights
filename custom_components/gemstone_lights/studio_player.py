@@ -18,10 +18,10 @@ from .coordinator import StudioPartialStart
 from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback
 from .storage import GemstoneStore
-from .studio_library import StudioLibrary, descriptions, plan, targets
+from .studio_library import StudioLibrary, default_profiles, descriptions, plan, targets
 from .studio_model import (
+    effective_properties,
     eligible,
-    everyday_settings,
     identification,
     resolve_stage,
     schedule_selection,
@@ -135,6 +135,7 @@ class StudioPlayer:
             "kind": session["kind"],
             "manual": session["user"] is not None,
             "everyday": session.get("everyday"),
+            "schedule_id": session.get("source"),
             "key": session.get("key"),
             "name": session.get("name"),
             "show_name": session.get("show_name"),
@@ -267,6 +268,8 @@ class StudioPlayer:
         if not session or (device is not None and device not in session["claims"]):
             return {"state": "idle"}
         schedule = session["kind"] == "schedule"
+        source = session.get("source")
+        preset = self.library.data["schedules"].get(source, {})
         return {
             "state": "restoring" if session["restoring"] else session["kind"],
             "manual": session["user"] is not None,
@@ -274,8 +277,14 @@ class StudioPlayer:
             "profile": (session.get("everyday") or {}).get("name"),
             "show_id": session.get("show_id"),
             "show_name": session.get("show_name"),
-            "schedule_id": session.get("key") if schedule else None,
-            "schedule_name": session.get("name") if schedule else None,
+            "schedule_id": source,
+            "schedule_name": preset.get("name"),
+            "default": bool(preset.get("default")),
+            "properties": effective_properties(
+                self.library.data, source, session.get("show_id")
+            )
+            if session.get("show_id")
+            else {},
             "position": session["index"] + 1 if schedule else None,
             "due": session.get("due"),
         }
@@ -310,14 +319,21 @@ class StudioPlayer:
                 "allow_brightness": show["allow_brightness"],
                 "allow_speed": show["allow_speed"],
                 "allow_direct": show.get("allow_direct", True),
+                "properties": deepcopy(show.get("properties", {})),
                 "groups": groups,
             }
         return {
             "shows": shows,
-            "everyday": deepcopy(everyday_settings(data.get("everyday"))),
+            "fields": deepcopy(data.get("fields", [])),
+            "everyday": deepcopy(default_profiles(data)),
+            "default_schedule_id": selection["default"],
+            "selected_schedule_id": selection["current"] or selection["default"],
             "schedules": {
                 key: {
                     "name": item["name"],
+                    "default": item.get("default", False),
+                    "properties": deepcopy(item.get("properties", {})),
+                    "lighting": deepcopy(item.get("lighting")),
                     "enabled": item.get("enabled", True),
                     "start": item.get("start") or None,
                     "end": item.get("end") or None,
@@ -344,9 +360,29 @@ class StudioPlayer:
         user=None,
         takeover=None,
         profile=None,
+        schedule_id=None,
+        automatic=None,
+        manual=False,
     ):
         """Select once per activation. A repeated automation cannot seize a manual session."""
-        settings = everyday_settings(self.library.data.get("everyday"))
+        selection = self.selection()
+        explicit = schedule_id is not None
+        if not explicit:
+            schedule_id = (None if everyday else selection["current"]) or selection[
+                "default"
+            ]
+        preset = self.library.data["schedules"].get(schedule_id, {})
+        if (
+            explicit
+            and schedule_id not in selection["eligible"]
+            and not (user and manual)
+        ):
+            raise HomeAssistantError(
+                "This schedule is disabled or outside its date range."
+            )
+        if explicit and not preset.get("lighting"):
+            raise HomeAssistantError("Select a schedule with profiles.")
+        settings = preset.get("lighting") or default_profiles(self.library.data)
         if stage is DEFAULT_STAGE:
             stage = settings["stages"][0]["id"]
         else:
@@ -357,27 +393,34 @@ class StudioPlayer:
                 _LOGGER.warning("Ignored Studio start with an invalid Everyday stage")
                 return
         if self.session and not takeover:
+            if explicit:
+                raise HomeAssistantError(
+                    "Studio is busy. Stop the active session first."
+                )
             if self.session["kind"] in PREVIEW_SECONDS or self.session["restoring"]:
                 raise HomeAssistantError(
                     "Studio is busy. Finish preview or restoration first."
                 )
             return
-        selection = self.selection()
         options = options or {}
-        if not everyday and selection["current"]:
+        if automatic is None:
+            automatic = not everyday
+        conflict = not explicit and not everyday and len(selection["candidates"]) > 1
+        if preset and "lighting" not in preset:
             await self.play_saved(
                 "schedule",
-                selection["current"],
+                schedule_id,
                 options,
                 resolved,
                 user=user,
                 takeover=takeover,
-                automatic=True,
+                automatic=automatic,
             )
+            if conflict:
+                self.notice = "Multiple schedules match. Playing the default."
             return
         profiles = settings["profiles"]
-        conflict = not everyday and len(selection["candidates"]) > 1
-        if not profiles:
+        if not profiles or not preset:
             if conflict:
                 raise HomeAssistantError(
                     "Multiple schedules match. Configure Everyday or choose a schedule."
@@ -389,7 +432,8 @@ class StudioPlayer:
                 profile = random.randrange(len(profiles))
             elif ordered:
                 cursor = await self.sequence.async_load() or {}
-                profile = cursor.get("next", 0) % len(profiles)
+                legacy = cursor.get("next", 0) if schedule_id == "0" * 32 else 0
+                profile = cursor.get(schedule_id, legacy) % len(profiles)
             else:
                 profile = settings["selected"]
         if not 0 <= profile < len(profiles):
@@ -401,15 +445,18 @@ class StudioPlayer:
             resolved,
             user=user,
             takeover=takeover,
-            automatic=not everyday,
+            automatic=automatic,
+            source=schedule_id,
         )
         if not started:
             return
         if conflict:
-            self.notice = "Multiple schedules match. Playing everyday lighting."
+            self.notice = "Multiple schedules match. Playing the default."
         if ordered:
             try:
-                await self.sequence.async_save({"next": (profile + 1) % len(profiles)})
+                await self.sequence.async_save(
+                    {**cursor, schedule_id: (profile + 1) % len(profiles)}
+                )
             except OSError:
                 self.notice = "Could not save the next everyday selection."
 
@@ -421,7 +468,9 @@ class StudioPlayer:
         active = session.get("everyday")
         if not active:
             return
-        stage = resolve_stage(everyday_settings(self.library.data["everyday"]), stage)
+        stage = resolve_stage(
+            self.library.data["schedules"][session["source"]]["lighting"], stage
+        )
         if stage is None:
             _LOGGER.warning("Ignored invalid Everyday stage")
             return
@@ -434,6 +483,7 @@ class StudioPlayer:
             resolved,
             continuing=True,
             automatic=session.get("automatic", False),
+            source=session["source"],
         )
 
     async def play_stage(
@@ -447,8 +497,9 @@ class StudioPlayer:
         continuing=False,
         takeover=None,
         automatic=False,
+        source,
     ):
-        profile = self.library.data["everyday"]["profiles"][index]
+        profile = self.library.data["schedules"][source]["lighting"]["profiles"][index]
         step = profile["stages"][stage]
         if step.get("hold"):
             if user is not None:
@@ -470,6 +521,7 @@ class StudioPlayer:
             user=user,
             continuing=continuing,
             everyday={"index": index, "name": profile["name"], "stage": stage},
+            source=source,
             takeover=takeover,
             automatic=automatic,
         )
@@ -504,6 +556,16 @@ class StudioPlayer:
         automatic=False,
     ):
         data = await self.library.load()
+        if kind == "schedule" and "lighting" in data["schedules"].get(key, {}):
+            return await self.turn_on(
+                resolved,
+                schedule_id=key,
+                user=user,
+                takeover=takeover,
+                options=options,
+                automatic=automatic,
+                manual=manual,
+            )
         frames = plan(data, kind, key, descriptions(resolved), **options)
         if (
             kind == "show"
@@ -559,6 +621,7 @@ class StudioPlayer:
         continuing=False,
         advance_blink=False,
         everyday=None,
+        source=None,
         takeover=None,
         automatic=False,
     ):
@@ -599,6 +662,7 @@ class StudioPlayer:
             if continuing and not takeover
             else uuid4().hex,
             "everyday": everyday,
+            "source": key if kind == "schedule" else source,
             "automatic": automatic,
             "user": user,
             "key": key,

@@ -71,7 +71,13 @@ def register_services(hass):
             if item == "current_schedule":
                 owned = session.get("automatic")
             elif item == "everyday":
-                owned = session.get("everyday")
+                owned = (
+                    player.library.data["schedules"]
+                    .get(session.get("source"), {})
+                    .get("default")
+                )
+            elif kind == "schedule":
+                owned = session.get("source") == call.data["schedule_id"]
             else:
                 owned = (
                     session["kind"] == kind

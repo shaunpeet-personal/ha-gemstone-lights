@@ -11,19 +11,23 @@ from .coordinator import GemstoneCoordinator
 from .geometry import MAX_PIXELS
 from .storage import GemstoneStore
 from .studio_model import (
+    ATTRIBUTE_SETUP,
     EVERYDAY,
     FAVOURITE,
     MAP,
     SCHEDULE,
     SHOW,
     check_map,
+    check_properties,
     compile_show,
     everyday_settings,
     hidden_bulbs,
     show_selections,
+    staged_shows,
 )
 
 DOCUMENTS = {
+    "attributes": ATTRIBUTE_SETUP,
     "everyday": EVERYDAY,
     "favourites": FAVOURITE,
     "maps": MAP,
@@ -199,6 +203,60 @@ def check_everyday(data, settings, devices, changed_show=None):
             controllers = frame.keys()
 
 
+def default_key(data):
+    return next((k for k, s in data["schedules"].items() if s.get("default")), None)
+
+
+def default_profiles(data):
+    schedule = data["schedules"].get(default_key(data), {})
+    return everyday_settings(schedule.get("lighting", data.get("everyday")))
+
+
+def save_legacy_profiles(data, settings):
+    """Project pre-RC10 profiles into the same schedule model without writing on load."""
+    key = default_key(data)
+    if key is None:
+        if not settings["profiles"]:
+            data["everyday"] = settings
+            return
+        key = next(
+            f"{n:032x}"
+            for n in range(len(data["schedules"]) + 1)
+            if f"{n:032x}" not in data["schedules"]
+        )
+        data["schedules"][key] = {
+            "name": "Everyday",
+            "default": True,
+            "order": "ordered",
+            "minutes": 15,
+        }
+    schedule = data["schedules"][key]
+    if "lighting" not in schedule and "shows" in schedule:
+        raise HomeAssistantError("Edit this default in Schedules.")
+    if not settings["profiles"]:
+        raise HomeAssistantError("Remove the schedule to delete the last profile.")
+    data.pop("everyday", None)
+    schedule.update(lighting=settings, shows=staged_shows(settings))
+
+
+def check_fields(data, fields):
+    keys = {f["key"] for f in fields}
+    if (
+        len(keys) != len(fields)
+        or len({f["name"].casefold() for f in fields}) != len(fields)
+        or keys & {"constructor", "prototype"}
+    ):
+        raise HomeAssistantError("Use unique attribute names and keys.")
+    check_properties(fields, {f["key"]: f["default"] for f in fields if "default" in f})
+    for collection in (
+        data["shows"],
+        data["schedules"],
+        *(u.get("drafts", {}) for u in data["users"].values()),
+    ):
+        for item in collection.values():
+            check_properties(fields, item.get("properties", {}))
+
+
 class StudioLibrary:
     """Call under the shared Studio lock. Commit to disk before exposing changes."""
 
@@ -216,6 +274,11 @@ class StudioLibrary:
                 "shows": {},
                 "schedules": {},
             }
+            if self.data.get("everyday", {}).get("profiles"):
+                self.data = deepcopy(self.data)
+                save_legacy_profiles(
+                    self.data, everyday_settings(self.data["everyday"])
+                )
         return self.data
 
     def view(self, user):
@@ -224,7 +287,8 @@ class StudioLibrary:
                 "revision": self.data["revision"],
                 "shows": self.data["shows"],
                 "schedules": self.data["schedules"],
-                "everyday": everyday_settings(self.data.get("everyday")),
+                "everyday": default_profiles(self.data),
+                "fields": self.data.get("fields", []),
                 "favourites": {},
                 **self.data["users"].get(user, {"maps": {}, "drafts": {}}),
             }
@@ -235,24 +299,32 @@ class StudioLibrary:
             raise HomeAssistantError("The library changed. Refresh before saving.")
         next_data = deepcopy(self.data)
         section = msg["section"]
+        if section == "attributes":
+            if active or msg["op"] != "save":
+                raise HomeAssistantError("Stop playback before editing attributes.")
+            fields = ATTRIBUTE_SETUP(msg["value"])["fields"]
+            check_fields(next_data, fields)
+            next_data["fields"] = fields
+            await self.commit(next_data)
+            return
         if section == "everyday":
             if msg["op"] != "save":
                 raise HomeAssistantError(
                     "Save the everyday settings to change profiles."
                 )
-            if active and active.get("everyday"):
+            if active:
                 raise HomeAssistantError(
                     "Stop everyday lighting before changing profiles."
                 )
             settings = EVERYDAY(msg["value"])
             if (
                 "stages" not in msg["value"]
-                and "stages" in next_data.get("everyday", {})
-                and settings["stages"] != next_data["everyday"]["stages"]
+                and default_key(next_data) is not None
+                and settings["stages"] != default_profiles(next_data)["stages"]
             ):
                 raise HomeAssistantError("Refresh Studio before editing stages.")
             check_everyday(next_data, settings, devices)
-            next_data["everyday"] = settings
+            save_legacy_profiles(next_data, settings)
             await self.commit(next_data)
             return
         key = msg["key"]
@@ -281,6 +353,7 @@ class StudioLibrary:
             del collection[key]
         else:
             value = DOCUMENTS[section](msg["value"])
+            check_properties(next_data.get("fields", []), value.get("properties", {}))
             if section == "favourites":
                 if key not in collection and len(collection) >= 24:
                     raise HomeAssistantError(
@@ -314,13 +387,20 @@ class StudioLibrary:
             collection[key] = value
             if section == "shows":
                 compile_show(value, devices)
-                if "everyday" in next_data:
-                    check_everyday(next_data, next_data["everyday"], devices, key)
                 for schedule_id, schedule in next_data["schedules"].items():
-                    if key in schedule["shows"]:
+                    if "lighting" in schedule:
+                        check_everyday(next_data, schedule["lighting"], devices, key)
+                    elif key in schedule["shows"]:
                         plan(next_data, "schedule", schedule_id, devices)
             elif section == "schedules":
-                plan(next_data, "schedule", key, devices)
+                if value.get("default"):
+                    for other, schedule in collection.items():
+                        if other != key:
+                            schedule.pop("default", None)
+                if "lighting" in value:
+                    check_everyday(next_data, value["lighting"], devices)
+                else:
+                    plan(next_data, "schedule", key, devices)
         await self.commit(next_data)
 
     async def commit(self, next_data):

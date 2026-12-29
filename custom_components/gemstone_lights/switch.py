@@ -54,6 +54,8 @@ class RooflineSwitch(SwitchEntity):
             "playback": playback.pop("state"),
             **playback,
             "current_schedule_id": selection["current"],
+            "default_schedule_id": selection["default"],
+            "selected_schedule_id": selection["current"] or selection["default"],
             "schedule_conflict": len(selection["candidates"]) > 1,
         }
 

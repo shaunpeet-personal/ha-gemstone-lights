@@ -1,6 +1,7 @@
 """Portable Studio documents and conversion to Hub2 playback."""
 
 import hashlib
+import math
 import re
 import unicodedata
 from datetime import date
@@ -205,12 +206,63 @@ GROUP = vol.Any(
         required=True,
     ),
 )
+FIELD_KEY = vol.All(str, vol.Match(r"^[a-z][a-z0-9_]{0,47}\Z"))
+FIELD_VALUE = vol.Any(bool, int, float, vol.All(str, vol.Length(max=160)))
+PROPERTIES = vol.Schema({FIELD_KEY: FIELD_VALUE})
+ATTRIBUTE_SETUP = vol.Schema(
+    {
+        "fields": vol.All(
+            [
+                vol.Schema(
+                    {
+                        "key": FIELD_KEY,
+                        "name": NAME,
+                        "type": vol.In(("boolean", "number", "text")),
+                        vol.Optional("default"): FIELD_VALUE,
+                    },
+                    required=True,
+                )
+            ],
+            vol.Length(max=32),
+        )
+    },
+    required=True,
+)
+
+
+def check_properties(fields, properties):
+    types = {f["key"]: f["type"] for f in fields}
+    for key, v in properties.items():
+        kind = types.get(key)
+        if not (
+            (kind == "boolean" and type(v) is bool)
+            or (kind == "text" and isinstance(v, str))
+            or (
+                kind == "number"
+                and type(v) in (int, float)
+                and abs(v) <= 2**53 - 1
+                and math.isfinite(v)
+            )
+        ):
+            raise HomeAssistantError(f"Check the definition and value of {key}.")
+
+
+def effective_properties(data, schedule_id, show_id):
+    """Resolve inheritance by presence, preserving explicit false, zero and empty text."""
+    return {
+        **{f["key"]: f["default"] for f in data.get("fields", []) if "default" in f},
+        **data["schedules"].get(schedule_id, {}).get("properties", {}),
+        **data["shows"].get(show_id, {}).get("properties", {}),
+    }
+
+
 SHOW = vol.Schema(
     {
         "name": NAME,
         "brightness": LEVEL,
         "allow_brightness": bool,
         "allow_speed": bool,
+        vol.Optional("properties"): PROPERTIES,
         vol.Optional("allow_direct"): bool,
         "groups": vol.All([GROUP], vol.Length(max=128), check_groups),
     },
@@ -337,21 +389,48 @@ def eligible(item, today):
 def schedule_selection(schedules, today):
     """Prefer dated seasons. Equal matches require an explicit choice."""
     matches = [key for key, item in schedules.items() if eligible(item, today)]
-    candidates = [key for key in matches if schedules[key].get("start")] or matches
+    default = next((k for k in matches if schedules[k].get("default")), None)
+    other = [k for k in matches if k != default]
+    candidates = [key for key in other if schedules[key].get("start")] or other
     return {
+        "default": default,
         "eligible": matches,
         "candidates": candidates,
         "current": candidates[0] if len(candidates) == 1 else None,
     }
 
 
+def staged_shows(settings):
+    return list(
+        dict.fromkeys(
+            step["show"]
+            for p in settings["profiles"]
+            for step in p["stages"].values()
+            if "show" in step
+        )
+    )
+
+
+def schedule_members(item):
+    if "lighting" in item:
+        item["shows"] = staged_shows(item["lighting"])
+    elif len(item["shows"]) > 128:
+        raise vol.Invalid("Use at most 128 shows in a rotation")
+    if not item["shows"]:
+        raise HomeAssistantError("Add a show or profile to this schedule.")
+    return item
+
+
 SCHEDULE = vol.All(
     vol.Schema(
         {
             "name": NAME,
-            "minutes": integer(1, 1440),
+            vol.Optional("default"): bool,
+            vol.Optional("properties"): PROPERTIES,
+            vol.Optional("lighting"): EVERYDAY,
+            vol.Optional("minutes", default=15): integer(1, 1440),
             vol.Optional("order", default="random"): vol.In(("random", "ordered")),
-            "shows": vol.All([KEY], vol.Length(min=1, max=128)),
+            vol.Optional("shows", default=list): [KEY],
             vol.Optional("start"): str,
             vol.Optional("end"): str,
             vol.Optional("annual"): bool,
@@ -359,6 +438,7 @@ SCHEDULE = vol.All(
         },
         required=True,
     ),
+    schedule_members,
     check_dates,
 )
 IDENTIFY = vol.Schema(

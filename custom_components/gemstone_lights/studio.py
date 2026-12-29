@@ -160,7 +160,7 @@ async def websocket_workspace(hass, connection, msg):
         try:
             if op in ("save", "delete"):
                 await player.library.change(user, msg, devices, player.session)
-                if msg["section"] in ("schedules", "everyday"):
+                if msg["section"] in ("schedules", "everyday", "attributes"):
                     player.changed()
             elif op == "light_off":
                 player.verify_token(msg["token"])
@@ -175,6 +175,8 @@ async def websocket_workspace(hass, connection, msg):
                         stage=msg["stage"],
                         user=user,
                         profile=msg["profile"],
+                        schedule_id=msg.get("key"),
+                        manual=msg.get("confirm_manual", False),
                         takeover=msg.get("token"),
                     )
                 else:
@@ -186,7 +188,9 @@ async def websocket_workspace(hass, connection, msg):
                     )
                 kind = {"shows": "show", "schedules": "schedule"}[msg["section"]]
                 if op == "play_current" and (
-                    kind != "schedule" or player.selection()["current"] != msg["key"]
+                    kind != "schedule"
+                    or (player.selection()["current"] or player.selection()["default"])
+                    != msg["key"]
                 ):
                     raise HomeAssistantError("Current schedule changed. Refresh first.")
                 await player.play_saved(

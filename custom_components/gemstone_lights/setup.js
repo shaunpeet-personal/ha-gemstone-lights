@@ -496,6 +496,10 @@ export const helpPage = `<h1>Help</h1>
     <p>Open ⋮ on a show or draft and choose Duplicate show or Duplicate draft to make a separate copy. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
     <p>Stationary and Moving use one native zone per selection, up to four per controller. The screen previews the palette. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
   </details>
+  <details class="paper"><summary>Schedules and HA attributes</summary>
+    <p>Choose one Default schedule for dates with no unique match. Leave its dates blank for year-round use. A timed rotation changes shows after a set interval. Profiles and stages keep one profile until stopped. Each schedule has its own stages.</p>
+    <p>In Setup → HA attributes, add a name, a permanent lowercase key and a type. Set a default if needed. In Full show or a schedule, choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults. Direct Play has no schedule values.</p>
+  </details>
   <details class="paper"><summary>Everyday and the Studio switch</summary>
     <p>In Everyday, open Edit stages to name and order the signals shared by all profiles. The first stage starts the lights. New stages copy the last choice in each profile. Removing a stage removes its settings from every profile.</p>
     <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides in Full show to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
