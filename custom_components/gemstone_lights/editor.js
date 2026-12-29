@@ -144,6 +144,25 @@ export const styles = `
   .no-matches {text-align:center;margin:32px 0;color:var(--muted)}
   .no-matches button {margin:auto}
   .show-browser {container-type:inline-size}
+  .power,.stage-play {min-width:44px;padding:8px;border:1px solid var(--line)}
+  .power[aria-pressed=true] {background:#087166}
+  .everyday-row {display:grid;grid-template-columns:minmax(0,1fr) 82px 44px;gap:8px;align-items:center;margin:10px 0}
+  .everyday-row .percentage,.stage-play {margin-top:24px}
+  .stage-choice {position:relative;display:block;margin-top:5px}
+  .stage-choice select {position:absolute;inset:0;margin:0;height:100%;opacity:0;cursor:pointer}
+  .stage-choice .run-label {font-weight:500;justify-content:start;text-align:left;padding:7px 26px 7px 9px}
+  .stage-choice .glyph {position:absolute;top:50%;right:5px;transform:translateY(-50%);pointer-events:none}
+  .stage-choice select:focus-visible + .run-label {outline:2px solid var(--primary-color,#00697b)}
+  .everyday-row label {margin:0}
+  .everyday-row select,.everyday-tools select {text-overflow:ellipsis;min-width:0}
+  .everyday-row input {padding-right:22px}
+  .everyday-tools {display:flex;align-items:end;gap:8px}
+  .everyday-tools label {flex:1;margin-bottom:0}
+  .stage-play[aria-pressed=true] {background:#087166;color:white}
+  @media(max-width:380px) {
+    .everyday-row {grid-template-columns:minmax(0,1fr) 72px 44px;gap:4px}
+    .everyday-row input {padding-left:4px}
+  }
   @container (max-width:580px) {
     .show-row {gap:0;padding:0}
     .show-open {padding:10px;gap:10px;flex-wrap:wrap;row-gap:2px}
@@ -223,8 +242,9 @@ function effectIssue(device) {
 const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
 const idleWarning = () => `<button type="button" class="idle-warning" data-action="extend" hidden
   title="Preview ending soon. Extend for 15 minutes." aria-label="Extend">${icon("warning")}Extend</button>`;
-const tabs = ["Shows", "Schedules", "Setup", "Help"];
-const tabIcons = { Schedules: "calendar", Setup: "settings", Help: "help" };
+const tabs = ["Shows", "Everyday", "Schedules", "Setup", "Help"];
+const tabIcons = { Everyday: "everyday", Schedules: "calendar", Setup: "settings", Help: "help" };
+const stages = { dusk: "Dusk", twilight: "Twilight", late: "Late evening", overnight: "Overnight" };
 // Categories are for browsing only. Saved groups retain the original native effect ID.
 const stationary = new Set([
   "accent", "eyeball", "fade", "flicker", "glitch", "glitter", "isofade",
@@ -298,7 +318,7 @@ function showRow(section, key, show, schedules) {
       <div class="show-options" id="${menu}" popover="auto" role="group" aria-label="Actions for ${name}">
         ${button(shared ? "Duplicate show" : "Duplicate draft", "duplicateShow", section + "/" + key)}
         ${button("Delete", "delete", section + "/" + key, "remove")}
-        ${shared ? `<span class="id-label">Automation ID<code class="number">${escape(key)}</code></span>` : ""}
+        ${shared && show.allow_direct !== false ? `<span class="id-label">Automation ID<code class="number">${escape(key)}</code></span>` : ""}
       </div>
     </li>`,
   };
@@ -353,6 +373,7 @@ const blankShow = () => ({
   brightness: 180,
   allow_brightness: false,
   allow_speed: false,
+  allow_direct: false,
   groups: [],
 });
 
@@ -551,14 +572,28 @@ export class StudioEditor {
       return;
     }
     const current = this.main.querySelector('[data-action="playCurrent"]');
-    if (current) current.disabled = !!session;
+    const blocked = session && (session.restoring || !["show", "schedule"].includes(session.kind));
+    if (current) current.disabled = !!blocked || (session?.kind === "schedule" && session.key === current.dataset.arg);
+    const power = this.main.querySelector(".power");
+    if (power) {
+      power.disabled = !!blocked || (!session && !this.data.selection?.current && !this.data.everyday?.profiles.length);
+      const on = !!session && !blocked;
+      power.setAttribute("aria-pressed", String(on));
+      power.title = on ? "Turn off lighting" : "Turn on lighting";
+      power.setAttribute("aria-label", power.title);
+    }
+    for (const control of this.main.querySelectorAll(".stage-play")) {
+      control.disabled = !!blocked || this.dirty;
+      control.setAttribute("aria-pressed", String(session?.everyday?.index === this.selected &&
+        session?.everyday?.stage === control.dataset.arg));
+    }
     for (const control of this.main.querySelectorAll("[data-play]")) {
       const active = session && control.dataset.play === `${session.kind}s/${session.key}`;
       control.closest(".tile, .show-row").toggleAttribute("data-playing", !!active);
       control.textContent = active ? (session.restoring ? "Retry" : "Stop") : "Play";
       control.dataset.action = active ? "stop" : "play";
       control.dataset.arg = control.dataset.play;
-      control.disabled = !!session && !active;
+      control.disabled = !!blocked && !active;
     }
     if (!session) {
       this.banner.replaceChildren();
@@ -567,20 +602,21 @@ export class StudioEditor {
     const label = {
       identify: "Identifying",
       preview: "Live preview",
-      show: `Playing · ${session.name}`,
+      show: session.everyday ? `${session.everyday.name} · ${stages[session.everyday.stage]}` : `Playing · ${session.name}`,
       schedule: `${session.name} · ${session.show_name}`,
     }[session.kind];
     const preview = session.kind === "preview";
     const extend = preview ? idleWarning() : session.kind === "identify" ? button("Extend", "extend") : "";
     this.banner.innerHTML = session.restoring
       ? `Restoration pending. ${button("Retry", "stop")}`
-      : `<strong>${escape(label)}</strong> ${session.due && !preview ? '<span role="timer"></span>' : ""}
+      : `<strong>${session.manual && !blocked ? "Manual · " : ""}${escape(label)}</strong> ${session.due && !preview ? '<span role="timer"></span>' : ""}
       ${session.mine ? extend : ""}${button("Stop", "stop")}`;
     this.countdown();
   }
 
   markEdited() {
     this.dirty = true;
+    if (this.page === "Everyday") this.updateBanner();
     if (this.page === "Editor") this.edited = Date.now();
   }
 
@@ -591,7 +627,7 @@ export class StudioEditor {
           type === "checkbox"
             ? input.checked
             : ["number", "range"].includes(type)
-              ? input.valueAsNumber
+              ? options.optional && input.value === "" ? "" : input.valueAsNumber
               : input.value;
         if (typeof v === "number" && !(options.decimal ? Number.isFinite(v) : Number.isInteger(v)))
           throw Error("Check this number.");
@@ -697,7 +733,7 @@ export class StudioEditor {
         <strong>${escape(item.name)}</strong></div>
         ${button("Play current", "playCurrent", current, "primary")}</div></div>`;
     if (candidates?.length > 1)
-      return `<div class="paper season">${hint("Multiple schedules match today. Choose which one to play.")}
+      return `<div class="paper season">${hint(this.data.everyday?.profiles.length ? "Overlapping schedules · Everyday will play." : "Multiple schedules match today. Choose which one to play.")}
         ${button("Choose schedule", "nav", "Schedules")}</div>`;
     return "";
   }
@@ -712,6 +748,7 @@ export class StudioEditor {
   }
 
   library() {
+    if (this.page === "Everyday") return this.everyday();
     if (this.page === "Schedules") {
       const cards = Object.entries(this.data.schedules).map(([key, item]) => `<div class="tile">
         <h3>${escape(item.name)}</h3>${this.scheduleSummary(key, item)}
@@ -739,7 +776,8 @@ export class StudioEditor {
     const any = Object.keys(this.data.shows).length || Object.keys(this.data.drafts).length;
     const choices = [["", "All shows"], ...schedules.map(([id, s]) => [id, s.name]), ["none", "Unscheduled"]];
     return `<div class="show-browser"><div class="inline"><div class="show-title">
-      <h1>Shows</h1><output aria-live="polite"></output></div>${button("New show", "shows", "", "primary")}</div>
+      <h1>Shows</h1><output aria-live="polite"></output></div><div class="show-title">
+      <button class="power" data-action="power">${icon("power")}</button>${button("New show", "shows", "", "primary")}</div></div>
       ${this.currentPreset()}
       ${any ? `<div class="show-filters">
         <label>${icon("search")}<input type="search" id="show-search" placeholder="Search shows"
@@ -772,6 +810,69 @@ export class StudioEditor {
     }
     reset.hidden = count > 0;
     this.main.querySelector(".show-title output").textContent = String(count);
+  }
+
+  everyday() {
+    if (!this.dirty || !this.item) {
+      this.item = structuredClone(this.data.everyday ?? { mode: "fixed", selected: 0, profiles: [] });
+      this.selected = Math.min(this.selected, Math.max(0, this.item.profiles.length - 1));
+    }
+    const settings = this.item;
+    const profiles = settings.profiles;
+    const choices = profiles.map((p, i) => [String(i), p.name]);
+    const shows = Object.entries(this.data.shows).map(([id, show]) => [id, show.name])
+      .sort((a, b) => byName.compare(a[1], b[1]));
+    const profile = profiles[this.selected];
+    const start = settings.mode === "fixed" ? String(settings.selected) : settings.mode;
+    const on = this.field("On activation", start, (v) => {
+      if (["random", "ordered"].includes(v)) settings.mode = v;
+      else { settings.mode = "fixed"; settings.selected = Number(v); }
+    }, "select", {items: [["random", "Random profile"], ["ordered", "Next in order"], ...choices]});
+    const picker = this.field("Edit profile", this.selected, (v) => {
+      this.selected = Number(v);
+      this.render();
+    }, "select", {items: choices, view: true});
+    const rows = profile && Object.entries(stages).map(([stage, label]) => {
+      const step = profile.stages[stage];
+      const show = this.data.shows[step.show];
+      const choose = (v) => {
+        const paired = stage === "dusk" && Object.values(profile.stages).every(s => s.show === step.show);
+        for (const s of paired ? Object.values(profile.stages) : [step]) {
+          s.show = v;
+          if (!this.data.shows[v].allow_brightness) delete s.brightness_pct;
+        }
+        this.markEdited();
+        this.render();
+      };
+      const field = this.bindings.push(input => choose(input.value)) - 1;
+      const prefix = profile.name + " · ";
+      const title = show?.name.startsWith(prefix) ? show.name.slice(prefix.length) : show?.name;
+      const choice = `<label>${label}<span class="stage-choice">
+        <select data-field="${field}" aria-label="${label}">
+        ${shows.map(([id, name]) => `<option value="${escape(id)}"${id === step.show ? " selected" : ""}>${escape(name)}</option>`).join("")}
+        </select><span class="run-label" aria-hidden="true">${escape(title || show?.name || "Select show")}</span>${icon("chevron")}
+        </span></label>`;
+      const pct = asPercent(show?.brightness ?? 0);
+      const level = show?.allow_brightness
+        ? this.field(label + " brightness", step.brightness_pct ?? "", (v) => {
+          if (v === "") delete step.brightness_pct;
+          else step.brightness_pct = v;
+        }, "number", {min: 1, max: 100, optional: true, placeholder: String(pct), compact: true})
+        : `<label><input disabled aria-label="${label} brightness" value="${pct}"></label>`;
+      return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>
+        <button class="stage-play" data-action="playStage" data-arg="${stage}" aria-label="Play ${label}" title="Play ${label}">${icon("play")}</button></div>`;
+    });
+    return `<div class="inline"><h1>Everyday</h1>${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
+      ${profile ? `<div class="paper"><div class="profile-choice">${on}<div class="everyday-tools">${picker}
+        ${button("Remove", "removeProfile", "", "remove")}</div></div>
+        ${this.field("Profile name", profile.name, (v) => {
+          profile.name = v;
+          for (const select of this.main.querySelectorAll(".profile-choice select"))
+            for (const option of select.options)
+              if (option.value === String(this.selected)) option.textContent = v;
+        })}
+        ${rows.join("")}</div>` : hint(shows.length ? "Add a profile to choose lighting for each stage." : "Share a show to get started.")}
+      ${this.dirty || profile ? actions(button("Save", "saveEveryday", "", "primary"), button("Reset", "resetEveryday")) : ""}`;
   }
 
   rotation() {
@@ -2048,6 +2149,7 @@ export class StudioEditor {
       <div class="form">${this.bind(show, "name", "Show name")}
         ${this.brightness("Master brightness", show.brightness, (level) => { show.brightness = level; })}</div>
       ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
+      ${this.field("Allow direct HA activation", show.allow_direct !== false, (v) => { show.allow_direct = v; }, "checkbox")}
       ${show.groups.some((g) => g.animation) ? this.bind(show, "allow_speed", "Allow HA speed override", "checkbox") : ""}
       </div>
       <div class="groups-heading"><h2>Groups</h2>${button("+ Group", "addGroup", "", "primary")}</div>
@@ -2144,7 +2246,7 @@ export class StudioEditor {
     const group = this.item?.groups?.[this.selected];
     const target = group && this.target(group);
     const run = this.layout?.runs[this.selected];
-    const other = ["unmapped", "stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera"];
+    const other = ["unmapped", "stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera", "removeProfile", "resetEveryday", "power"];
     if (!other.includes(action)) {
       const invalid = this.main.querySelector(":invalid");
       if (invalid) {
@@ -2173,9 +2275,42 @@ export class StudioEditor {
           else this.camera.zoom = Math.min(4, Math.max(.5, this.camera.zoom * (arg === "in" ? 1.25 : .8)));
           this.paintDock();
           return;
+        case "power":
+          await this.command(session ? {op:"light_off", token:session.token} : {op:"light_on", revision:this.data.revision});
+          return;
+        case "addProfile": {
+          const show = Object.keys(this.data.shows)[0];
+          const profiles = this.item.profiles;
+          if (profiles.length >= 64) throw Error("Up to 64 everyday profiles.");
+          this.selected = profiles.length;
+          let number = profiles.length + 1;
+          while (profiles.some(p => p.name === "Profile " + number)) number++;
+          profiles.push({ name: "Profile " + number,
+            stages: Object.fromEntries(Object.keys(stages).map(k => [k, {show}])) });
+          this.markEdited();
+          break;
+        }
+        case "removeProfile":
+          if (!window.confirm("Remove this profile? The shows will stay in the library.")) return;
+          this.item.profiles.splice(this.selected, 1);
+          if (this.item.selected >= this.selected) this.item.selected = Math.max(0, this.item.selected - 1);
+          this.selected = Math.max(0, this.selected - 1);
+          this.markEdited();
+          break;
+        case "resetEveryday":
+          this.dirty = false;
+          break;
+        case "saveEveryday":
+          await this.command({op:"save", section:"everyday", value:this.item, revision:this.data.revision});
+          this.dirty = false;
+          this.message("Everyday saved.");
+          break;
+        case "playStage":
+          if (this.dirty) throw Error("Save the profile first.");
+          await this.command({op:"play_everyday",profile:this.selected,stage:arg,revision:this.data.revision,...(session ? {token:session.token} : {})});
+          return;
         case "playCurrent":
         case "play": {
-          if (session) throw Error("Stop the current session first.");
           const current = action === "playCurrent";
           const [section, key] = current ? ["schedules", arg] : arg.split("/");
           const manual = !current && section === "schedules" && this.data.selection &&
@@ -2183,6 +2318,7 @@ export class StudioEditor {
           if (manual && !window.confirm("This preset is outside its dates or manual only. Play it now?")) return;
           await this.command({
             op: current ? "play_current" : "play", section, key, revision: this.data.revision,
+            ...(session ? {token:session.token} : {}),
             ...(manual ? { confirm_manual: true } : {}),
           });
           return;
@@ -2190,7 +2326,7 @@ export class StudioEditor {
         case "sync": {
           const latest = await this.request({ op: "status" });
           if (session !== this.data?.session || this.busy) return;
-          if (["Shows", "Schedules"].includes(this.page) &&
+          if (["Shows", "Schedules", "Everyday"].includes(this.page) &&
               (latest.revision !== this.data.revision || !same(latest.selection, this.data.selection))) {
             this.accept(await this.request({ op: "load" }));
             return;

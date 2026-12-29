@@ -454,9 +454,9 @@ export const setupStyles = `
     .setup-tools button span {display:none}
     .setup-tabs button {padding:6px 4px}
   }
+  @media(max-width:610px) { nav button .nav-title {display:none} }
   @media(max-width:510px) {
     nav button {flex:none}
-    nav button .nav-title {display:none}
     .range-summary {font-size:.85rem}
   }
   @media(max-height:490px) { .setup-top {position:relative;top:auto} }
@@ -495,6 +495,11 @@ export const helpPage = `<h1>Help</h1>
     <p>Tap the star to save a colour to your private favourites. Tap a swatch to reuse it. Tap a filled star to remove it. White controls the dedicated white channel (0–255). On-screen colours are approximate.</p>
     <p>Open ⋮ on a show or draft and choose Duplicate show or Duplicate draft to make a separate copy. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
     <p>Stationary and Moving use one native zone per selection, up to four per controller. The screen previews the palette. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
+  </details>
+  <details class="paper"><summary>Everyday and the Studio switch</summary>
+    <p>Add a profile and choose a show for Dusk. It fills the other stages until you choose different shows. Leave a percentage blank for the saved brightness. Enable brightness overrides in Full show to edit levels.</p>
+    <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant sends Dusk, Twilight, Late evening or Overnight with Set lighting stage. Studio keeps the selected profile until switched off.</p>
+    <p>Power starts the matching schedule. With no match or a tie it uses Everyday. Tap Play on a show, schedule or stage to take manual control. Stage changes leave your choice alone. Stop restores the original lights. Power off turns off lights Studio still controls, including a manual show.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>
     <p>Choose shows, one duration and a random or fixed order. Dates determine which preset is current. Use Play and Stop yourself or set daily triggers in Home Assistant. Dates alone never start the lights.</p>
