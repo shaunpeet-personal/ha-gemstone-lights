@@ -991,7 +991,9 @@ async def test_shuffle_uses_one_interval_and_no_repeat_at_boundary(
     assert saved["schedules"][SCHEDULE]["order"] == "random"
     assert saved["selection"]["current"] == SCHEDULE and not vendor.writes
     # When the current preset plays two full cycles.
-    await workspace("play_current", section="schedules", key=SCHEDULE, revision=4)
+    started = await workspace(
+        "play_current", section="schedules", key=SCHEDULE, revision=4
+    )
     await elapse(hass, freezer, 119)
     assert len(vendor.writes) == 1
     await elapse(hass, freezer, 2)
@@ -1002,7 +1004,9 @@ async def test_shuffle_uses_one_interval_and_no_repeat_at_boundary(
     assert sorted(names[:3]) == sorted(names[3:]) == ["Show 0", "Show 1", "Show 2"]
     assert names[2] != names[3]
     freezer.tick(timedelta(seconds=3))
-    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    with pytest.raises(HomeAssistantError, match="does not own"):
+        await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    await workspace("stop", token=started["session"]["token"])
 
 
 async def test_current_preset_resolves_dates_without_starting(
@@ -1160,13 +1164,203 @@ async def test_date_rollover_never_replaces_or_stops_a_session(
     # When the date changes before the rotation interval elapses.
     await elapse(hass, freezer, 60)
     info = await studio_info(hass)
-    # Then today's selection is empty and only Stop by the original ID restores it.
+    # Then Stop resolves the session that started, even with no match today.
     assert info["current_schedule_id"] is None
     assert info["playback"]["schedule_id"] == SCHEDULE and len(vendor.writes) == 1
-    with pytest.raises(HomeAssistantError, match="No schedule"):
-        await action(hass, "stop_current_schedule")
-    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    await action(hass, "stop_current_schedule")
     assert len(vendor.writes) == 2 and vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
+def everyday_profile(show, name="Outline"):
+    return {
+        "name": name,
+        "stages": {
+            stage: {"show": show, "brightness_pct": level}
+            for stage, level in zip(
+                ("dusk", "twilight", "late", "overnight"), (60, 35, 12, 4), strict=True
+            )
+        },
+    }
+
+
+async def everyday_settings(workspace, mode="fixed"):
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    other = {**design(key, 65280, bulbs=[2]), "name": "Other", "allow_direct": False}
+    await workspace("save", section="shows", key=SECOND, value=other, revision=1)
+    first = everyday_profile(SHOW)
+    first["stages"]["overnight"] = {"show": SECOND}
+    settings = {
+        "mode": mode,
+        "selected": 0,
+        "profiles": [first, everyday_profile(SECOND, "Other")],
+    }
+    await workspace("save", section="everyday", revision=2, value=settings)
+    return settings
+
+
+async def studio_switch(hass, on):
+    entity = er.async_get(hass).async_get_entity_id("switch", DOMAIN, "roofline_studio")
+    assert entity
+    await hass.services.async_call(
+        "switch", "turn_on" if on else "turn_off", {"entity_id": entity}, blocking=True
+    )
+    await hass.async_block_till_done()
+    return hass.states.get(entity)
+
+
+async def test_everyday_switch_stages_and_manual_override(
+    workspace, hass, vendor, freezer
+):
+    # Given a new switch with two profiles, no stage event can start idle lighting.
+    await everyday_settings(workspace)
+    await action(hass, "set_stage", stage="late")
+    assert not vendor.writes
+    # When the switch starts a profile, repeated On and a duplicate stage are idempotent.
+    initial = await studio_switch(hass, True)
+    assert initial.state == "on" and initial.attributes["profile"] == "Outline"
+    assert vendor.states["hub"]["architectural"]["brightness"] == 153
+    await studio_switch(hass, True)
+    await action(hass, "set_stage", stage="dusk")
+    assert len(vendor.writes) == 1
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="twilight")
+    assert vendor.states["hub"]["architectural"]["brightness"] == 89
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="overnight")
+    assert vendor.states["hub"]["architectural"]["brightness"] == 180
+    assert vendor.states["hub"]["architectural"]["staticColors"][0]["lights"] == [1]
+    # Then a panel takeover invalidates the old token and blocks automatic stages until Off.
+    session = (await workspace("status"))["session"]
+    freezer.tick(timedelta(seconds=4))
+    manual = await workspace(
+        "play", section="shows", key=SHOW, revision=3, token=session["token"]
+    )
+    assert manual["session"]["manual"] and not manual["session"]["everyday"]
+    await workspace("stop", token=session["token"], error="studio_error")
+    await action(hass, "set_stage", stage="late")
+    await studio_switch(hass, True)
+    assert len(vendor.writes) == 4
+    assert vendor.states["hub"]["architectural"]["brightness"] == 180
+    freezer.tick(timedelta(seconds=4))
+    assert (await studio_switch(hass, False)).state == "off"
+    assert vendor.states["hub"]["onState"] is False
+    await action(hass, "set_stage", stage="dusk")
+    assert len(vendor.writes) == 5
+
+
+async def test_everyday_fallback_and_direct_permissions(
+    workspace, hass, vendor, freezer
+):
+    # Given a shared show reserved for Studio and a uniquely eligible schedule.
+    await everyday_settings(workspace, "ordered")
+    with pytest.raises(HomeAssistantError, match="Direct"):
+        await action(hass, "start_show", show_id=SECOND)
+    preset = {"name": "Cycle", "minutes": 3, "shows": [SECOND]}
+    await workspace("save", section="schedules", key=SCHEDULE, value=preset, revision=3)
+    # When a season is unique it ignores everyday stage changes.
+    assert (await studio_switch(hass, True)).attributes["schedule_id"] == SCHEDULE
+    await action(hass, "set_stage", stage="twilight")
+    assert len(vendor.writes) == 1
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+    await workspace("save", section="schedules", key=SECOND, value=preset, revision=4)
+    freezer.tick(timedelta(seconds=4))
+    # Then a tie uses Everyday and reports the conflict. A new start advances once.
+    first = await studio_switch(hass, True)
+    assert (
+        first.attributes["schedule_conflict"]
+        and first.attributes["profile"] == "Outline"
+    )
+    assert "Multiple schedules" in (await workspace())["notice"]
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "stop_current_schedule")
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "start_everyday", stage="late")
+    assert (await studio_info(hass))["playback"]["profile"] == "Other"
+    assert vendor.states["hub"]["architectural"]["brightness"] == 31
+    vendor.states["hub"] = {"onState": True, "color": 77}
+    await studio_switch(hass, False)
+    assert vendor.states["hub"] == {"onState": True, "color": 77}
+
+
+async def test_everyday_validation_and_stage_audition(workspace, hass, vendor, freezer):
+    # Given random selection, all four stages are required and references stay protected.
+    settings = await everyday_settings(workspace, "random")
+    await workspace(
+        "delete", section="shows", key=SECOND, revision=3, error="studio_error"
+    )
+    del settings["profiles"][0]["stages"]["late"]
+    await workspace(
+        "save", section="everyday", value=settings, revision=3, error="invalid_format"
+    )
+    assert not vendor.writes
+    # When an operator plays a stage, HA does not take ownership or choose a new profile.
+    result = await workspace("play_everyday", profile=0, stage="late", revision=3)
+    await action(hass, "start_current_schedule")
+    await action(hass, "set_stage", stage="overnight")
+    assert result["session"]["manual"] and len(vendor.writes) == 1
+    assert vendor.states["hub"]["architectural"]["brightness"] == 31
+    freezer.tick(timedelta(seconds=4))
+    await workspace("stop", token=result["session"]["token"])
+    # Then Stop restores the previous colours. Random choice stays fixed across stages.
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+    freezer.tick(timedelta(seconds=4))
+    auto = await workspace("light_on", revision=3)
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="late")
+    assert (await workspace())["session"]["everyday"]["index"] == auto["session"][
+        "everyday"
+    ]["index"]
+    freezer.tick(timedelta(seconds=4))
+    await workspace("light_off", token=auto["session"]["token"])
+    assert vendor.states["hub"]["onState"] is False
+
+
+async def test_manual_takeover_cancels_rotation_and_protects_preview(
+    workspace, hass, vendor, freezer
+):
+    # Given a rotating preset selected by the switch.
+    await everyday_settings(workspace)
+    await workspace(
+        "save",
+        section="schedules",
+        revision=3,
+        key=SCHEDULE,
+        value={
+            "name": "Mix",
+            "minutes": 1,
+            "shows": [SHOW, SECOND],
+            "order": "ordered",
+        },
+    )
+    await studio_switch(hass, True)
+    session = (await workspace("status"))["session"]
+    # When a human selects a different show, the old rotation and stale actions yield.
+    freezer.tick(timedelta(seconds=4))
+    manual = await workspace(
+        "play", section="shows", key=SECOND, revision=4, token=session["token"]
+    )
+    await elapse(hass, freezer, 65)
+    await action(hass, "set_stage", stage="late")
+    with pytest.raises(HomeAssistantError, match="does not own"):
+        await action(hass, "stop_current_schedule")
+    assert (
+        len(vendor.writes) == 2
+        and vendor.states["hub"]["architectural"]["name"] == "Other"
+    )
+    await workspace("stop", token=manual["session"]["token"])
+    # Then manual Stop restores the original, and explicit Off never takes over a preview.
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+    freezer.tick(timedelta(seconds=4))
+    preview = await workspace("preview", value=manual["shows"][SHOW])
+    with pytest.raises(HomeAssistantError, match="busy"):
+        await studio_switch(hass, False)
+    assert (await workspace("status"))["session"]["token"] == preview["session"][
+        "token"
+    ]
+    freezer.tick(timedelta(seconds=4))
+    await workspace("stop", token=preview["session"]["token"])
 
 
 async def test_schedule_eligibility_and_stop(workspace, vendor, hass, freezer):
