@@ -1,6 +1,43 @@
 get_studio:
   name: Get Studio library and playback
   description: Return shared shows, schedule presets, current matches and playback status without controlling the lights.
+start_override:
+  name: Start temporary show
+  description: Temporarily replace owned lighting. Repeat the same request to extend the expiry.
+  fields:
+    show_id: &temporary_id
+      name: Temporary show ID
+      required: true
+      selector:
+        text:
+    seconds:
+      name: Maximum duration
+      default: 300
+      selector:
+        number:
+          min: 5
+          max: 3600
+          unit_of_measurement: s
+          mode: box
+    required_attribute:
+      name: Required attribute key
+      description: Require this boolean on the underlying show. Manual playback requires an explicit true value.
+      selector:
+        text:
+    allow_idle:
+      name: Allow starting from off
+      selector:
+        boolean:
+    preserve_unselected:
+      name: Preserve unselected static bulbs
+      description: Both shows must be static and cover the same controllers.
+      selector:
+        boolean:
+end_override:
+  name: End temporary show
+  description: Resume the underlying lighting if this temporary show still owns playback.
+  fields:
+    show_id: *temporary_id
 set_stage:
   name: Set lighting stage
   description: Signal a stage on an active profile. Manual choices, timed rotations and idle lights ignore this action.

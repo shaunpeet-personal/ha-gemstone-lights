@@ -391,7 +391,9 @@ def schedule_selection(schedules, today):
     matches = [key for key, item in schedules.items() if eligible(item, today)]
     default = next((k for k in matches if schedules[k].get("default")), None)
     other = [k for k in matches if k != default]
-    candidates = [key for key in other if schedules[key].get("start")] or other
+    candidates = [key for key in other if schedules[key].get("start")]
+    if not candidates and default is None:
+        candidates = other
     return {
         "default": default,
         "eligible": matches,

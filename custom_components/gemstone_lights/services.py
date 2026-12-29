@@ -12,7 +12,7 @@ from homeassistant.helpers import service
 from .catalog import checked_content
 from .const import DOMAIN
 from .studio_library import descriptions, targets
-from .studio_model import KEY, LEVEL, integer
+from .studio_model import FIELD_KEY, KEY, LEVEL, integer
 from .studio_player import DEFAULT_STAGE, PLAYER
 
 _KIND = vol.In(["pattern", "design", "zone"])
@@ -38,6 +38,37 @@ def register_services(hass):
 
     service.async_register_admin_service(
         hass, DOMAIN, "get_studio", get_studio, vol.Schema({}), SupportsResponse.ONLY
+    )
+
+    async def temporary_show(call):
+        player = hass.data[PLAYER]
+        async with player.lock:
+            if call.service == "start_override":
+                await player.start_override(targets(hass), **call.data)
+            else:
+                await player.end_override(targets(hass), call.data["show_id"])
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        "start_override",
+        temporary_show,
+        vol.Schema(
+            {
+                vol.Required("show_id"): KEY,
+                vol.Optional("seconds", default=300): integer(5, 3600),
+                vol.Optional("allow_idle"): bool,
+                vol.Optional("required_attribute"): FIELD_KEY,
+                vol.Optional("preserve_unselected"): bool,
+            }
+        ),
+    )
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        "end_override",
+        temporary_show,
+        vol.Schema({vol.Required("show_id"): KEY}),
     )
 
     async def run_studio(call):

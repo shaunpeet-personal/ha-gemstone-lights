@@ -604,7 +604,7 @@ export class StudioEditor {
     }
     for (const control of this.main.querySelectorAll("[data-play]")) {
       const active = session && (control.dataset.play === `${session.kind}s/${session.key}` ||
-        (session.schedule_id && control.dataset.play === "schedules/" + session.schedule_id));
+        (!!session.schedule_id && control.dataset.play === "schedules/" + session.schedule_id));
       control.closest(".tile, .show-row").toggleAttribute("data-playing", !!active);
       control.textContent = active ? (session.restoring ? "Retry" : "Stop") : "Play";
       control.dataset.action = active ? "stop" : "play";
@@ -616,7 +616,7 @@ export class StudioEditor {
       return;
     }
     const stage = session.everyday && (this.data.schedules[session.schedule_id]?.lighting ?? this.data.everyday).stages.find(s => s.id === session.everyday.stage);
-    const label = {
+    const label = session.override ? `Temporary · ${session.override}` : {
       identify: "Identifying",
       preview: "Live preview",
       show: session.everyday ? `${session.everyday.name} · ${stage?.name ?? session.everyday.stage}` : `Playing · ${session.name}`,
@@ -697,10 +697,11 @@ export class StudioEditor {
 
   renderTabs() {
     const where = this.helpOpen ? "Help" : this.currentTab;
-    this.root.querySelector("nav").innerHTML = tabs.map((tab) =>
-      `<button data-action="nav" data-arg="${tab}" aria-label="${tab}" title="${tab}" ${where === tab ? 'aria-current="page"' : ""}>
-        ${tab === "Shows" ? tab : icon(tabIcons[tab]) + (tab === "Help" ? "" : `<span class="nav-title">${tab}</span>`)}</button>`
-    ).join("");
+    this.root.querySelector("nav").innerHTML = tabs.map(tab => {
+      const label = tab === "Everyday" && Object.values(this.data?.schedules ?? {}).some(s=>s.default) ? "Default" : tab;
+      return `<button data-action="nav" data-arg="${tab}" aria-label="${label}" title="${label}" ${where === tab ? 'aria-current="page"' : ""}>
+        ${tab === "Shows" ? tab : icon(tabIcons[tab]) + (tab === "Help" ? "" : `<span class="nav-title">${label}</span>`)}</button>`;
+    }).join("");
   }
 
   toggleHelp() {
@@ -2553,7 +2554,7 @@ export class StudioEditor {
           if (!this.leave()) return;
           if (arg==="Everyday") {
             const fallback=Object.entries(this.data.schedules).find(([,s])=>s.default);
-            if(fallback && !fallback[1].lighting) {
+            if(fallback) {
               this.go("Rotation");
               this.saved.schedules=fallback[0];
               this.item=structuredClone(fallback[1]);

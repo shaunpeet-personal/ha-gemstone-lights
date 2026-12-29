@@ -501,10 +501,11 @@ export const helpPage = `<h1>Help</h1>
     <p>In Setup → HA attributes, add a name, a permanent lowercase key and a type. Set a default if needed. In Full show or a schedule, choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults. Direct Play has no schedule values.</p>
   </details>
   <details class="paper"><summary>Everyday and the Studio switch</summary>
-    <p>In Everyday, open Edit stages to name and order the signals shared by all profiles. The first stage starts the lights. New stages copy the last choice in each profile. Removing a stage removes its settings from every profile.</p>
+    <p>Open Default or choose a schedule with Profiles and stages. Use Edit profiles and stages to name and order the signals shared by that schedule’s profiles. The first stage starts the lights. Adding a stage copies the last choice in each profile.</p>
     <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides in Full show to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
     <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant controls timing with Set lighting stage. Send the stage name or its HA ID. The ID stays the same if you rename a stage. Unknown values leave the lights alone.</p>
-    <p>Power starts the matching schedule. With no match or a tie it uses Everyday. Tap Play on a show, schedule or stage to take manual control. Stage changes leave your choice alone. Stop restores the original lights. Power off turns off lights Studio still controls, including a manual show.</p>
+    <p>Power starts the matching schedule. With no match or a tie it uses the eligible default. Tap Play on a show, schedule or stage to take manual control. Stop restores the original lights. Power off turns off lights Studio still controls.</p>
+    <p>For a temporary override, enable direct HA activation on a shared show and copy its ID. Start temporary show expires automatically. End temporary show resumes the previous lighting sooner. A new manual choice cancels the return.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>
     <p>Choose shows, one duration and a random or fixed order. Dates determine which preset is current. Use Play and Stop yourself or set daily triggers in Home Assistant. Dates alone never start the lights.</p>

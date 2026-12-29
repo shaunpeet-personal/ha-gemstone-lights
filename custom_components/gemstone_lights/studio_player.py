@@ -16,7 +16,7 @@ from homeassistant.util.hass_dict import HassKey
 from .const import DOMAIN
 from .coordinator import StudioPartialStart
 from .local_api import GemstoneLocalApi, GemstoneLocalError
-from .state import matches_playback
+from .state import matches_playback, scale_color
 from .storage import GemstoneStore
 from .studio_library import StudioLibrary, default_profiles, descriptions, plan, targets
 from .studio_model import (
@@ -84,6 +84,34 @@ def next_member(schedule, previous):
     return remaining.pop(), remaining
 
 
+def overlay_static(base, commands):
+    """Keep unselected static bulbs at their effective RGBW levels."""
+    if base.keys() != commands.keys():
+        raise HomeAssistantError("Use the same controllers for temporary lighting.")
+    result = deepcopy(commands)
+    for key, out in result.items():
+        old = base[key]["architectural"]
+        new = out["architectural"]
+        if old.get("zonePatterns") or new.get("zonePatterns"):
+            raise HomeAssistantError(
+                "Preserving unselected bulbs requires two static shows."
+            )
+        colors = {}
+        for frame in (old, new):
+            for group in frame["staticColors"]:
+                color = scale_color(group["color"], frame["brightness"])
+                for bulb in group["lights"]:
+                    colors[bulb] = color
+        groups = {}
+        for bulb, color in colors.items():
+            groups.setdefault(color, []).append(bulb)
+        new["brightness"] = 255
+        new["staticColors"] = [
+            {"lights": lights, "color": color} for color, lights in groups.items()
+        ]
+    return result
+
+
 class StudioPlayer:
     """Serialize library changes, HA actions, manual controls and expiration."""
 
@@ -136,6 +164,7 @@ class StudioPlayer:
             "manual": session["user"] is not None,
             "everyday": session.get("everyday"),
             "schedule_id": session.get("source"),
+            "override": (session.get("temporary") or {}).get("name"),
             "key": session.get("key"),
             "name": session.get("name"),
             "show_name": session.get("show_name"),
@@ -214,6 +243,16 @@ class StudioPlayer:
                 self.arm()
                 return
             resolved = targets(self.hass)
+            if session.get("temporary"):
+                try:
+                    await self.end_override(resolved)
+                except HomeAssistantError:
+                    if self.session and not self.session["restoring"]:
+                        self.notice = (
+                            "Temporary lighting expired. Retrying restoration."
+                        )
+                        self.cancel = async_call_later(self.hass, 30, self.timer)
+                return
             if session["kind"] != "schedule":
                 await self.restore(resolved)
                 return
@@ -269,6 +308,7 @@ class StudioPlayer:
             return {"state": "idle"}
         schedule = session["kind"] == "schedule"
         source = session.get("source")
+        temporary = session.get("temporary") or {}
         preset = self.library.data["schedules"].get(source, {})
         return {
             "state": "restoring" if session["restoring"] else session["kind"],
@@ -280,6 +320,9 @@ class StudioPlayer:
             "schedule_id": source,
             "schedule_name": preset.get("name"),
             "default": bool(preset.get("default")),
+            "override_id": temporary.get("show_id"),
+            "override_name": temporary.get("name"),
+            "override_from_idle": temporary.get("idle", False),
             "properties": effective_properties(
                 self.library.data, source, session.get("show_id")
             )
@@ -512,10 +555,28 @@ class StudioPlayer:
         frame = plan(
             self.library.data, "show", step["show"], descriptions(resolved), **levels
         )[0]
+        temporary = None
+        if continuing and self.session.get("temporary"):
+            previous = self.session["temporary"]
+            guard = previous.get("required_attribute")
+            if (
+                not guard
+                or effective_properties(self.library.data, source, step["show"]).get(
+                    guard
+                )
+                is True
+            ):
+                temporary = {**previous, "base": frame}
+                frame = (
+                    overlay_static(frame, previous["commands"])
+                    if previous["overlay"]
+                    else previous["commands"]
+                )
         await self.apply(
             "show",
             frame,
             resolved,
+            temporary=temporary,
             key=step["show"],
             options=options,
             user=user,
@@ -526,6 +587,106 @@ class StudioPlayer:
             automatic=automatic,
         )
         return True
+
+    async def start_override(
+        self,
+        resolved,
+        show_id,
+        seconds,
+        *,
+        allow_idle=False,
+        required_attribute=None,
+        preserve_unselected=False,
+    ):
+        """Hold one temporary frame. Renewals never capture the temporary frame as the base."""
+        session = self.session
+        if session and (session["restoring"] or session["kind"] in PREVIEW_SECONDS):
+            return
+        if session and session.get("temporary"):
+            active = session["temporary"]
+            if (
+                active["show_id"] == show_id
+                and active.get("required_attribute") == required_attribute
+            ):
+                expires = timestamp() + seconds
+                await self.persist(
+                    {
+                        **session,
+                        "due": expires,
+                        "temporary": {**active, "expires": expires},
+                    }
+                )
+                self.changed()
+            return
+        if not session and not allow_idle:
+            return
+        if session:
+            if required_attribute:
+                if self.playback()["properties"].get(required_attribute) is not True:
+                    return
+            elif session["user"] is not None:
+                return
+        show = self.library.data["shows"].get(show_id)
+        if not show or not show.get("allow_direct", True):
+            raise HomeAssistantError(
+                "Choose a shared show with direct HA activation enabled."
+            )
+        commands = plan(self.library.data, "show", show_id, descriptions(resolved))[0]
+        active = {
+            "show_id": show_id,
+            "name": show["name"],
+            "expires": timestamp() + seconds,
+            "idle": session is None,
+            "required_attribute": required_attribute,
+            "overlay": preserve_unselected,
+            "commands": commands,
+        }
+        if not session:
+            await self.apply("show", commands, resolved, key=show_id, temporary=active)
+            return
+        base = {key: claim["sent"] for key, claim in session["claims"].items()}
+        active.update(
+            base=base,
+            remaining_seconds=max(1, session["due"] - timestamp())
+            if session["due"]
+            else None,
+        )
+        if preserve_unselected:
+            commands = overlay_static(base, commands)
+        await self.replace_frame(commands, resolved, temporary=active)
+
+    async def replace_frame(self, commands, resolved, *, temporary=None, seconds=None):
+        s = self.session
+        await self.apply(
+            s["kind"],
+            commands,
+            resolved,
+            user=s["user"],
+            key=s["key"],
+            options=s["options"],
+            index=s["index"],
+            remaining=s.get("remaining"),
+            everyday=s.get("everyday"),
+            source=s.get("source"),
+            automatic=s.get("automatic", False),
+            continuing=True,
+            temporary=temporary,
+            seconds=seconds,
+        )
+
+    async def end_override(self, resolved, show_id=None):
+        session = self.session
+        if not session or session["restoring"]:
+            return
+        active = session.get("temporary")
+        if not active or (show_id and active["show_id"] != show_id):
+            return
+        if active["idle"]:
+            await self.restore(resolved)
+            return
+        await self.replace_frame(
+            active["base"], resolved, seconds=active.get("remaining_seconds")
+        )
 
     async def turn_off(self, resolved):
         """Explicit switch Off may end manual lighting, never a preview or a foreign frame."""
@@ -620,6 +781,7 @@ class StudioPlayer:
         seconds=None,
         continuing=False,
         advance_blink=False,
+        temporary=None,
         everyday=None,
         source=None,
         takeover=None,
@@ -656,7 +818,10 @@ class StudioPlayer:
         due = timestamp() + seconds if seconds else None
         if advance_blink:
             due = self.session["due"]
+        if temporary:
+            due = temporary["expires"]
         session = {
+            "temporary": temporary,
             "kind": kind,
             "token": self.session["token"]
             if continuing and not takeover
@@ -702,6 +867,10 @@ class StudioPlayer:
                 observed[k] = await target.read_for_playback(
                     animated=bool(command["architectural"]["zonePatterns"])
                 )
+                if temporary and temporary["idle"] and observed[k]["onState"]:
+                    raise HomeAssistantError(
+                        "Another source is controlling these lights."
+                    )
                 if continuing and k in self.session["claims"]:
                     claim = self.session["claims"][k]
                     if not matches_playback(observed[k], claim["sent"]):
