@@ -111,6 +111,11 @@ export const designerStyles = `
 `;
 
 const symbols = {
+  sections: "M3 19V9l6-5 6 5h6v10 M3 14h.1 M9 9h.1 M15 14h.1 M21 14h.1",
+  zones: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  attributes: "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11 M8 4h4v4H8zM14 10h4v4h-4zM6 16h4v4H6z",
+  controllers: "M3 7h18v11H3z M7 12h.2m4 0h.2M16 12h1M7 4v3m5-3v3m5-3v3",
+  refresh: "M20 4v6h-6M4 20v-6h6M4 9a8.5 8.5 0 0 1 16 1M20 15a8.5 8.5 0 0 1-16-1",
   help: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4.4 2.65c-1.1.6-1.4 1.1-1.4 2.35 M12 17v.25",
   save: "M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M7 3v6h9V3 M7 21v-8h10v8",
   ruler: "M2 16 16 2l6 6L8 22z M13 5l3 3 M10 8l2 2 M7 11l3 3 M4 14l2 2",

@@ -59,7 +59,11 @@ export const styles = `
   .zone-status p {margin:3px 0 0}
   .zone-status code {display:block;user-select:all;margin-top:5px;overflow-wrap:anywhere}
   .zone-status .actions {margin-bottom:0}
-  .zone-summary {font-size:.91rem;font-weight:550;margin-bottom:8px}
+  .zone-heading,.zone-link {display:flex;align-items:center;gap:10px}
+  .zone-heading label,.zone-status {flex:1;min-width:0}
+  .zone-heading output {font-variant-numeric:tabular-nums;font-weight:600;margin-top:1.5rem}
+  .zone-link button[data-action="checkZones"] {width:44px;margin:8px 0;border:1px solid var(--line)}
+  .zone-link:has(.zone-status:empty) {justify-content:end}
   .paper,.tile {background:var(--card-background-color,#fff);border-radius:16px;border:1px solid var(--line);padding:16px;margin-bottom:12px}
   .tile {margin:0;flex:1 1 230px;min-width:0}
   .paper h2,.tile h3 {margin-bottom:6px}
@@ -74,12 +78,54 @@ export const styles = `
   .guide .strip {display:flex;gap:2px;background:#10243b;border-radius:8px;padding:12px 6px}
   .strip i {height:10px;border-radius:3px;background:#456277;flex:1}
   .strip i.on {background:#ffe399;box-shadow:0 0 6px #ffc04f85}
-  .tile[data-playing] {border-color:#098575;box-shadow:inset 0 3px #098575}
   .tile .actions {margin-bottom:0}
-  .season {border-left:4px solid #098575}
-  .season .inline {margin:0}
-  .season strong {display:block;font-size:1.1rem}
-  .season small {color:var(--muted)}
+  .badge {font-size:.8rem;padding:3px 9px;border-radius:15px;color:var(--primary-color,#00697b);
+    background:color-mix(in srgb,currentColor 10%,transparent)}
+  .tiles {align-items:stretch}
+  .tile {display:flex;flex-direction:column}
+  .tile > .actions {margin-top:auto}
+  .tile .inline h3 {margin:0}
+  .home {display:grid;gap:12px;container-type:inline-size}
+  .home .paper {margin:0}
+  .now,.calendar,.calendar > div,.stats,.stats button,.progress button {display:flex;align-items:center;gap:12px}
+  .now {justify-content:space-between;margin-bottom:16px}
+  .now h2 {margin:2px 0;font-size:1.4rem;letter-spacing:-.02em}
+  .now small,.calendar small,.now span,.progress strong {color:var(--muted);font-size:.91rem}
+  .now span[role="timer"] {display:block;font-variant-numeric:tabular-nums}
+  .now .power {border-radius:50%;width:54px;height:54px;flex:none}
+  .power .glyph {width:24px;height:24px}
+  .manual {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
+  .manual select {margin:0;min-width:0;text-overflow:ellipsis}
+  .manual > button {grid-row:1}
+  .manual .primary {grid-column:2}
+  .manual .end {grid-column:3;border:1px solid var(--line)}
+  .manual .end:not(:disabled) {color:var(--error-color,#ad3834)}
+  [data-stage-picker] {grid-column:1/-1;display:flex;gap:8px}
+  [data-stage-picker]:empty {display:none}
+  .calendar {align-items:start}
+  .calendar > div {flex:1;min-width:0}
+  .calendar strong {display:block}
+  .calendar .glyph {color:var(--primary-color,#00697b)}
+  .stats button {flex:1;min-width:0;border:1px solid var(--line);border-radius:16px;
+    background:var(--card-background-color,#fff);padding:16px}
+  .stats strong {margin-left:auto;font-size:1.2rem}
+  .progress {padding:6px}
+  .progress button {width:100%;justify-content:flex-start;text-align:left}
+  .progress span {color:var(--primary-text-color,#192537);flex:1}
+  .progress progress {display:block;width:calc(100% - 60px);height:6px;margin:0 16px 4px 44px;accent-color:#098575}
+  .progress .warning {color:var(--warning-color,#a4520a)}
+  @container (max-width:510px) {
+    .manual {grid-template-columns:1fr 1fr}
+    .manual .primary,.manual .end {grid-column:auto;grid-row:auto}
+    .manual > select {grid-column:1/-1}
+    .calendar {flex-direction:column}
+    .stats,.stats button {gap:6px}
+    .stats button {padding:11px 8px}
+  }
+  @container (max-width:350px) {
+    .stats .glyph {display:none}
+    .progress button {gap:6px;padding-inline:6px}
+  }
   .member {border-top:1px solid var(--line);padding:10px 0}
   .member .actions {margin:6px 0 0}
   .inline {justify-content:space-between;margin-bottom:10px}
@@ -118,7 +164,6 @@ export const styles = `
     border:1px solid var(--line);border-radius:16px;overflow:hidden}
   .show-row {padding-right:6px;gap:4px}
   .show-row:not([hidden]) ~ .show-row {border-top:1px solid var(--line)}
-  .show-row[data-playing] {box-shadow:inset 4px 0 #098575;background:color-mix(in srgb,#098575 6%,transparent)}
   .show-open {flex:1;min-width:0;text-align:left;gap:14px;color:inherit;justify-content:flex-start;
     padding:12px 12px 12px 16px;border-radius:0;outline-offset:-3px}
   .show-thumb {flex:none;width:64px;height:auto;margin:0;background:linear-gradient(150deg,#18344b,#091627);border-radius:9px}
@@ -128,10 +173,7 @@ export const styles = `
   .show-copy small {display:block;margin-top:3px}
   .show-season {gap:6px;max-width:32%}
   .show-season .glyph {width:17px;color:var(--primary-color,#00697b)}
-  .show-row [data-play] {border:1px solid var(--line);padding:6px 14px;min-width:72px}
-  .show-row [data-play]::before {content:"";width:10px;height:12px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
-  .show-row[data-playing] [data-play] {color:#fff;background:var(--error-color,#ad3834);border-color:transparent}
-  .show-row[data-playing] [data-play]::before {clip-path:none;width:10px;height:10px;border-radius:1px}
+  .show-row [data-action="showPreview"] {border:1px solid var(--line);min-width:44px}
   .show-more {width:44px;color:var(--muted)}
   .show-more .glyph {stroke-width:3.7}
   .show-options {inset:auto;margin:0;position:fixed;max-height:calc(100dvh - 16px);
@@ -139,15 +181,13 @@ export const styles = `
     border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px #0002;padding:6px}
   .show-options button {width:100%;justify-content:flex-start}
   .show-options .remove {border:0}
-  .show-options .number {display:block;overflow-wrap:anywhere;margin-top:4px}
-  .show-options .id-label {display:block;font-size:.84rem;color:var(--muted);padding:8px 12px 0;border-top:1px solid var(--line)}
   .no-matches {text-align:center;margin:32px 0;color:var(--muted)}
   .no-matches button {margin:auto}
   .show-browser {container-type:inline-size}
-  .power,.stage-play {min-width:44px;padding:8px;border:1px solid var(--line)}
+  .power {min-width:44px;padding:8px;border:1px solid var(--line)}
   .power[aria-pressed=true] {background:#087166}
-  .everyday-row {display:grid;grid-template-columns:minmax(0,1fr) 82px 44px;gap:8px;align-items:center;margin:10px 0}
-  .everyday-row .percentage,.stage-play {align-self:end}
+  .everyday-row {display:grid;grid-template-columns:minmax(0,1fr) 82px;gap:8px;align-items:center;margin:10px 0}
+  .everyday-row .percentage {align-self:end}
   .stage-speed {grid-column:1/3;display:flex;align-items:center;gap:8px;color:var(--muted)}
   .stage-speed label {width:82px}
   .stage-speed input {margin:0}
@@ -174,9 +214,8 @@ export const styles = `
   .everyday-row input {padding-right:22px}
   .everyday-tools {display:flex;align-items:end;gap:8px}
   .everyday-tools label {flex:1;margin-bottom:0}
-  .stage-play[aria-pressed=true] {background:#087166;color:white}
   @media(max-width:380px) {
-    .everyday-row {grid-template-columns:minmax(0,1fr) 72px 44px;gap:4px}
+    .everyday-row {grid-template-columns:minmax(0,1fr) 72px;gap:4px}
     .everyday-row input {padding-left:4px}
   }
   @container (max-width:580px) {
@@ -187,8 +226,8 @@ export const styles = `
     .show-copy small,.show-season {font-size:.81rem}
     .show-season {max-width:100%;width:100%;padding-left:60px}
     .show-detail {display:none}
-    .show-row [data-play] {min-width:54px;padding:6px 10px}
-    .show-row [data-play]::before {display:none}
+    .show-row [data-action="showPreview"] {border:none}
+    .show-row [data-action="showPreview"] span {display:none}
     .show-filters {gap:6px}
     .show-filters select {width:44%;padding-inline:7px}
     .show-filters input {padding-left:31px}
@@ -258,8 +297,29 @@ function effectIssue(device) {
 const actions = (...items) => `<div class="actions">${items.join("")}</div>`;
 const idleWarning = () => `<button type="button" class="idle-warning" data-action="extend" hidden
   title="Preview ending soon. Extend for 15 minutes." aria-label="Extend">${icon("warning")}Extend</button>`;
-const tabs = ["Shows", "Everyday", "Schedules", "Setup", "Help"];
-const tabIcons = { Everyday: "everyday", Schedules: "calendar", Setup: "settings", Help: "help" };
+const tabs = ["Home", "Shows", "Schedules", "Setup", "Help"];
+const tabIcons = { Home: "everyday", Shows: "bulbs", Schedules: "calendar", Setup: "settings", Help: "help" };
+
+export function nextSeason(schedules, today) {
+  const upcoming = [];
+  for (const item of Object.values(schedules)) {
+    if (!item.start || item.enabled === false) continue;
+    let date = item.start;
+    if (item.annual) {
+      const year = Number(today.slice(0, 4));
+      for (let y = year; y <= year + 8; y++) {
+        const candidate = y + item.start.slice(4);
+        if (candidate > today && new Date(candidate).toISOString().startsWith(candidate)) {
+          date = candidate;
+          break;
+        }
+      }
+    }
+    if (date > today) upcoming.push({ name: item.name, date });
+  }
+  return upcoming.sort((a, b) => a.date.localeCompare(b.date))[0];
+}
+
 // Categories are for browsing only. Saved groups retain the original native effect ID.
 const stationary = new Set([
   "accent", "eyeball", "fade", "flicker", "glitch", "glitter", "isofade",
@@ -327,13 +387,14 @@ function showRow(section, key, show, schedules) {
           <small>${escape(effects)}<span class="show-detail">${effects ? " · " : ""}${detail}</span></small></span>
         ${seasons ? `<span class="show-season">${icon("calendar")}${escape(seasons)}</span>` : ""}
       </button>
-      ${shared ? `<button type="button" data-play="shows/${escape(key)}">Play</button>` : ""}
+      <button type="button" data-action="showPreview" data-arg="${section}/${escape(key)}"
+        title="Preview ${name}" aria-label="Preview ${name}">${icon("here")}<span>Preview</span></button>
       <button type="button" class="show-more" popovertarget="${menu}" aria-label="More actions for ${name}">
         ${icon("more")}</button>
       <div class="show-options" id="${menu}" popover="auto" role="group" aria-label="Actions for ${name}">
         ${button(shared ? "Duplicate show" : "Duplicate draft", "duplicateShow", section + "/" + key)}
         ${button("Delete", "delete", section + "/" + key, "remove")}
-        ${shared && show.allow_direct !== false ? `<span class="id-label">Automation ID<code class="number">${escape(key)}</code></span>` : ""}
+        ${shared && show.allow_direct !== false ? button("Copy automation ID", "copyId", key) : ""}
       </div>
     </li>`,
   };
@@ -396,7 +457,7 @@ export class StudioEditor {
   constructor(root, request) {
     this.root = root;
     this.request = request;
-    this.page = "Shows";
+    this.page = "Home";
     this.showQuery = "";
     this.scheduleFilter = "";
     this.main = root.querySelector("#workspace");
@@ -416,7 +477,7 @@ export class StudioEditor {
         this.showPreviewInfo(target.getAttribute("aria-expanded") !== "true");
         return;
       }
-      if (target) this.act(target.dataset.action, target.dataset.arg);
+      if (target) this.act(target.dataset.action, target.dataset.arg, target);
     });
     root.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.main.querySelector("#preview-info:not([hidden])")) {
@@ -436,6 +497,10 @@ export class StudioEditor {
       menu.querySelector("button").focus({ preventScroll: true });
     }, true);
     this.main.addEventListener("change", (e) => {
+      if (e.target.id === "play-choice") {
+        this.manualChoices();
+        return;
+      }
       if (e.target.id === "show-preset") {
         this.scheduleFilter = e.target.value;
         this.filterShows();
@@ -482,7 +547,7 @@ export class StudioEditor {
     this.showQuery = this.scheduleFilter = "";
     this.bulbEditor?.dispose();
     this.bulbEditor = null;
-    this.go("Shows");
+    this.go("Home");
     this.previewSize.disconnect();
     this.data = this.layout = null;
     this.bindings = [];
@@ -499,9 +564,13 @@ export class StudioEditor {
       return;
     }
     // A clean reconnect must not pair an old layout with a newer save revision.
-    const reloadMap = this.page === "Setup" && this.data?.revision !== data.revision;
+    const reloadMap = this.page === "Setup" && (this.data?.revision !== data.revision || !data.controllers[this.device]);
     this.data = data;
-    if (reloadMap) this.openMap(this.device);
+    if (reloadMap) {
+      const zones = this.zonesOpen;
+      this.openMap(data.controllers[this.device] ? this.device : Object.keys(data.controllers)[0]);
+      this.zonesOpen = zones;
+    }
     this.render();
   }
 
@@ -581,59 +650,33 @@ export class StudioEditor {
     this.bulbEditor?.sync();
     const session = this.data.session;
     if (session?.token !== this.previewToken) this.previewToken = null;
+    this.banner.replaceChildren();
+    if (this.page === "Home" && !this.helpOpen) {
+      this.updateHome(session);
+      return;
+    }
     if (this.page === "Editor" && !this.helpOpen) {
-      this.banner.replaceChildren();
       this.renderDock(session);
       return;
     }
-    const current = this.main.querySelector('[data-action="playCurrent"]');
-    const blocked = session && (session.restoring || !["show", "schedule"].includes(session.kind));
-    if (current) current.disabled = !!blocked || (session?.kind === "schedule" && session.key === current.dataset.arg);
-    const power = this.main.querySelector(".power");
-    if (power) {
-      power.disabled = !!blocked || (!session && !this.data.selection?.current && !this.data.selection?.default && !this.data.everyday?.profiles.length);
-      const on = !!session && !blocked;
-      power.setAttribute("aria-pressed", String(on));
-      power.title = on ? "Turn off lighting" : "Turn on lighting";
-      power.setAttribute("aria-label", power.title);
-    }
-    for (const control of this.main.querySelectorAll(".stage-play")) {
-      control.disabled = !!blocked || this.dirty;
-      control.setAttribute("aria-pressed", String(session?.everyday?.index === this.selected &&
-        session?.everyday?.stage === control.dataset.arg));
-    }
-    for (const control of this.main.querySelectorAll("[data-play]")) {
-      const active = session && (control.dataset.play === `${session.kind}s/${session.key}` ||
-        (!!session.schedule_id && control.dataset.play === "schedules/" + session.schedule_id));
-      control.closest(".tile, .show-row").toggleAttribute("data-playing", !!active);
-      control.textContent = active ? (session.restoring ? "Retry" : "Stop") : "Play";
-      control.dataset.action = active ? "stop" : "play";
-      control.dataset.arg = control.dataset.play;
-      control.disabled = !!blocked && !active;
-    }
-    if (!session) {
-      this.banner.replaceChildren();
+    if (!session || ["show", "schedule"].includes(session.kind)) return;
+    if (this.currentTab === "Schedules" && !this.helpOpen) {
+      this.banner.innerHTML = button(session.restoring ? "Restoration pending · Home" :
+        session.kind === "identify" ? "Identifying · Home" : "Live preview · Home", "nav", "Home");
       return;
     }
-    const stage = session.everyday && (this.data.schedules[session.schedule_id]?.lighting ?? this.data.everyday).stages.find(s => s.id === session.everyday.stage);
-    const label = session.override ? `Temporary · ${session.override}` : {
-      identify: "Identifying",
-      preview: "Live preview",
-      show: session.everyday ? `${session.everyday.name} · ${stage?.name ?? session.everyday.stage}` : `Playing · ${session.name}`,
-      schedule: `${session.name} · ${session.show_name}`,
-    }[session.kind];
+    const label = session.kind === "identify" ? "Identifying" : "Live preview";
     const preview = session.kind === "preview";
     const extend = preview ? idleWarning() : session.kind === "identify" ? button("Extend", "extend") : "";
     this.banner.innerHTML = session.restoring
       ? `Restoration pending. ${button("Retry", "stop")}`
-      : `<strong>${session.manual && !blocked ? "Manual · " : ""}${escape(label)}</strong> ${session.due && !preview ? '<span role="timer"></span>' : ""}
+      : `<strong>${escape(label)}</strong> ${session.due && !preview ? '<span role="timer"></span>' : ""}
       ${session.mine ? extend : ""}${button("Stop", "stop")}`;
     this.countdown();
   }
 
   markEdited() {
     this.dirty = true;
-    if (this.page === "Everyday") this.updateBanner();
     if (this.page === "Editor") this.edited = Date.now();
   }
 
@@ -690,7 +733,7 @@ export class StudioEditor {
   }
 
   get currentTab() {
-    if (this.page === "Attributes") return "Setup";
+    if (["Attributes", "Controllers"].includes(this.page)) return "Setup";
     if (this.profileSchedule) return "Schedules";
     return this.page === "Editor" ? "Shows" : this.page === "Rotation" ? "Schedules" : this.page;
   }
@@ -698,9 +741,8 @@ export class StudioEditor {
   renderTabs() {
     const where = this.helpOpen ? "Help" : this.currentTab;
     this.root.querySelector("nav").innerHTML = tabs.map(tab => {
-      const label = tab === "Everyday" && Object.values(this.data?.schedules ?? {}).some(s=>s.default) ? "Default" : tab;
-      return `<button data-action="nav" data-arg="${tab}" aria-label="${label}" title="${label}" ${where === tab ? 'aria-current="page"' : ""}>
-        ${tab === "Shows" ? tab : icon(tabIcons[tab]) + (tab === "Help" ? "" : `<span class="nav-title">${label}</span>`)}</button>`;
+      return `<button data-action="nav" data-arg="${tab}" aria-label="${tab}" title="${tab}" ${where === tab ? 'aria-current="page"' : ""}>
+        ${icon(tabIcons[tab]) + (tab === "Help" ? "" : `<span class="nav-title">${tab}</span>`)}</button>`;
     }).join("");
   }
 
@@ -729,35 +771,152 @@ export class StudioEditor {
     this.renderTabs();
     this.root.querySelector(".library").hidden =
       this.page !== "Shows" || Object.keys(this.data.shows).length > 0 || Object.keys(this.data.drafts).length > 0;
-    this.root.querySelector("footer").hidden = !["Setup", "Shows"].includes(this.page);
+    this.root.querySelector("footer").hidden = this.page !== "Controllers";
     this.main.innerHTML =
       this.page === "Editor"
         ? this.editor()
         : this.page === "Setup"
-          ? this.mapper() + actions(button("HA attributes", "attributes"))
-          : this.page === "Attributes" ? this.attributes()
+          ? this.setupTabs() + this.mapper()
+          : this.page === "Attributes" ? this.setupTabs() + this.attributes()
+          : this.page === "Controllers" ? this.setupTabs()
           : this.page === "Rotation"
             ? this.rotation()
             : this.library();
     if (this.page === "Shows") this.filterShows();
+    if (this.page === "Home") this.homeDate = this.localDate();
     this.updateBanner();
     this.paint(false);
     const head = this.main.querySelector(".designer-head, .setup-top");
     if (head) this.previewSize.observe(head);
   }
 
-  currentPreset() {
-    const { candidates } = this.data.selection ?? {};
-    const current = this.data.selection?.current ?? this.data.selection?.default;
-    const item = this.data.schedules[current];
-    if (item)
-      return `<div class="paper season"><div class="inline"><div><small>Current schedule</small>
-        <strong>${escape(item.name)}</strong></div>
-        ${button("Play current", "playCurrent", current, "primary")}</div></div>`;
-    if (candidates?.length > 1)
-      return `<div class="paper season">${hint(this.data.everyday?.profiles.length ? "Overlapping schedules · Everyday will play." : "Multiple schedules match today. Choose which one to play.")}
-        ${button("Choose schedule", "nav", "Schedules")}</div>`;
-    return "";
+  home() {
+    const { shows, schedules, selection = {}, controllers, maps } = this.data;
+    const current = selection.current ?? selection.default;
+    const selected = schedules[current];
+    const ordered = (items) => Object.entries(items).sort(([, a], [, b]) => byName.compare(a.name, b.name));
+    const options = (section, label) => {
+      const items = ordered(this.data[section]);
+      if (!items.length) return "";
+      return `<optgroup label="${label}">${items.map(([key, item]) =>
+        `<option value="${section}/${escape(key)}">${escape(item.name)}</option>`).join("")}</optgroup>`;
+    };
+    const showCount = Object.keys(shows).length, scheduleCount = Object.keys(schedules).length;
+    const next = nextSeason(schedules, this.localDate());
+    const stat = (tab, total) => `<button data-action="nav" data-arg="${tab}">
+      ${icon(tabIcons[tab])}<span>${tab}</span><strong>${total}</strong></button>`;
+    const devices = Object.entries(controllers);
+    let total = 0, mapped = 0, zones = 0, changed = 0;
+    for (const [key, device] of devices) {
+      const map = maps[key];
+      const counts = device.counts ?? [];
+      total += sum(counts);
+      if (map && same(map.counts, counts)) {
+        mapped += coverage(map).used;
+        zones += map.show_zones?.length ?? 0;
+      } else if (map) changed++;
+    }
+    const progress = !devices.length ? "Add a controller" : changed ? "Check controller outputs" :
+      total ? `${mapped} of ${total} bulbs mapped` : "Check controller settings";
+    return `<div class="home">
+      <div class="paper player">
+        <div class="now"><div data-now role="status"></div>
+          <button class="power" data-action="power">${icon("power")}</button>
+        </div>
+        <div class="manual">
+          <select id="play-choice" aria-label="Choose a show or schedule">
+            ${selected ? `<option value="current/${escape(current)}">Current · ${escape(selected.name)}</option>` : ""}
+            <option value="">Choose a show or schedule</option>
+            ${options("shows", "Shows")}${options("schedules", "Schedules")}
+          </select>
+          <div data-stage-picker></div>
+          <button class="primary" data-action="play">${icon("play")}Play</button>
+          <button class="end" data-action="stop">${icon("stop")}Stop</button>
+        </div>
+      </div>
+      <div class="paper calendar">
+        <div>${icon("calendar")}<div><small>Current schedule</small>
+          <strong>${escape(selected?.name ?? (selection.candidates?.length > 1 ? "Multiple matches" : "None"))}</strong>
+          ${selection.candidates?.length > 1 && selected ? hint("Overlapping schedules · Using default") : ""}</div></div>
+        ${next ? `<div>${icon("next")}<div><small>Upcoming · ${escape(next.date)}</small>
+          <strong>${escape(next.name)}</strong></div></div>` : ""}
+      </div>
+      <div class="stats">
+        ${stat("Shows", showCount)}${stat("Schedules", scheduleCount)}
+      </div>
+      <div class="paper progress">
+        <button data-action="controllerStatus">${icon("controllers")}<span>Controllers</span><strong data-health></strong>${icon("next")}</button>
+        <button data-action="nav" data-arg="Setup">${icon("sections")}<span>${progress}</span>${icon("next")}</button>
+        ${total ? `<progress max="${total}" value="${mapped}" aria-label="Bulbs mapped"></progress>` : ""}
+        ${devices.length ? `<button data-action="mapZones">${icon("zones")}<span>Show Zones</span><strong>${zones}</strong>${icon("next")}</button>` : ""}
+      </div>
+    </div>`;
+  }
+
+  localDate() {
+    const zone = this.root.host._hass?.config?.time_zone;
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
+  }
+
+  updateHealth() {
+    const status = this.main.querySelector("[data-health]");
+    if (!status) return;
+    const entries = Object.values(this.data.controllers);
+    const online = entries.filter(c => this.root.host.online(c)).length;
+    status.textContent = entries.length ? `${online}/${entries.length} online` : "None";
+    status.classList.toggle("warning", online < entries.length);
+  }
+
+  manualChoices() {
+    const picker = this.main.querySelector("[data-stage-picker]");
+    const [kind, key] = this.main.querySelector("#play-choice").value.split("/");
+    const settings = kind === "schedules" && this.data.schedules[key]?.lighting;
+    picker.innerHTML = settings ? `<select aria-label="Profile">
+      <option value="">As configured</option>
+      ${settings.profiles.map((p, i) => `<option value="${i}">${escape(p.name)}</option>`).join("")}
+      </select><select aria-label="Stage" hidden></select>` : "";
+    if (settings) {
+      const [profile, stage] = picker.querySelectorAll("select");
+      profile.onchange = () => {
+        stage.hidden = profile.value === "";
+        stage.innerHTML = stage.hidden ? "" : settings.stages.filter(({id}) =>
+          !settings.profiles[Number(profile.value)].stages[id].hold)
+          .map(s => `<option value="${escape(s.id)}">${escape(s.name)}</option>`).join("");
+      };
+    }
+    this.updateBanner();
+  }
+
+  updateHome(session) {
+    const blocked = session && (session.restoring || !["show", "schedule"].includes(session.kind));
+    const power = this.main.querySelector(".power");
+    if (!power) return;
+    const selection = this.data.selection;
+    power.disabled = !!blocked || !(session || selection?.current || selection?.default);
+    power.setAttribute("aria-pressed", String(!!session && !blocked));
+    power.title = session ? "Turn off lighting" : "Turn on lighting";
+    power.setAttribute("aria-label", power.title);
+    this.main.querySelector('[data-action="play"]').disabled =
+      !!blocked || !this.main.querySelector("#play-choice").value;
+    const stop = this.main.querySelector('[data-action="stop"]');
+    stop.disabled = !session;
+    stop.innerHTML = icon("stop") + (session?.restoring ? "Retry" : "Stop");
+    const schedule = this.data.schedules[session?.schedule_id];
+    const profile = session?.everyday;
+    const stage = schedule?.lighting?.stages.find(s => s.id === profile?.stage);
+    const title = !session ? "Off" : session.restoring ? "Restoration pending" :
+      session.kind === "preview" ? "Live preview" : session.kind === "identify" ? "Identifying bulbs" :
+      session.override || session.show_name || session.name;
+    const detail = !session || blocked ? "" : [session.override ? "Temporary" : session.manual ? "Manual" : "",
+      schedule?.name ?? (session.kind === "schedule" ? session.name : ""), profile?.name, stage?.name].filter(Boolean).join(" · ");
+    const timer = session?.due && session.kind !== "preview" && !session.restoring;
+    const extra = !session?.mine || session.restoring ? "" : session.kind === "preview" ? idleWarning() :
+      session.kind === "identify" ? button("Extend", "extend") : "";
+    this.main.querySelector("[data-now]").innerHTML = `<small>${session ? "Now playing" : "Studio"}</small>
+      <h2>${escape(title)}</h2>${detail ? `<span>${escape(detail)}</span>` : ""}
+      ${timer ? '<span role="timer"></span>' : ""}${extra}`;
+    this.updateHealth();
+    this.countdown();
   }
 
   scheduleSummary(key, item) {
@@ -765,24 +924,33 @@ export class StudioEditor {
     const state = key === current ? "Current" : candidates.includes(key) ? "Matches today"
       : eligible.includes(key) ? "Available" : item.enabled === false ? "Manual only" : "Outside dates";
     const dates = item.start ? `${item.start} – ${item.end}${item.annual ? " · Annual" : ""}` : "Any date";
-    return hint(`${item.default ? "Default · " : ""}${state} · ${dates}`) +
+    return hint(`${state} · ${dates}`) +
       (item.lighting ? hint(`${item.lighting.profiles.length} profiles · ${item.lighting.stages.length} stages`) :
       hint(`${item.shows.length} ${item.shows.length === 1 ? "show" : "shows"} · ${item.order === "random" ? "Random" : "In order"} · ${item.minutes} min each`));
   }
 
   library() {
-    if (this.page === "Everyday") return this.everyday();
+    if (this.page === "Home") return this.home();
+    if (this.page === "Profiles") return this.profiles();
     if (this.page === "Schedules") {
-      const cards = Object.entries(this.data.schedules).map(([key, item]) => `<div class="tile">
-        <h3>${escape(item.name)}</h3>${this.scheduleSummary(key, item)}
-        <details><summary>Automation ID</summary><div class="number">${escape(key)}</div></details>
-        ${actions(
-          `<button type="button" class="primary" data-play="schedules/${escape(key)}">Play</button>`,
-          button("Open", "schedules", key),
-          button("Delete", "delete", "schedules/" + key, "remove"),
-        )}</div>`);
+      const cards = Object.entries(this.data.schedules)
+        .sort(([, a], [, b]) => Number(!!b.default) - Number(!!a.default) || byName.compare(a.name, b.name))
+        .map(([key, item]) => {
+          const menu = `schedule-options-${escape(key)}`;
+          return `<div class="tile">
+            <div class="inline"><h3>${escape(item.name)}</h3>
+              ${item.default ? '<strong class="badge">Default</strong>' : ""}</div>
+            ${this.scheduleSummary(key, item)}
+            <div class="actions">${button("Open", "schedules", key)}
+              <button class="show-more" popovertarget="${menu}" aria-label="More actions for ${escape(item.name)}">
+                ${icon("more")}</button>
+              <div class="show-options" id="${menu}" popover="auto" role="group" aria-label="Actions for ${escape(item.name)}">
+                ${button("Copy automation ID", "copyId", key)}
+                ${button("Delete", "delete", "schedules/" + key, "remove")}
+              </div>
+            </div></div>`;
+        });
       return `<div class="inline"><h1>Schedules</h1>${button("New schedule", "schedules", "", "primary")}</div>
-        ${hint("Play a rotation here or start it from Home Assistant. Stop restores the previous lights.")}
         <div class="tiles">${cards.join("")}</div>`;
     }
     const schedules = Object.entries(this.data.schedules).filter(([, s]) => s.shows.length)
@@ -800,8 +968,7 @@ export class StudioEditor {
     const choices = [["", "All shows"], ...schedules.map(([id, s]) => [id, s.name]), ["none", "Unscheduled"]];
     return `<div class="show-browser"><div class="inline"><div class="show-title">
       <h1>Shows</h1><output aria-live="polite"></output></div><div class="show-title">
-      <button class="power" data-action="power">${icon("power")}</button>${button("New show", "shows", "", "primary")}</div></div>
-      ${this.currentPreset()}
+      ${button("New show", "shows", "", "primary")}</div></div>
       ${any ? `<div class="show-filters">
         <label>${icon("search")}<input type="search" id="show-search" placeholder="Search shows"
           aria-label="Find a show by name, effect or schedule" value="${escape(this.showQuery)}"></label>
@@ -852,15 +1019,10 @@ export class StudioEditor {
       <div class="paper">${rows.join("")}${button("Add stage", "addStage")}</div>`;
   }
 
-  everyday() {
-    if (!this.profileSchedule && (!this.dirty || !this.item)) {
-      this.item = structuredClone(this.data.everyday);
-      this.selected = Math.min(this.selected, Math.max(0, this.item.profiles.length - 1));
-    }
+  profiles() {
     const settings = this.item;
     const profiles = settings.profiles;
-    const save = this.profileSchedule ? actions(button("Back to schedule","saveEveryday","","primary")) :
-      actions(button("Save", "saveEveryday", "", "primary"), button("Reset", "resetEveryday"));
+    const save = actions(button("Back to schedule", "backToSchedule", "", "primary"));
     if (this.editingStages) return this.stageEditor(settings.stages) + save;
     const choices = profiles.map((p, i) => [String(i), p.name]);
     const shows = Object.entries(this.data.shows).map(([id, show]) => [id, show.name])
@@ -916,10 +1078,9 @@ export class StudioEditor {
           if (v === "") delete step.speed;
           else step.speed = v;
         }, "number", {optional:true, compact:true})}</div>` : "";
-      return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>
-        <button class="stage-play" data-action="playStage" data-arg="${escape(stage)}" aria-label="Play ${escape(label)}" title="Play ${escape(label)}">${icon("play")}</button>${speed}</div>`;
+      return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>${speed}</div>`;
     });
-    return `<div class="everyday-head"><h1>${this.profileSchedule ? "Profiles" : "Everyday"}</h1>${button("Edit stages", "editStages")}
+    return `<div class="everyday-head"><h1>Profiles</h1>${button("Edit stages", "editStages")}
       ${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
       ${profile ? `<div class="paper"><div class="profile-choice">${on}<div class="everyday-tools">${picker}
         ${button("Remove", "removeProfile", "", "remove")}</div></div>
@@ -930,7 +1091,7 @@ export class StudioEditor {
               if (option.value === String(this.selected)) option.textContent = v;
         })}
         ${rows.join("")}</div>` : hint(shows.length ? "Add a profile to choose lighting for each stage." : "Share a show to get started.")}
-      ${this.dirty || profile || this.profileSchedule ? save : ""}`;
+      ${save}`;
   }
 
   propertyInput(field, values, key, setup = false) {
@@ -955,12 +1116,12 @@ export class StudioEditor {
   properties(item) {
     if (!this.data.fields?.length) return "";
     const values = item.properties ??= {};
-    return `<details class="ha-fields" ${this.main.querySelector(".ha-fields[open]") ? "open" : ""}><summary>HA attributes</summary>
+    return `<details class="ha-fields" ${this.main.querySelector(".ha-fields[open]") ? "open" : ""}><summary>Custom Attributes</summary>
       ${this.data.fields.map(f => this.propertyInput(f,values,f.key)).join("")}</details>`;
   }
 
   attributes() {
-    return `<div class="inline"><h1>HA attributes</h1>${button("Add attribute","addAttribute")}</div>
+    return `<div class="inline"><h1>Custom Attributes</h1>${button("Add attribute","addAttribute")}</div>
       ${this.item.fields.map((f,i) => `<div class="paper">
         ${this.bind(f,"name","Attribute name")}
         ${this.bind(f,"key","HA key")}
@@ -1073,7 +1234,7 @@ export class StudioEditor {
       }
     }
     if (this.page === "Editor") {
-      this.summarize();
+      if (!this.previewOnly) this.summarize();
       if (repaintPreview) this.paintDock();
       return;
     }
@@ -1148,6 +1309,16 @@ export class StudioEditor {
       ${actions(button("Mirror placement", "mirrorRun", "", "primary"))}</details>`;
   }
 
+  setupTabs() {
+    const current = this.page === "Setup" ? (this.zonesOpen ? "zones" : "sections") : this.page.toLowerCase();
+    const views = [["sections", "Track Sections"], ["zones", "Show Zones"],
+      ["attributes", "Custom Attributes"], ["controllers", "Controllers"]];
+    return `<div class="setup-tabs" role="group" aria-label="Setup pages">
+      ${views.map(([key, name]) => `<button type="button" data-action="setupView" data-arg="${key}"
+        aria-label="${name}" title="${name}" aria-pressed="${current === key}">
+        ${icon(key)}<span>${name}</span></button>`).join("")}</div>`;
+  }
+
   mapper() {
     const device = this.data.controllers[this.device];
     if (!Object.keys(this.data.controllers).length) return hint("Add a controller to start mapping.");
@@ -1164,11 +1335,9 @@ export class StudioEditor {
       );
     const { runs } = this.layout;
     const run = runs[this.selected];
-    const tabs = `<div class="setup-tabs">${button("Track Sections", "setupView", "sections", "", !this.zonesOpen)}
-      ${button("Show Zones", "setupView", "zones", "", this.zonesOpen)}</div>`;
     const { free } = coverage(this.layout);
-    const header = this.overview(picker, free) + tabs;
-    if (this.zonesOpen) return header + `<div class="paper">${this.zoneEditor(device)}${button("New show", "shows")}</div>`;
+    const header = this.overview(picker, free);
+    if (this.zonesOpen) return header + `<div class="paper">${this.zoneEditor(device)}</div>`;
     const full = !free.length || runs.length >= 512;
     const add = `<button class="primary" aria-label="Add section" title="Add section" data-action="addRun" ${full ? "disabled" : ""}>${run ? "+" : "Add section"}</button>`;
     if (!run) return header + `<div class="paper">${add}</div>`;
@@ -1199,7 +1368,7 @@ export class StudioEditor {
         ${run.peak ? hint("Splitting replaces this gable with two straight slopes.") : ""}
         ${this.field("First bulb of second section", "", () => {}, "text", { view: true })}
         ${button("Split here", "splitRun")}</details>` : ""}
-      ${actions(button("Remove section", "removeRun", "", "remove"), button("New show", "shows"))}
+      ${actions(button("Remove section", "removeRun", "", "remove"))}
       </div>`;
   }
 
@@ -1359,16 +1528,17 @@ export class StudioEditor {
     const item = items[this.zoneIndex];
     const native = visibleNative(device, runs);
     const suggested = this.zoneSuggestions(items, native, !items.length);
-    const header = `
-      ${actions(button("+ Show Zone", "addShowZone", "", "primary"), button("Check again", "checkZones"))}
-      <div data-zone-suggestions>${suggested}</div>`;
-    if (!item) return header;
+    const refresh = `<button type="button" data-action="checkZones" title="Refresh Gemstone zones"
+      aria-label="Refresh Gemstone zones">${icon("refresh")}</button>`;
+    const add = `<button type="button" data-action="addShowZone" class="primary" title="Add Show Zone"
+      aria-label="Add Show Zone">${item ? "+" : "Add Show Zone"}</button>`;
+    const header = `<div data-zone-suggestions>${suggested}</div>`;
+    if (!item) return header + `<div class="zone-link">${add}${refresh}</div>`;
     const refreshSuggestions = () => {
       const list = this.main.querySelector("[data-zone-suggestions]");
       list.innerHTML = this.zoneSuggestions(items, native, list.querySelector("details")?.open);
     };
-    // Retyping a range can temporarily empty the field. Keep the explicit ID
-    // if the final selection still contains the original set of bulbs.
+    // Restore an explicit link when toggling sections back to the original membership.
     const original = { key: item.zone, bulbs: new Set(item.bulbs) };
     const setMembers = (members) => {
       checkVisible(members, runs);
@@ -1382,13 +1552,12 @@ export class StudioEditor {
       zone !== item && zoneLink(zone, native).status === "Needs attention");
     return header + `<div data-zone-editor>
       ${review < 0 ? "" : actions(button(`Needs attention · Review ${items[review].name}`, "pickZone", review))}
-      ${this.scopePicker(items)}
-      ${this.field("Show Zone name", item.name, (value) => {
+      <div class="section-choice">${this.scopePicker(items)}${add}</div>
+      <div class="zone-heading">${this.field("Show Zone name", item.name, (value) => {
         item.name = value;
         refreshSuggestions();
       })}
-      <div class="zone-summary" data-zone-count></div>
-      <div class="zone-status" role="status"></div>
+      <output data-zone-count></output></div>
       ${runs.some((r) => !r.hidden) ? `<h3>Sections</h3>
         <div class="zone-runs">${runs.map((run, i) => run.hidden ? "" : `<div data-index="${i}">${this.field(runName(run, i), false, (checked) => {
           const next = new Set(item.bulbs);
@@ -1397,13 +1566,16 @@ export class StudioEditor {
             else next.delete(n);
           }
           setMembers([...next]);
-          const field = this.main.querySelector("[data-zone-members] input");
+          const field = this.main.querySelector("[data-zone-editor] details input");
           field.value = bulbRanges(item.bulbs);
           field.setCustomValidity("");
         }, "checkbox")}</div>`).join("")}</div>` : ""}
-      <div data-zone-members>${this.field("Zone bulbs", bulbRanges(item.bulbs), (value) => {
-        setMembers(numbers(value, sum(device.counts)));
-      }, "text", { length: 400000, placeholder: "1–5, 8, 12" })}</div>
+      <div class="zone-link"><div class="zone-status" role="status"></div>${refresh}</div>
+      <details class="guide"><summary>Advanced</summary>
+        ${this.field("Bulb ranges", bulbRanges(item.bulbs), (value) => {
+          setMembers(numbers(value, sum(device.counts)));
+        }, "text", { length: 400000, placeholder: "1–5, 8, 12" })}
+      </details>
       ${actions(button("Remove Show Zone", "removeShowZone", "", "remove"))}
     </div>`;
   }
@@ -1412,7 +1584,7 @@ export class StudioEditor {
     const { runs, show_zones: items } = this.layout;
     const item = items[this.zoneIndex];
     const device = this.data.controllers[this.device];
-    const { sections, unmapped } = zoneSections(runs, item.bulbs);
+    const { sections } = zoneSections(runs, item.bulbs);
     const picker = this.main.querySelector("#zone-scope");
     const name = item.name.trim() || "Unnamed zone";
     picker.selectedOptions[0].textContent = name;
@@ -1423,7 +1595,7 @@ export class StudioEditor {
       input.indeterminate = sections[i].count > 0 && !sections[i].all;
     });
     this.main.querySelector("[data-zone-count]").textContent =
-      [bulbCount(item.bulbs.length), sectionLabels(sections, unmapped)].filter(Boolean).join(" · ");
+      bulbCount(item.bulbs.length);
     if (canvas) {
       const lit = new Map(item.bulbs.map((n) => [n, "#ffda86"]));
       const mapped = runs.map((run) => ({ ...run, controller: this.device }));
@@ -1457,7 +1629,7 @@ export class StudioEditor {
         actions(...link.matches.map(([key, zone]) =>
           button(`Link ${zone.name} · ${bulbRanges(zone.bulbs)}`, "linkZone", key, "", key === link.key)));
     } else if (!link.matches.length) {
-      detail += `<p>For effects, create a zone in the Gemstone app, then choose Check again.</p>
+      detail += `<p>For effects, create a zone in the Gemstone app, then refresh Gemstone zones.</p>
         <p>Suggested name · <strong>${escape(item.name)}</strong></p>
         <code>${bulbRanges([...item.bulbs].sort((a, b) => a - b))}</code>`;
     }
@@ -1565,7 +1737,7 @@ export class StudioEditor {
 
   renderDock(session) {
     const dock = this.main.querySelector("#preview");
-    const live = session?.kind === "preview";
+    const live = session?.kind === "preview" && (!this.previewOnly || this.previewToken === session.token);
     const own = live && session.mine && session.token === this.previewToken;
     const count = controllerCount(this.item);
     const scope = count === 1 ? "the controller" : count === 2 ? "both controllers" : `all ${count} controllers`;
@@ -1586,10 +1758,9 @@ export class StudioEditor {
       notes.push("A preview is already running. Stop it before starting another.");
     } else if (session) {
       const identifying = session.kind === "identify";
-      notes.push(identifying ? "Identifying bulbs." : `Playing ${session.name}.`,
-        "Stop the current session before previewing live.");
-      extra = (identifying && session.mine ? button("Extend", "extend") : "") +
-        button("Stop", "stop", "", "stop");
+      notes.push(identifying ? "Identifying bulbs." : session.kind === "preview" ? "Another preview is active." : `Playing ${session.name}.`,
+        "Stop playback on Home before previewing live.");
+      extra = identifying ? (session.mine ? button("Extend", "extend") : "") + button("Stop", "stop", "", "stop") : "";
     }
     const destination = live
       ? `<button type="button" class="destination" data-action="stop" ${session.restoring ? "disabled" : ""}
@@ -2268,6 +2439,12 @@ export class StudioEditor {
   }
 
   editor() {
+    if (this.previewOnly) {
+      const [section, key] = this.previewOnly.split("/");
+      return `<div class="inline"><h2>${escape(this.item.name)}</h2>${button("Back to shows", "nav", "Shows")}</div>
+        <div class="designer-head"><div id="preview" role="region" aria-label="Show preview"></div></div>
+        ${actions(button("Edit", section, key))}`;
+    }
     const show = this.item, group = show.groups[this.selected];
     this.renderedGroup = group;
     if (group) this.expanded = this.groupFolds.get(group) ?? new Set(bulbTotal(group) ? [] : ["bulbs"]);
@@ -2288,6 +2465,7 @@ export class StudioEditor {
   }
 
   go(page) {
+    this.previewOnly = null;
     this.profileSchedule = this.pendingProfiles = null;
     this.page = page;
     this.editingStages = false;
@@ -2310,7 +2488,7 @@ export class StudioEditor {
     this.item = null;
     this.saved = {};
     this.pattern = this.mirror = null;
-    if (page === "Setup") this.openMap(Object.keys(this.data.controllers)[0]);
+    if (page === "Setup") this.openMap(this.data.controllers[this.device] ? this.device : Object.keys(this.data.controllers)[0]);
     this.root.host.scrollTop = 0;
   }
 
@@ -2353,13 +2531,13 @@ export class StudioEditor {
     }
   }
 
-  async act(action, arg) {
+  async act(action, arg, source) {
     if (this.busy) return;
     const session = this.data?.session;
     const group = this.item?.groups?.[this.selected];
     const target = group && this.target(group);
     const run = this.layout?.runs[this.selected];
-    const other = ["unmapped", "stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera", "removeProfile", "resetEveryday", "power"];
+    const other = ["unmapped", "stop", "extend", "sync", "nav", "refresh", "removeGroup", "removeRun", "removeShowZone", "view", "camera", "removeProfile", "power"];
     if (!other.includes(action)) {
       const invalid = this.main.querySelector(":invalid");
       if (invalid) {
@@ -2391,11 +2569,6 @@ export class StudioEditor {
         case "power":
           await this.command(session ? {op:"light_off", token:session.token} : {op:"light_on", revision:this.data.revision});
           return;
-        case "attributes":
-          if (!this.leave()) return;
-          this.go("Attributes");
-          this.item={fields:structuredClone(this.data.fields ?? [])};
-          break;
         case "addAttribute":
           this.item.fields.push({name:"",key:"",type:"boolean"});
           this.markEdited();
@@ -2407,13 +2580,13 @@ export class StudioEditor {
         case "saveAttributes":
           if (this.item.fields.some(f=>!/^[a-z][a-z0-9_]{0,47}$/.test(f.key))) throw Error("Use a lowercase HA key starting with a letter. Digits and underscores are allowed.");
           await this.command({op:"save",section:"attributes",value:this.item,revision:this.data.revision});
-          this.go("Setup");
+          this.dirty = false;
           this.message("Attributes saved.");
           break;
         case "editProfiles":
           this.profileSchedule=this.item;
           this.item=this.item.lighting;
-          this.page="Everyday";
+          this.page="Profiles";
           this.selected=0;
           break;
         case "editStages":
@@ -2459,7 +2632,7 @@ export class StudioEditor {
         case "addProfile": {
           const show = Object.keys(this.data.shows)[0];
           const profiles = this.item.profiles;
-          if (profiles.length >= 64) throw Error("Up to 64 everyday profiles.");
+          if (profiles.length >= 64) throw Error("Use up to 64 profiles per schedule.");
           this.selected = profiles.length;
           let number = profiles.length + 1;
           while (profiles.some(p => p.name === "Profile " + number)) number++;
@@ -2475,11 +2648,7 @@ export class StudioEditor {
           this.selected = Math.max(0, this.selected - 1);
           this.markEdited();
           break;
-        case "resetEveryday":
-          this.dirty = false;
-          this.editingStages = false;
-          break;
-        case "saveEveryday": {
+        case "backToSchedule": {
           if (this.item.stages.some(s => !s.name.trim())) {
             this.editingStages = true;
             this.render();
@@ -2494,32 +2663,28 @@ export class StudioEditor {
             this.main.querySelector(".stage-choice select").focus();
             throw Error("Choose a starting show for this profile.");
           }
-          if (this.profileSchedule) {
-            this.item=this.profileSchedule;
-            this.profileSchedule=null;
-            this.page="Rotation";
-            this.editingStages=false;
-            break;
-          }
-          await this.command({op:"save", section:"everyday", value:this.item, revision:this.data.revision});
-          this.dirty = false;
+          this.item = this.profileSchedule;
+          this.profileSchedule = null;
+          this.page = "Rotation";
           this.editingStages = false;
-          this.message("Everyday saved.");
           break;
         }
-        case "playStage":
-          if (this.dirty) throw Error("Save the profile first.");
-          if (this.saved.schedules && !this.data.selection.eligible.includes(this.saved.schedules) &&
-            !window.confirm("This schedule is outside its dates or manual only. Play it now?")) return;
-          await this.command({op:"play_everyday",key:this.saved.schedules,confirm_manual:true,profile:this.selected,stage:arg,revision:this.data.revision,...(session ? {token:session.token} : {})});
-          return;
-        case "playCurrent":
         case "play": {
-          const current = action === "playCurrent";
-          const [section, key] = current ? ["schedules", arg] : arg.split("/");
+          const [sectionName, key] = this.main.querySelector("#play-choice").value.split("/");
+          if (!key) return;
+          const current = sectionName === "current";
+          const section = current ? "schedules" : sectionName;
+          const [profile, stage] = this.main.querySelectorAll("[data-stage-picker] select");
           const manual = !current && section === "schedules" && this.data.selection &&
             !this.data.selection.eligible.includes(key);
           if (manual && !window.confirm("This preset is outside its dates or manual only. Play it now?")) return;
+          if (profile?.value) {
+            await this.command({
+              op: "play_everyday", key, profile: Number(profile.value), stage: stage.value,
+              confirm_manual: manual, revision: this.data.revision, ...(session ? {token: session.token} : {}),
+            });
+            return;
+          }
           await this.command({
             op: current ? "play_current" : "play", section, key, revision: this.data.revision,
             ...(session ? {token:session.token} : {}),
@@ -2530,15 +2695,16 @@ export class StudioEditor {
         case "sync": {
           const latest = await this.request({ op: "status" });
           if (session !== this.data?.session || this.busy) return;
-          if (["Shows", "Schedules", "Everyday"].includes(this.page) &&
-              (latest.revision !== this.data.revision || !same(latest.selection, this.data.selection))) {
+          if (["Home", "Shows", "Schedules"].includes(this.page) &&
+              (latest.revision !== this.data.revision || !same(latest.selection, this.data.selection) ||
+               (this.page === "Home" && this.homeDate !== this.localDate()))) {
             this.accept(await this.request({ op: "load" }));
             return;
           }
           if (same(latest.session, session)) return;
           this.data.session = latest.session;
           this.updateBanner();
-          if (session && !latest.session) this.message(latest.notice || "Session ended.");
+          if (session && !latest.session && this.page === "Home") this.message(latest.notice || "Session ended.");
           return;
         }
         case "refresh":
@@ -2552,17 +2718,30 @@ export class StudioEditor {
             return;
           }
           if (!this.leave()) return;
-          if (arg==="Everyday") {
-            const fallback=Object.entries(this.data.schedules).find(([,s])=>s.default);
-            if(fallback) {
-              this.go("Rotation");
-              this.saved.schedules=fallback[0];
-              this.item=structuredClone(fallback[1]);
-              break;
-            }
-          }
           this.go(arg);
           break;
+        case "controllerStatus":
+          this.go("Controllers");
+          break;
+        case "mapZones":
+          this.go("Setup");
+          this.zonesOpen = true;
+          break;
+        case "showPreview": {
+          const [section, key] = arg.split("/");
+          this.go("Editor");
+          this.item = editShow(this.data[section][key]);
+          this.previewOnly = arg;
+          break;
+        }
+        case "copyId":
+          try {
+            await navigator.clipboard.writeText(arg);
+            this.message("Automation ID copied.");
+          } catch {
+            window.prompt("Copy automation ID", arg);
+          }
+          return;
         case "clearFilters":
           this.showQuery = this.scheduleFilter = "";
           this.render();
@@ -2626,8 +2805,17 @@ export class StudioEditor {
           );
           break;
         }
-        case "setupView":
-          this.zonesOpen = arg === "zones";
+        case "setupView": {
+          const mapping = arg === "sections" || arg === "zones";
+          if (mapping && this.page === "Setup") {
+            this.zonesOpen = arg === "zones";
+          } else {
+            if (!this.leave()) return;
+            this.go(mapping ? "Setup" : arg === "attributes" ? "Attributes" : "Controllers");
+            if (mapping) this.zonesOpen = arg === "zones";
+            if (arg === "attributes") this.item = { fields: structuredClone(this.data.fields ?? []) };
+          }
+        }
           break;
         case "checkZones":
           await this.command({ op: "check_zones", key: this.device });
@@ -2680,7 +2868,9 @@ export class StudioEditor {
         }
         case "mapDevice":
           if (this.leave()) {
+            const zones = this.zonesOpen;
             this.openMap(arg);
+            this.zonesOpen = zones;
             this.dirty = false;
           }
           break;
@@ -2930,7 +3120,9 @@ export class StudioEditor {
           const offset = this.main.getBoundingClientRect().top - host.getBoundingClientRect().top;
           if (offset < 0) host.scrollTop += offset;
         }
-        this.main.querySelector(".scope-menu select").focus({ preventScroll: true });
+        // Focusing a native select during a tap opens the picker on mobile.
+        const arrow = source?.closest(".scope-bar") && source.getAttribute("aria-label");
+        if (arrow) this.main.querySelector(`.scope-bar button[aria-label="${CSS.escape(arrow)}"]`)?.focus({ preventScroll: true });
       }
     } catch (err) {
       if (action === "refresh") {

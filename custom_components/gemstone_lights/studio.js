@@ -78,7 +78,7 @@ layout.innerHTML = `
         <use href="#roof" fill="none" stroke="#ffdf91" stroke-linecap="round" stroke-dasharray=".1 28.1" stroke-width="6"/>
       </svg>
     </div>
-    <footer><div class="heading">
+    <footer hidden><div class="heading">
       <h2 id="controllers">Controllers</h2>
       <button type="button"><ha-icon icon="mdi:refresh"></ha-icon>Refresh</button>
     </div>
@@ -120,6 +120,7 @@ class RooflineStudioPanel extends HTMLElement {
     if (previous && previous.user?.id !== value.user?.id) {
       this.controllers = null;
       this.list.replaceChildren();
+      this.list.closest("footer").hidden = true;
       this.editor.reset();
       this.load();
       return;
@@ -135,6 +136,7 @@ class RooflineStudioPanel extends HTMLElement {
       this.controllers?.some(({ entity_id }) => previous.states[entity_id] !== value.states[entity_id])
     ) {
       this.renderControllers();
+      this.editor.updateHealth();
     }
   }
 
@@ -169,6 +171,8 @@ class RooflineStudioPanel extends HTMLElement {
     } catch {
       if (request !== this.request) return;
       this.controllers = null;
+      if (!this.editor.data || this.editor.page === "Controllers") this.list.closest("footer").hidden = false;
+      else this.editor.message("Connection lost. Reconnect to refresh Studio.", true);
       this.list.replaceChildren(
         element("p", "notice", "Couldn’t load controllers. Check your connection and refresh."),
       );
@@ -178,6 +182,12 @@ class RooflineStudioPanel extends HTMLElement {
         this.list.setAttribute("aria-busy", "false");
       }
     }
+  }
+
+  online({ entity_id, available }) {
+    const state = this._hass.states[entity_id];
+    return this._hass.connected !== false &&
+      (state ? !["unknown", "unavailable"].includes(state.state) : available);
   }
 
   renderControllers() {
@@ -194,9 +204,7 @@ class RooflineStudioPanel extends HTMLElement {
     this.list.replaceChildren(
       ...this.controllers.map(({ entity_id, name, zones, available }) => {
         const state = this._hass.states[entity_id];
-        const online =
-          this._hass.connected !== false &&
-          (state ? !["unknown", "unavailable"].includes(state.state) : available);
+        const online = this.online({ entity_id, available });
         const row = element("div", "row");
         const icon = element("ha-icon", "");
         icon.setAttribute("icon", "mdi:led-strip-variant");

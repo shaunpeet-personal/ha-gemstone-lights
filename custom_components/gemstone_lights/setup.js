@@ -389,7 +389,7 @@ export const setupStyles = `
   .setup-tools {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:10px}
   .setup-tools label,.setup-tools select {margin:0}
   .setup-tools button {min-width:44px;gap:6px}
-  .setup-top {position:sticky;top:4px;z-index:1;overflow:hidden;border-radius:16px;
+  .setup-top {margin-bottom:12px;overflow:hidden;border-radius:16px;
     background:linear-gradient(160deg,#10243b,#153c51);color:white}
   .setup-top canvas {width:100%;height:clamp(112px,18dvh,195px);background:none}
   .setup-camera {display:flex;align-items:center;padding:0 14px 6px 7px;gap:10px}
@@ -398,13 +398,16 @@ export const setupStyles = `
   .unmapped .glyph {width:16px}
   .gaps h3 {margin:16px 0 5px}
   .gaps p {user-select:text;line-height:1.65}
-  :host:has(.setup-top) {scroll-padding-top:calc(clamp(112px,18dvh,195px) + 52px)}
   .setup-top label {display:flex;flex:1;min-width:68px;align-items:center;margin:0 0 0 5px}
   .setup-top input {min-width:0;flex:1;margin:0;padding:0;height:38px;min-height:38px;accent-color:#76ebd4}
   .section-choice {display:flex;gap:6px;align-items:center}
   .section-choice .scope-bar {flex:1;min-width:0;margin:0}
   .section-choice > button {width:44px;font-size:1.4rem;line-height:1}
-  .setup-tabs {display:flex;gap:6px;margin:12px 0}
+  .setup-tabs {display:flex;gap:5px;margin:-6px 0 14px}
+  .setup-tabs button {padding-inline:6px;line-height:1.1}
+  .setup-tabs .glyph {width:19px;height:19px}
+  @media(max-width:730px) { .setup-tabs span {display:none} }
+  @media(max-width:610px) {nav {justify-content:space-between} nav [data-arg="Setup"] {margin-left:0}}
   .setup-tabs button {flex:1;border:1px solid var(--line)}
   .visually-hidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .zone-status:empty,.bulb-dialog #wire:empty {display:none}
@@ -459,10 +462,14 @@ export const setupStyles = `
     nav button {flex:none}
     .range-summary {font-size:.85rem}
   }
-  @media(max-height:490px) { .setup-top {position:relative;top:auto} }
+
 `;
 
 export const helpPage = `<h1>Help</h1>
+  <details class="paper"><summary>Home and playback</summary>
+    <p>Power starts the current schedule under Home Assistant control. Choose a show or schedule and press Play to take manual control. Stop restores previous playback. Power off switches off the lights Studio still controls.</p>
+    <p>Tap a count to open its list. Controllers opens connection status. The mapping total includes hidden sections and excluded bulbs.</p>
+  </details>
   <details class="paper"><summary>Map a section</summary>
     <p>In Setup, choose a controller and add a section for each straight run or gable. Start and end on the same output, in either order. They can be the same bulb.</p>
     <p>Choose Front, Right, Rear or Left as you face the building. Tap the pencil to name a section. Tap the green and red numbers to edit the wiring.</p>
@@ -484,11 +491,11 @@ export const helpPage = `<h1>Help</h1>
     <p>Mirror another run appears when two sections have equal visible counts and the destination is manually positioned.</p>
   </details>
   <details class="paper"><summary>Show Zones and native effects</summary>
-    <p>Under Setup, open Show Zones. Review suggestions from Gemstone or combine sections and individual bulbs. A dash marks a partly selected section. Hidden bulbs rule out a native zone that contains them.</p>
-    <p>Static colours follow your selection order. Effects require an exact match on the controller. Create any missing zone in the Gemstone app using the displayed numbers, then select Check again. Names can differ.</p>
+    <p>Under Setup, open Show Zones. Review suggestions from Gemstone or combine sections. For individual bulbs open Advanced and edit Bulb ranges. A dash marks a partly selected section. Hidden bulbs rule out a native zone that contains them.</p>
+    <p>Static colours follow your selection order. Effects require an exact match on the controller. Create any missing zone in the Gemstone app using the displayed numbers, then tap the refresh icon beside the link status. Names can differ.</p>
   </details>
   <details class="paper"><summary>Design and preview a show</summary>
-    <p>Search Shows by name, group, effect or schedule. Choose a schedule to see its shows, or Unscheduled to find shows outside every schedule. Tap a row to edit. Play starts the show and Stop restores the previous lights.</p>
+    <p>Search Shows by name, group, effect or schedule. Choose a schedule to see its shows, or Unscheduled to find shows outside every schedule. Tap a row to edit. Preview opens the on-screen 3D view without operating the lights.</p>
     <p>Full show controls master brightness and Home Assistant overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
     <p>In Zones &amp; bulbs, choose Show Zones across controllers. Use Edit selection for track sections, patterns and individual numbers. Each physical bulb can appear once in a show. Each selection starts the palette from the beginning.</p>
     <p>Tap a static bulb in Editing or use the bulb icon. Pick a number, include or exclude it and set its brightness. A dot marks an override. Use group level clears it. Choose Done to keep your edits.</p>
@@ -496,17 +503,17 @@ export const helpPage = `<h1>Help</h1>
     <p>Open ⋮ on a show or draft and choose Duplicate show or Duplicate draft to make a separate copy. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
     <p>Stationary and Moving use one native zone per selection, up to four per controller. The screen previews the palette. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
   </details>
-  <details class="paper"><summary>Schedules and HA attributes</summary>
+  <details class="paper"><summary>Schedules and custom attributes</summary>
     <p>Choose one Default schedule for dates with no unique match. Leave its dates blank for year-round use. A timed rotation changes shows after a set interval. Profiles and stages keep one profile until stopped. Each schedule has its own stages.</p>
-    <p>In Setup → HA attributes, add a name, a permanent lowercase key and a type. Set a default if needed. In Full show or a schedule, choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults. Direct Play has no schedule values.</p>
+    <p>In Setup → Custom Attributes, add a name, a permanent lowercase key and a type. Set a default if needed. In Full show or a schedule, choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults. Direct Play has no schedule values.</p>
   </details>
-  <details class="paper"><summary>Everyday and the Studio switch</summary>
-    <p>Open Default or choose a schedule with Profiles and stages. Use Edit profiles and stages to name and order the signals shared by that schedule’s profiles. The first stage starts the lights. Adding a stage copies the last choice in each profile.</p>
+  <details class="paper"><summary>Profiles and the Studio switch</summary>
+    <p>In Schedules, open a schedule with Profiles and stages. Use Edit profiles and stages to name and order the signals shared by that schedule’s profiles. The first stage starts the lights. Adding a stage copies the last choice in each profile.</p>
     <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides in Full show to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
     <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant controls timing with Set lighting stage. Send the stage name or its HA ID. The ID stays the same if you rename a stage. Unknown values leave the lights alone.</p>
-    <p>Power starts the matching schedule. With no match or a tie it uses the eligible default. Tap Play on a show, schedule or stage to take manual control. Stop restores the original lights. Power off turns off lights Studio still controls.</p>
-    <p>For a temporary override, enable direct HA activation on a shared show and copy its ID. Start temporary show expires automatically. End temporary show resumes the previous lighting sooner. A new manual choice cancels the return.</p>
+    <p>Power starts the matching schedule. With no match or a tie it uses the eligible default. On Home, choose a show or schedule and tap Play for manual control. Select a staged schedule by name to choose a specific profile and stage. Stop restores the original lights. Power off turns off lights Studio still controls.</p>
+    <p>For a temporary override, enable direct HA activation on a shared show. Open its ⋮ menu and choose Copy automation ID. Start temporary show expires automatically. End temporary show resumes the previous lighting sooner. A new manual choice cancels the return.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>
-    <p>Choose shows, one duration and a random or fixed order. Dates determine which preset is current. Use Play and Stop yourself or set daily triggers in Home Assistant. Dates alone never start the lights.</p>
+    <p>The default appears first in Schedules. A single matching season takes priority. Home shows the current choice and the next scheduled start date. Set daily triggers in Home Assistant. Dates alone never start the lights.</p>
   </details>`;
