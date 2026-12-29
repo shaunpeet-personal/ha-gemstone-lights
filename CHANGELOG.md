@@ -1,12 +1,19 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.11
+
+- Choose a default schedule. Any schedule can rotate shows or select a profile with HA-controlled stages. Existing Everyday profiles become the default.
+- Define optional HA attributes centrally. Explicit show values take priority over schedule values and Setup defaults.
+- Temporarily play another show, preserve unselected static bulbs and resume on clearance or timeout. Manual takeover cancels the pending return.
+- [Upgrade from RC9 or earlier](ROOFLINE_STUDIO.md#upgrade-to-rc11). Back up first. Restore the pre-upgrade library to roll back after saving changes.
+
 ## Roofline Studio 1.9.0-rc.9
 
 - Define Everyday stages and their order. Choose a show, brightness and
   animation speed per profile, or ignore a later stage for that profile.
 - Keep RC8 stage IDs across renames. Invalid stage signals leave lights
   and profile rotation unchanged without interrupting the HA automation.
-- [Upgrade RC1 through RC8 in place](ROOFLINE_STUDIO.md#upgrade-to-rc9).
+- [Upgrade RC1 through RC8 in place](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.9/ROOFLINE_STUDIO.md#upgrade-to-rc9).
   Back up before installing. Restore the backup if reverting after editing Everyday.
 
 ## Roofline Studio 1.9.0-rc.8
