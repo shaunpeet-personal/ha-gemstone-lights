@@ -516,6 +516,67 @@ async def test_controller_labels_preserve_shared_show(workspace, vendor, hass):
     assert (await workspace())["revision"] == 1
 
 
+async def test_native_options_survive_save_and_play(workspace, vendor, hass):
+    # Given two independent native effects and a rocket using the white channel.
+    (key,) = (await workspace())["controllers"]
+    show = design(
+        key,
+        animation="fireworks",
+        zone="front",
+        bulbs=[11, 12, 13],
+        effect_settings={"count": 6, "travel": 35, "rocket_color": 0x80432211},
+    )
+    show["groups"] += design(
+        key,
+        animation="tremor",
+        zone="back",
+        bulbs=[14, 15, 16],
+        effect_settings={"intensity": 40},
+    )["groups"]
+    # When HA plays the shared document.
+    await workspace("save", section="shows", key=SHOW, revision=0, value=show)
+    await action(hass, "start_show", show_id=SHOW)
+    # Then only the matching v0 parameters go to each native zone.
+    first, second = vendor.writes[0][3]["architectural"]["zonePatterns"]
+    assert first["pattern"]["extraParameters"] == {
+        "version": 0,
+        "0": {"name": "Firework Count", "value": 6},
+        "1": {"name": "Rocket Color", "value": 0x80432211},
+        "2": {"name": "Rocket Travel %", "value": 35},
+    }
+    assert second["pattern"]["extraParameters"] == {
+        "version": 0,
+        "0": {"name": "Intensity Percentage", "value": 40},
+    }
+
+
+async def test_reject_unknown_or_incompatible_effect_settings(workspace, vendor):
+    # Given an exact native zone and invalid or mismatched options.
+    (key,) = (await workspace())["controllers"]
+    valid = {"count": 2, "travel": 50, "rocket_color": 0x123456}
+    # When a stale client changes effect, omits fields or supplies invalid values.
+    for animation, options in [
+        ("wave", valid),
+        ("fireworks", {"count": 2}),
+        ("fireworks", {**valid, "count": False}),
+        ("fireworks", {**valid, "travel": 101}),
+        ("fireworks", {**valid, "rocket_color": 2**32}),
+        ("tremor", valid),
+        ("tremor", {"intensity": -1}),
+        ("tremor", {"intensity": 20, "version": 1}),
+    ]:
+        value = design(
+            key,
+            animation=animation,
+            zone="front",
+            bulbs=[11, 12, 13],
+            effect_settings=options,
+        )
+        await workspace("preview", value=value, error="invalid_format")
+    # Then no unsupported parameter reaches the controller or library.
+    assert not vendor.writes and not (await workspace())["shows"]
+
+
 async def test_native_preview_background(workspace, vendor):
     # Given a native group from a show saved before background editing.
     (key,) = (await workspace())["controllers"]
@@ -530,6 +591,7 @@ async def test_native_preview_background(workspace, vendor):
     assert len(vendor.writes) == 1
     pattern = vendor.writes[0][3]["architectural"]["zonePatterns"][0]["pattern"]
     assert pattern["backgroundColor"] == 0
+    assert "extraParameters" not in pattern
 
 
 async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, freezer):

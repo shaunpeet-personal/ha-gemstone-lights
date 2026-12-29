@@ -1136,6 +1136,44 @@ test("one Animation section filters effects and keeps the active native zone", a
   assert.equal(g.bulb_levels, undefined);
 });
 
+test("custom settings follow their effect and decimal brightness keeps precision", async (t) => {
+  // Given a saved animation with no custom settings.
+  const { page, click, fold } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => window.workspace.effects.push("fireworks", "tremor"));
+  await click("Refresh");
+  await click("Open");
+  await page.getByLabel("Master brightness").fill("45.9");
+  await click("Previous group");
+  await fold("animation").click();
+  const effect = page.getByRole("combobox", { name: "Effect", exact: true });
+  const custom = page.getByLabel("Custom settings");
+  // When the operator edits the rocket colour, then changes the effect.
+  await effect.selectOption("fireworks");
+  assert.equal(await custom.isChecked(), false);
+  await custom.check();
+  await page.getByLabel("Firework count").fill("6");
+  await page.getByLabel("Rocket travel (%)").fill("35");
+  await page.getByLabel("Rocket colour", { exact: true }).fill("#112243");
+  await page.getByLabel("Rocket white").fill("128");
+  await click("Save draft");
+  await click("Stationary");
+  await effect.selectOption("tremor");
+  assert.equal(await custom.isChecked(), false);
+  await custom.check();
+  await page.getByLabel("Intensity (%)").fill("40");
+  await click("Save draft");
+  await click("Static");
+  await click("Save draft");
+  // Then the drafts keep only their own settings. No controller action was sent.
+  const saves = await page.evaluate(() => window.commands.filter((m) => m.op === "save").map((m) => m.value));
+  assert.equal(saves[0].brightness, 117);
+  assert.deepEqual(saves[0].groups[1].effect_settings, { count: 6, travel: 35, rocket_color: 0x80432211 });
+  assert.deepEqual(saves[1].groups[1].effect_settings, { intensity: 40 });
+  assert.equal(saves[2].groups[1].effect_settings, undefined);
+  assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load", "load", "save", "save", "save"]);
+});
+
 test("individual static levels update both previews and survive selection edits", async (t) => {
   // Given a dim static group with one bright bulb and one fully dark bulb.
   const { page, click, fold, capture } = await designer(t);
