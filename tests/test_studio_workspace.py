@@ -446,6 +446,76 @@ async def test_outage_during_stop_and_reload(workspace, vendor, hass, entry, fre
     assert vendor.writes[-1][3]["colorB"]["brightness"] == 70
 
 
+async def test_cloud_fallback_identifies_controller(workspace, vendor, loaded_entry):
+    # Given a saved animation and an online cloud route with stale local settings.
+    (key,) = (await workspace())["controllers"]
+    show = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    await workspace("save", section="shows", key=SHOW, value=show, revision=0)
+    vendor.failures["/device-state/currently-playing"] = 503
+    await loaded_entry.async_refresh()
+    # When the operator tries to start the show.
+    message = await workspace(
+        "play", section="shows", key=SHOW, revision=1, error="studio_error"
+    )
+    # Then the failed route is named without suggesting a firmware upgrade.
+    device = (await workspace())["controllers"][key]
+    assert not device["lan"] and device["available"]
+    assert device["name"] in message and "unavailable locally" in message
+    assert "firmware" not in message and not vendor.writes
+
+
+@pytest.mark.parametrize("refresh", [True, False])
+@pytest.mark.parametrize(
+    ("version", "reason"),
+    [("", "Could not read firmware locally"), ("1.0.9", "1.0.9 is unsupported")],
+)
+async def test_animation_firmware_diagnostics(
+    workspace, vendor, loaded_entry, refresh, version, reason
+):
+    # Given missing or unsupported firmware, either cached or just discovered.
+    ((key, device),) = (await workspace())["controllers"].items()
+    show = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    vendor.settings["hub"]["firmware"] = version
+    if refresh:
+        await loaded_entry.async_refresh()
+    # When a preview checks the latest controller state.
+    message = await workspace("preview", value=show, error="studio_error")
+    # Then distinguish missing information from a real version mismatch.
+    assert device["name"] in message and reason in message
+    assert not vendor.writes and not (await workspace())["session"]
+
+
+async def test_controller_labels_preserve_shared_show(workspace, vendor, hass):
+    # Given long titles with a common prefix and a non-Latin group name.
+    (key,) = (await workspace())["controllers"]
+    show = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    show["groups"][0]["name"] = "流星群 ✨"
+    prefix = "Demonstration lighting collection · "
+    labels = []
+    # When a saved show and two previews use the same playback compiler.
+    show["name"] = prefix + "First"
+    await workspace("save", section="shows", key=SHOW, revision=0, value=show)
+    await action(hass, "start_show", show_id=SHOW)
+    saved = await workspace()
+    labels.append(vendor.writes[-1][3]["architectural"]["name"])
+    await action(hass, "stop_show", show_id=SHOW)
+    for title in [show["name"], prefix + "Second", "X" * 31, "X" * 32]:
+        result = await workspace("preview", value={**show, "name": title})
+        frame = vendor.writes[-1][3]["architectural"]
+        labels.append(frame["name"])
+        pattern = frame["zonePatterns"][0]["pattern"]
+        assert 0 < len(pattern["name"].encode("ascii")) <= 31
+        assert pattern["animation"] == "wave"
+        await workspace("stop", token=result["session"]["token"])
+    # Then the wire labels are stable and distinct while the library retains Unicode.
+    assert labels[0] == labels[1] and len(set(labels)) == 4
+    assert labels[3] == "X" * 31
+    assert all(0 < len(name.encode("ascii")) <= 31 for name in labels)
+    assert saved["session"]["show_name"] == show["name"]
+    assert saved["shows"][SHOW]["groups"][0]["name"] == show["groups"][0]["name"]
+    assert (await workspace())["revision"] == 1
+
+
 async def test_native_preview_background(workspace, vendor):
     # Given a native group from a show saved before background editing.
     (key,) = (await workspace())["controllers"]

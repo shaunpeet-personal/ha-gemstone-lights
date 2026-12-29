@@ -387,7 +387,7 @@ async function designer(t, options = {}) {
   page.on("pageerror", (err) => errors.push(err.message));
   t.after(() => assert.deepEqual(errors, []));
   await installPanel(page);
-  await page.evaluate(({ unmapped, busy }) => {
+  await page.evaluate(({ unmapped, busy, secondary }) => {
     document.body.style.cssText = "margin:0;height:100dvh";
     const panel = document.createElement("gemstone-roofline-studio");
     document.body.append(panel);
@@ -409,7 +409,7 @@ async function designer(t, options = {}) {
         [b]: { ...base, name: "Second", native: {
           edge: { name: "Edge", bulbs: group.bulbs },
           end: { name: "End", bulbs: [6, 7, 8] },
-        }, zones: 2 },
+        }, zones: 2, ...secondary },
       },
       maps: unmapped ? {} : {
         [a]: { counts: [12], runs: [run] },
@@ -1074,6 +1074,24 @@ test("Editing works without maps and folds retain current values", async (t) => 
   assert.deepEqual(await canvas.evaluate(litColours), []);
   assert.equal(await button("Editing").getAttribute("aria-pressed"), "true");
   assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+});
+
+test("Animation distinguishes an unreachable controller from unsupported firmware", async (t) => {
+  // Given the same native zone with three different controller diagnostics.
+  for (const [secondary, reason] of [
+    [{ lan: false, firmware: "" }, "unavailable locally"],
+    [{ lan: true, firmware: "" }, "Could not read firmware locally"],
+    [{ lan: true, firmware: "1.0.9" }, "1.0.9 is unsupported"],
+  ]) {
+    const { page, button, click, fold } = await designer(t, { secondary });
+    // When the operator inspects the animated group.
+    await click("Next group");
+    await fold("animation").click();
+    // Then show the appropriate reason without starting playback.
+    assert.ok((await page.locator('[data-fold="animation"]').innerText()).includes(reason));
+    assert.ok(await button("Moving").isDisabled());
+    assert.deepEqual(await page.evaluate(() => window.commands.map((msg) => msg.op)), ["load"]);
+  }
 });
 
 test("one Animation section filters effects and keeps the active native zone", async (t) => {
