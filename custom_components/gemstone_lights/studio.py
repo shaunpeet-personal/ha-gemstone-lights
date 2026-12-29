@@ -13,7 +13,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 from .studio_library import DOCUMENTS, check_visibility, descriptions, targets
-from .studio_model import EFFECTS, KEY, STAGES, compile_show, identification, integer
+from .studio_model import EFFECTS, KEY, NAME, compile_show, identification, integer
 from .studio_player import PLAYER
 
 PANEL = "gemstone-roofline-studio"
@@ -116,7 +116,7 @@ def websocket_controllers(hass, connection, msg):
         vol.Optional("key"): KEY,
         vol.Optional("revision"): integer(0, 2**53 - 1),
         vol.Optional("token"): KEY,
-        vol.Optional("stage"): vol.In(STAGES),
+        vol.Optional("stage"): NAME,
         vol.Optional("profile"): integer(0, 63),
         vol.Optional("confirm_manual"): bool,
         vol.Optional("value"): dict,

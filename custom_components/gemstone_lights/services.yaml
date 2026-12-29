@@ -7,22 +7,18 @@ set_stage:
   fields:
     stage:
       name: Stage
+      description: Enter a saved Everyday stage name or ID. Unknown values leave lighting unchanged.
       required: true
       selector: &stage_selector
-        select:
-          options:
-            - dusk
-            - twilight
-            - late
-            - overnight
+        text:
 start_everyday:
   name: Start everyday lighting
   description: Start the configured everyday profile, even if a schedule matches.
   fields:
     stage: &starting_stage
       name: Starting stage
+      description: Omit to use the first Everyday stage. An invalid name or ID cancels this start.
       selector: *stage_selector
-      default: dusk
     brightness_pct:
       name: Brightness
       description: Used when a stage has no level and the show permits overrides.

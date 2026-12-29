@@ -16,9 +16,9 @@ from .studio_model import (
     MAP,
     SCHEDULE,
     SHOW,
-    STAGES,
     check_map,
     compile_show,
+    everyday_settings,
     hidden_bulbs,
     show_selections,
 )
@@ -164,17 +164,18 @@ def plan(library, kind, key, devices, **overrides):
 
 
 def check_everyday(data, settings, devices, changed_show=None):
-    """Validate all four frames up front, including references and controller sets."""
+    """Check references, permissions and controller sets for every stage."""
     profiles = settings["profiles"]
     if profiles and settings["selected"] >= len(profiles):
         raise HomeAssistantError("Select an everyday profile.")
     if len({p["name"].casefold() for p in profiles}) != len(profiles):
         raise HomeAssistantError("Use distinct everyday names.")
     for profile in profiles:
-        stages = [profile["stages"][stage] for stage in STAGES]
+        stages = [s for s in profile["stages"].values() if "show" in s]
         if changed_show and not any(s["show"] == changed_show for s in stages):
             continue
         controllers = None
+        checked = set()
         for step in stages:
             show = data["shows"].get(step["show"])
             if not show:
@@ -183,10 +184,17 @@ def check_everyday(data, settings, devices, changed_show=None):
                 raise HomeAssistantError(
                     "Enable brightness overrides or use the saved level."
                 )
+            if "speed" in step and not show["allow_speed"]:
+                raise HomeAssistantError(
+                    "Enable speed overrides or use the saved speed."
+                )
+            if step["show"] in checked:
+                continue
+            checked.add(step["show"])
             frame = plan(data, "show", step["show"], devices)[0]
             if controllers is not None and frame.keys() != controllers:
                 raise HomeAssistantError(
-                    "Use the same controllers across all four stages."
+                    "Use the same controllers across all stages of a profile."
                 )
             controllers = frame.keys()
 
@@ -216,9 +224,7 @@ class StudioLibrary:
                 "revision": self.data["revision"],
                 "shows": self.data["shows"],
                 "schedules": self.data["schedules"],
-                "everyday": self.data.get(
-                    "everyday", {"mode": "fixed", "selected": 0, "profiles": []}
-                ),
+                "everyday": everyday_settings(self.data.get("everyday")),
                 "favourites": {},
                 **self.data["users"].get(user, {"maps": {}, "drafts": {}}),
             }
@@ -239,6 +245,12 @@ class StudioLibrary:
                     "Stop everyday lighting before changing profiles."
                 )
             settings = EVERYDAY(msg["value"])
+            if (
+                "stages" not in msg["value"]
+                and "stages" in next_data.get("everyday", {})
+                and settings["stages"] != next_data["everyday"]["stages"]
+            ):
+                raise HomeAssistantError("Refresh Studio before editing stages.")
             check_everyday(next_data, settings, devices)
             next_data["everyday"] = settings
             await self.commit(next_data)
@@ -261,7 +273,7 @@ class StudioLibrary:
             ):
                 raise HomeAssistantError("Remove this show from schedules first.")
             if section == "shows" and any(
-                step["show"] == key
+                step.get("show") == key
                 for profile in next_data.get("everyday", {}).get("profiles", [])
                 for step in profile["stages"].values()
             ):

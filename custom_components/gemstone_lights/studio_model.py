@@ -218,22 +218,91 @@ SHOW = vol.Schema(
 )
 
 
-STAGES = ("dusk", "twilight", "late", "overnight")
-STAGE = vol.Schema(
-    {"show": KEY, vol.Optional("brightness_pct"): integer(1, 100)}, required=True
-)
-PROFILE = vol.Schema(
-    {"name": NAME, "stages": vol.Schema(dict.fromkeys(STAGES, STAGE), required=True)},
+# Only RC8 documents lack an ordered list of stage definitions.
+_RC8_STAGES = {
+    "dusk": "Dusk",
+    "twilight": "Twilight",
+    "late": "Late evening",
+    "overnight": "Overnight",
+}
+STAGE_ID = vol.All(str, vol.Match(r"^[a-z0-9][a-z0-9_-]{0,79}\Z"))
+STAGE_DEFINITION = vol.Schema({"id": STAGE_ID, "name": NAME}, required=True)
+STAGE_SHOW = vol.Schema(
+    {
+        "show": KEY,
+        vol.Optional("brightness_pct"): integer(1, 100),
+        vol.Optional("speed"): LEVEL,
+    },
     required=True,
 )
-EVERYDAY = vol.Schema(
+STAGE = vol.Any(
+    STAGE_SHOW, vol.Schema({"hold": vol.All(bool, vol.IsTrue())}, required=True)
+)
+PROFILE = vol.Schema(
+    {"name": NAME, "stages": {STAGE_ID: STAGE}},
+    required=True,
+)
+_EVERYDAY = vol.Schema(
     {
         "mode": vol.In(("fixed", "random", "ordered")),
         "selected": integer(0, 63),
+        vol.Optional("stages"): vol.All([STAGE_DEFINITION], vol.Length(min=1)),
         "profiles": vol.All([PROFILE], vol.Length(max=64)),
     },
     required=True,
 )
+
+
+def everyday_settings(settings):
+    """Expose old profiles without changing stored keys or writing on read."""
+    if settings is None:
+        return {
+            "mode": "fixed",
+            "selected": 0,
+            "stages": [{"id": "default", "name": "Default"}],
+            "profiles": [],
+        }
+    if "stages" in settings:
+        return settings
+    return {
+        **settings,
+        "stages": [{"id": key, "name": name} for key, name in _RC8_STAGES.items()],
+    }
+
+
+def check_stages(value):
+    """Names and stable automation IDs must resolve to exactly one stage."""
+    settings = everyday_settings(value)
+    keys = set()
+    taken = {"unknown", "unavailable", "none", "null"}
+    for stage in settings["stages"]:
+        aliases = {stage["id"], stage["name"].casefold()}
+        if aliases & taken:
+            raise HomeAssistantError(
+                "Choose distinct stage names and IDs. Avoid missing-state values."
+            )
+        taken.update(aliases)
+        keys.add(stage["id"])
+    if any(p["stages"].keys() != keys for p in settings["profiles"]):
+        raise vol.Invalid("Each profile needs a setting for each stage")
+    first = settings["stages"][0]["id"]
+    for profile in settings["profiles"]:
+        if profile["stages"][first].get("hold"):
+            raise HomeAssistantError(f"Choose a starting show for {profile['name']}.")
+    return settings
+
+
+EVERYDAY = vol.All(_EVERYDAY, check_stages)
+
+
+def resolve_stage(settings, value):
+    """A template may produce a missing state or a non-string."""
+    if isinstance(value, str):
+        key = value.strip().casefold()
+        for stage in settings["stages"]:
+            if key in (stage["id"], stage["name"].casefold()):
+                return stage["id"]
+    return None
 
 
 def check_dates(item):

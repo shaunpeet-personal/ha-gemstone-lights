@@ -20,14 +20,16 @@ from .state import matches_playback
 from .storage import GemstoneStore
 from .studio_library import StudioLibrary, descriptions, plan, targets
 from .studio_model import (
-    STAGES,
     eligible,
+    everyday_settings,
     identification,
+    resolve_stage,
     schedule_selection,
     selections,
 )
 
 _LOGGER = logging.getLogger(__name__)
+DEFAULT_STAGE = object()
 PREVIEW_SECONDS = {"identify": 90, "preview": 900}
 STUDIO_CHANGED = f"{DOMAIN}_studio_changed"
 
@@ -312,9 +314,7 @@ class StudioPlayer:
             }
         return {
             "shows": shows,
-            "everyday": deepcopy(
-                data.get("everyday", {"mode": "fixed", "profiles": [], "selected": 0})
-            ),
+            "everyday": deepcopy(everyday_settings(data.get("everyday"))),
             "schedules": {
                 key: {
                     "name": item["name"],
@@ -339,13 +339,23 @@ class StudioPlayer:
         resolved,
         *,
         everyday=False,
-        stage=STAGES[0],
+        stage=DEFAULT_STAGE,
         options=None,
         user=None,
         takeover=None,
         profile=None,
     ):
         """Select once per activation. A repeated automation cannot seize a manual session."""
+        settings = everyday_settings(self.library.data.get("everyday"))
+        if stage is DEFAULT_STAGE:
+            stage = settings["stages"][0]["id"]
+        else:
+            stage = resolve_stage(settings, stage)
+            if stage is None:
+                if user is not None:
+                    raise HomeAssistantError("Choose a saved Everyday stage.")
+                _LOGGER.warning("Ignored Studio start with an invalid Everyday stage")
+                return
         if self.session and not takeover:
             if self.session["kind"] in PREVIEW_SECONDS or self.session["restoring"]:
                 raise HomeAssistantError(
@@ -365,8 +375,7 @@ class StudioPlayer:
                 automatic=True,
             )
             return
-        settings = self.library.data.get("everyday", {})
-        profiles = settings.get("profiles", [])
+        profiles = settings["profiles"]
         conflict = not everyday and len(selection["candidates"]) > 1
         if not profiles:
             if conflict:
@@ -385,7 +394,7 @@ class StudioPlayer:
                 profile = settings["selected"]
         if not 0 <= profile < len(profiles):
             raise HomeAssistantError("Select an everyday profile.")
-        await self.play_stage(
+        started = await self.play_stage(
             profile,
             stage,
             options,
@@ -394,6 +403,8 @@ class StudioPlayer:
             takeover=takeover,
             automatic=not everyday,
         )
+        if not started:
+            return
         if conflict:
             self.notice = "Multiple schedules match. Playing everyday lighting."
         if ordered:
@@ -408,7 +419,13 @@ class StudioPlayer:
         if not session or session["restoring"] or session["user"] is not None:
             return
         active = session.get("everyday")
-        if not active or active["stage"] == stage:
+        if not active:
+            return
+        stage = resolve_stage(everyday_settings(self.library.data["everyday"]), stage)
+        if stage is None:
+            _LOGGER.warning("Ignored invalid Everyday stage")
+            return
+        if active["stage"] == stage:
             return
         await self.play_stage(
             active["index"],
@@ -433,9 +450,14 @@ class StudioPlayer:
     ):
         profile = self.library.data["everyday"]["profiles"][index]
         step = profile["stages"][stage]
+        if step.get("hold"):
+            if user is not None:
+                raise HomeAssistantError("Choose a stage with a show to play.")
+            return False
         levels = dict(options)
-        if "brightness_pct" in step:
-            levels["brightness_pct"] = step["brightness_pct"]
+        for field in ("brightness_pct", "speed"):
+            if field in step:
+                levels[field] = step[field]
         frame = plan(
             self.library.data, "show", step["show"], descriptions(resolved), **levels
         )[0]
@@ -451,6 +473,7 @@ class StudioPlayer:
             takeover=takeover,
             automatic=automatic,
         )
+        return True
 
     async def turn_off(self, resolved):
         """Explicit switch Off may end manual lighting, never a preview or a foreign frame."""

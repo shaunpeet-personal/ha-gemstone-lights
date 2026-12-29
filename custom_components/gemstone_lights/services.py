@@ -12,10 +12,20 @@ from homeassistant.helpers import service
 from .catalog import checked_content
 from .const import DOMAIN
 from .studio_library import descriptions, targets
-from .studio_model import KEY, LEVEL, STAGES, integer
-from .studio_player import PLAYER
+from .studio_model import KEY, LEVEL, integer
+from .studio_player import DEFAULT_STAGE, PLAYER
 
 _KIND = vol.In(["pattern", "design", "zone"])
+# Templates can produce non-text values. Resolve against saved stages under the
+# player lock so a bad signal cannot abort the rest of an HA automation.
+_STAGE_FIELDS = {vol.Optional("stage"): object, vol.Optional("mode"): object}
+
+
+def requested_stage(data, default=None):
+    """Accept mode as an alias. Two competing parameters are ambiguous."""
+    if "stage" in data and "mode" in data:
+        return None
+    return data.get("stage", data.get("mode", default))
 
 
 def register_services(hass):
@@ -47,7 +57,7 @@ def register_services(hass):
                     await player.turn_on(
                         resolved,
                         everyday=item == "everyday",
-                        stage=call.data.get("stage", STAGES[0]),
+                        stage=requested_stage(call.data, DEFAULT_STAGE),
                         options=options,
                     )
                     return
@@ -81,14 +91,14 @@ def register_services(hass):
     async def set_stage(call):
         player = hass.data[PLAYER]
         async with player.lock:
-            await player.set_stage(call.data["stage"], targets(hass))
+            await player.set_stage(requested_stage(call.data), targets(hass))
 
     service.async_register_admin_service(
         hass,
         DOMAIN,
         "set_stage",
         set_stage,
-        vol.Schema({vol.Required("stage"): vol.In(STAGES)}),
+        vol.Schema(_STAGE_FIELDS),
     )
 
     for kind in ("show", "schedule", "current_schedule", "everyday"):
@@ -105,7 +115,7 @@ def register_services(hass):
             vol.Schema(
                 {
                     **fields,
-                    **({vol.Optional("stage"): vol.In(STAGES)} if routed else {}),
+                    **(_STAGE_FIELDS if routed else {}),
                     vol.Optional("brightness_pct"): integer(0, 100),
                     vol.Optional("speed"): LEVEL,
                 }
