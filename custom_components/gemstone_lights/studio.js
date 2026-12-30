@@ -214,7 +214,12 @@ class RooflineStudioPanel extends HTMLElement {
         const detail = element("details", "");
         const start = new Date(row.started).toLocaleTimeString();
         const browser = this.report.browser.find(b => b.request === row.request && row.request);
-        const title = start+" · "+row.action.replaceAll("_"," ")+" · "+duration(row.total_ms);
+        const writes = row.events.filter(e => ["play","power"].includes(e.step) && e.sent_ms != null);
+        const sent = writes.map(e => e.sent_ms);
+        const range = sent.length && Math.min(...sent) !== Math.max(...sent)
+          ? duration(Math.min(...sent))+"–"+duration(Math.max(...sent)) : duration(sent[0]);
+        const title = [start, row.action.replaceAll("_"," "), sent.length && "Sent "+range,
+          "Total "+duration(row.total_ms)].filter(Boolean).join(" · ");
         const summary = element("summary", row.outcome === "ok" ? "" : "issue",
           title + (row.outcome === "ok" ? "" : " · "+row.outcome.replaceAll("_"," ")));
         const metrics = ["Queue "+duration(row.queue_ms), "HA loop lag "+duration(row.loop_lag_ms)];
