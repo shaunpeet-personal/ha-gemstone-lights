@@ -753,7 +753,6 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise HomeAssistantError(
                     "Cannot verify controller outputs over LAN. Check the connection."
                 ) from None
-        self._remember_settings(device_id, settings)
         if animated:
             require_animation_firmware(settings.get("firmware"))
         if settings.get("pixelCount") != counts:
@@ -761,6 +760,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise HomeAssistantError(
                 "Controller outputs changed. Refresh before applying."
             )
+        # Only a verified layout can replace the cached one. A rejected
+        # handoff must leave the current show's restoration path intact.
+        self._remember_settings(device_id, settings)
 
     def _studio_write_delay(self, device_id):
         return LOCAL_WRITE_GAP - (monotonic() - self._last_write.get(device_id, 0))
