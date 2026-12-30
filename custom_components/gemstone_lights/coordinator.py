@@ -64,7 +64,8 @@ from .studio_timings import PollHistory, elapsed, http_trace, mark, measure
 
 _LOGGER = logging.getLogger(__name__)
 _COMMAND_SETTLE_SECONDS = 5
-_SETTINGS_INTERVAL = timedelta(minutes=5)
+_SETTINGS_RETRY_MIN = timedelta(minutes=1)
+_SETTINGS_RETRY_MAX = timedelta(minutes=15)
 _POLL_GRACE_SECONDS = 0.45
 _REBOOT_GRACE = timedelta(seconds=90)
 # Studio can retry a missed read or verify an uncertain write directly.
@@ -159,7 +160,8 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._poll_reads: dict[str, tuple[str, asyncio.Timeout]] = {}
         self._poll_history: dict[str, PollHistory] = {}
         self._explicit_refreshes: set[asyncio.Task] = set()
-        self._settings_due: dict[str, datetime] = {}
+        self._settings_source: dict[str, tuple] = {}
+        self._settings_retry: dict[str, tuple[datetime, timedelta]] = {}
         self._last_write: dict[str, float] = {}
         self._pending_states: dict[str, tuple[float, dict[str, Any]]] = {}
         self._state_aliases: dict[str, dict[str, Any]] = {}
@@ -554,14 +556,14 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         history = self._poll_history.setdefault(device_id, PollHistory())
         with history.record(step) as event:
             if device_id not in (self.data or {}).get(DATA_DEVICES, {}):
-                yield
+                yield event
                 return
             deadline = asyncio.timeout(None)
             try:
                 async with deadline:
                     self._poll_reads[device_id] = (step, deadline)
                     try:
-                        yield
+                        yield event
                     finally:
                         self._poll_reads.pop(device_id, None)
             except TimeoutError as err:
@@ -751,6 +753,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise HomeAssistantError(
                     "Cannot verify controller outputs over LAN. Check the connection."
                 ) from None
+        self._remember_settings(device_id, settings)
         if animated:
             require_animation_firmware(settings.get("firmware"))
         if settings.get("pixelCount") != counts:
@@ -984,7 +987,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         client = GemstoneLocalApi(self._lan_session, host)
         self._local[device_id] = client
-        self._settings_due.pop(device_id, None)
+        self._settings.pop(device_id, None)
+        self._settings_retry.pop(device_id, None)
+        self._settings_source.pop(device_id, None)
         return client
 
     async def _async_enable_local(self, device_id: str) -> None:
@@ -1090,6 +1095,64 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finally:
             self._explicit_refreshes.discard(task)
 
+    def _remember_settings(self, device_id: str, settings: dict[str, Any]) -> bool:
+        """Keep the last complete LAN layout, including a fresh Studio check."""
+        counts = settings.get("pixelCount")
+        if (
+            settings.get("firmware")
+            and isinstance(counts, list)
+            and all(type(n) is int and n >= 0 for n in counts)
+            and any(counts)
+        ):
+            self._settings[device_id] = settings
+            self._settings_retry.pop(device_id, None)
+            return True
+        return False
+
+    async def _async_poll_settings(self, device_id, client, info):
+        """Refresh on discovery changes or demand. Back off only a missing layout."""
+        if not isinstance(client, GemstoneLocalApi):
+            # Preserve the existing Bluetooth transport's refresh policy.
+            try:
+                self._settings[device_id] = await client.async_get_settings()
+            except GemstoneLocalError:
+                pass
+            return
+
+        # Compare successive discovery records. A cloud record lagging behind
+        # the local layout must not trigger repeated GETs.
+        source = (info.get("firmware"), (info.get("hub") or {}).get("pixelCount"))
+        discovered = device_id not in (self.data or {}).get(DATA_DEVICES, {})
+        if discovered or self._settings_source.get(device_id) != source:
+            self._settings_source[device_id] = deepcopy(source)
+            self._settings.pop(device_id, None)
+            self._settings_retry.pop(device_id, None)
+        retry = self._settings_retry.get(device_id)
+        cached = device_id in self._settings and retry is None
+        if asyncio.current_task() in self._explicit_refreshes:
+            reason = "refresh"
+        elif cached or (retry and dt_util.utcnow() < retry[0]):
+            return
+        elif retry:
+            reason = "retry"
+        else:
+            reason = "discovery"
+        try:
+            async with self._poll_read(device_id, client, "settings") as event:
+                event["reason"] = reason
+                settings = await client.async_get_settings()
+        except GemstoneLocalError:
+            pass
+        else:
+            if self._remember_settings(device_id, settings):
+                return
+            self._settings.setdefault(device_id, settings)
+        if not cached:
+            delay = (
+                min(retry[1] * 2, _SETTINGS_RETRY_MAX) if retry else _SETTINGS_RETRY_MIN
+            )
+            self._settings_retry[device_id] = (dt_util.utcnow() + delay, delay)
+
     async def _async_state_for(
         self, device_id: str, info: dict[str, Any]
     ) -> dict[str, Any]:
@@ -1101,36 +1164,13 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 async with self._poll_read(device_id, client, "state"):
                     state = await client.async_get_state()
                 if not self._local_ok.get(device_id):
-                    self._settings_due.pop(device_id, None)
                     _LOGGER.info(
                         "Gemstone %s: using local control at %s", device_id, client.host
                     )
                 self._local_ok[device_id] = True
                 self.recovery.recovered(device_id)
                 self._local_retry_after.pop(device_id, None)
-                # Firmware and wiring seldom change. Keep periodic playback
-                # reads, explicit refresh and every pre-write layout check.
-                due = self._settings_due.get(device_id)
-                if (
-                    not due
-                    or dt_util.utcnow() >= due
-                    or asyncio.current_task() in self._explicit_refreshes
-                ):
-                    self._settings_due.pop(device_id, None)
-                    try:
-                        async with self._poll_read(device_id, client, "settings"):
-                            settings = await client.async_get_settings()
-                        self._settings[device_id] = settings
-                        if (
-                            isinstance(client, GemstoneLocalApi)
-                            and settings.get("firmware")
-                            and settings.get("pixelCount")
-                        ):
-                            self._settings_due[device_id] = (
-                                dt_util.utcnow() + _SETTINGS_INTERVAL
-                            )
-                    except GemstoneLocalError:
-                        pass
+                await self._async_poll_settings(device_id, client, info)
                 return state
             except GemstoneLocalError as err:
                 if isinstance(client, GemstoneLocalApi):

@@ -3279,7 +3279,7 @@ export class StudioEditor {
         }
         case "refresh":
           if (!this.leave()) return;
-          await this.command({ op: "load" });
+          await this.command({ op: "load", refresh: true });
           this.go(this.page);
           break;
         case "nav":

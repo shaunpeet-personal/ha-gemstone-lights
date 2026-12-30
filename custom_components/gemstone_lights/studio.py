@@ -1,5 +1,6 @@
 """Roofline Studio panel shared by loaded Gemstone entries."""
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -118,6 +119,7 @@ def websocket_controllers(hass, connection, msg):
             )
         ),
         vol.Optional("timing_id"): integer(1, 2147483647),
+        vol.Optional("refresh"): bool,
         vol.Optional("section"): vol.In(DOCUMENTS),
         vol.Optional("key"): KEY,
         vol.Optional("revision"): integer(0, 2**53 - 1),
@@ -162,6 +164,11 @@ async def websocket_workspace(hass, connection, msg):
             },
         )
         return
+    if op == "load" and msg.get("refresh"):
+        # The Controllers button requests one refresh per entry. Keep ordinary
+        # panel loads passive and never hold the playback lock during network I/O.
+        coordinators = {target.coordinator for target in targets(hass).values()}
+        await asyncio.gather(*(c.async_refresh() for c in coordinators))
     if op == "check_zones":
         # A slow catalog read must never hold up Stop or automatic restoration.
         target = targets(hass).get(msg.get("key"))
