@@ -144,13 +144,20 @@ async def websocket_workspace(hass, connection, msg):
         return
     if op == "timings":
         # Diagnostics must remain readable while an operation holds the player lock.
+        resolved = targets(hass)
         connection.send_result(
             msg["id"],
             {
                 "operations": list(player.timings.history),
                 "controllers": {
                     player.timings.label(key): value.details["name"]
-                    for key, value in targets(hass).items()
+                    for key, value in resolved.items()
+                },
+                "polls": {
+                    player.timings.label(key): value.coordinator.poll_diagnostics(
+                        value.device
+                    )
+                    for key, value in resolved.items()
                 },
             },
         )

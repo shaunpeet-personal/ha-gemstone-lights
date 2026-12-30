@@ -212,8 +212,8 @@ class RooflineStudioPanel extends HTMLElement {
     reload.disabled = download.disabled = true;
     status.textContent = "Loading…";
     try {
-      const {operations, controllers} = await this.requestData({op:"timings"});
-      this.report = {format:1, captured:new Date().toISOString(), operations, browser:structuredClone(this.browserTimings)};
+      const {operations, controllers, polls = {}} = await this.requestData({op:"timings"});
+      this.report = {format:1, captured:new Date().toISOString(), operations, polls, browser:structuredClone(this.browserTimings)};
       const duration = ms => ms == null ? "pending" : ms < 1000 ? ms+" ms" : (ms/1000).toFixed(2)+" s";
       const rows = operations.map(row => {
         const detail = element("details", "");
@@ -250,6 +250,24 @@ class RooflineStudioPanel extends HTMLElement {
         detail.append(summary,element("small","",metrics.join(" · ")),events);
         return detail;
       });
+      for (const [id, {counts, recent}] of Object.entries(polls)) {
+        if (!recent.length) continue;
+        const detail = element("details", "");
+        const summary = element("summary", "", id+" · Background reads · "+(counts.state || 0)+" state · "+(counts.settings || 0)+" settings");
+        const issues = ["http_5xx","http_4xx","timeout","failed","interrupted"]
+          .filter(k => counts[k]).map(k => counts[k]+" "+k.replace("http_", "HTTP ")).join(" · ");
+        const list = element("ol", "");
+        for (const e of recent) {
+          const item = element("li", ["ok","interrupted"].includes(e.result) ? "" : "issue", "");
+          const status = e.status && "HTTP "+e.status;
+          const note = e.finished_for_studio ? "finished for Studio" : e.result === "ok" || e.status >= 400 ? "" : e.result;
+          item.append(element("time","",new Date(e.started).toLocaleTimeString()),
+            element("span","",[e.step, duration(e.ms), status, note].filter(Boolean).join(" · ")));
+          list.append(item);
+        }
+        detail.append(summary,element("small","",issues || "No failed reads"),list);
+        rows.push(detail);
+      }
       this.timings.querySelector(".history").replaceChildren(...rows);
       status.textContent = rows.length ? Object.entries(controllers).map(([id,name]) => id+" · "+name).join(" / ") : "No actions recorded.";
       download.disabled = false;
