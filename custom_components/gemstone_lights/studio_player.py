@@ -34,6 +34,7 @@ from .studio_model import (
     schedule_selection,
     selections,
 )
+from .studio_timings import PlaybackTimings, controller, mark, measure, outcome
 
 _LOGGER = logging.getLogger(__name__)
 DEFAULT_STAGE = object()
@@ -118,12 +119,37 @@ def overlay_static(base, commands):
     return result
 
 
+async def run_controllers(resolved, keys, operation):
+    """Join every independent worker before any compensation or lock release."""
+    parent = asyncio.current_task()
+    results = {}
+
+    async def worker(key):
+        target = resolved[key]
+        with controller(key):
+            try:
+                async with target.coordinator.studio_worker(target.device, parent):
+                    results[key] = await operation(key, target)
+            except HomeAssistantError as err:
+                mark("controller_error", kind=type(err).__name__)
+                results[key] = err
+
+    if len(keys) == 1:
+        await worker(next(iter(keys)))
+    else:
+        async with asyncio.TaskGroup() as group:
+            for key in keys:
+                group.create_task(worker(key))
+    return results
+
+
 class StudioPlayer:
     """Serialize library changes, HA actions, manual controls and expiration."""
 
     def __init__(self, hass):
         self.hass = hass
         self.lock = asyncio.Lock()
+        self.timings = PlaybackTimings()
         self.library = StudioLibrary(hass)
         self.sequence = GemstoneStore(
             hass, 1, f"{DOMAIN}.studio_sequence", private=True, atomic_writes=True
@@ -223,7 +249,8 @@ class StudioPlayer:
 
     async def persist(self, session):
         try:
-            await self.journal.async_save(session or {})
+            with measure("journal"):
+                await self.journal.async_save(session or {})
         except OSError as err:
             raise HomeAssistantError(
                 "Could not save Studio playback. Check HA storage."
@@ -275,10 +302,11 @@ class StudioPlayer:
                 await self.restore(resolved)
 
     async def timer(self, now):
-        async with self.lock:
+        async with self.timings.operation(self.lock, "timer"):
             if not (session := self.session):
                 return
             if session["restoring"]:
+                mark("retry_restore")
                 self.retry_delay = min(900, self.retry_delay * 2)
                 await self.restore(targets(self.hass))
                 return
@@ -302,6 +330,7 @@ class StudioPlayer:
             if session["kind"] != "schedule":
                 await self.restore(resolved)
                 return
+            mark("advance")
             try:
                 await self.play_saved(
                     "schedule",
@@ -311,7 +340,9 @@ class StudioPlayer:
                     user=session["user"],
                     advance=True,
                 )
-            except HomeAssistantError:
+            except HomeAssistantError as err:
+                outcome("rotation_stopped")
+                mark("advance_failed", kind=type(err).__name__)
                 self.notice = (
                     "Rotation stopped. Check the controller layout and playback."
                 )
@@ -770,7 +801,17 @@ class StudioPlayer:
                 automatic=automatic,
                 manual=manual,
             )
-        frames = plan(data, kind, key, descriptions(resolved), **options)
+        mark("compile")
+        # A cloud status from the last poll need not abort an owned rotation.
+        # Every advance still requires a fresh LAN snapshot, layout and match.
+        frames = plan(
+            data,
+            kind,
+            key,
+            descriptions(resolved),
+            require_online=not advance,
+            **options,
+        )
         if (
             kind == "show"
             and user is None
@@ -900,6 +941,7 @@ class StudioPlayer:
                     session[field] = self.session[field]
         self.notice = None
         self.retry_delay = 30
+        mark("preflight")
         async with AsyncExitStack() as stack:
             routes = [t.coordinator.local_host(t.device) for t in resolved.values()]
             for k in sorted(commands):
@@ -909,16 +951,22 @@ class StudioPlayer:
                     raise HomeAssistantError(
                         "More than one entry points to this controller. Resolve duplicate entries first."
                     )
-                await stack.enter_async_context(
-                    target.coordinator.studio_lock(target.device)
+                preflight(commands[k])
+                with controller(k), measure("device_lock"):
+                    await stack.enter_async_context(
+                        target.coordinator.studio_lock(target.device)
+                    )
+
+            async def prepare(key, target):
+                mark("snapshot")
+                return await target.read_for_playback(
+                    animated=bool(commands[key]["architectural"]["zonePatterns"])
                 )
-            observed = {}
+
+            observed = await run_controllers(resolved, commands, prepare)
             for k, command in commands.items():
-                preflight(command)
-                target = resolved[k]
-                observed[k] = await target.read_for_playback(
-                    animated=bool(command["architectural"]["zonePatterns"])
-                )
+                if isinstance(observed[k], HomeAssistantError):
+                    raise observed[k]
                 if temporary and temporary["idle"] and observed[k]["onState"]:
                     raise HomeAssistantError(
                         "Another source is controlling these lights."
@@ -926,6 +974,7 @@ class StudioPlayer:
                 if continuing and k in self.session["claims"]:
                     claim = self.session["claims"][k]
                     if not matches_playback(observed[k], claim["sent"]):
+                        mark("owner_changed")
                         await self.restore(resolved)
                         raise HomeAssistantError(
                             "Another writer changed playback. Studio stopped."
@@ -964,18 +1013,26 @@ class StudioPlayer:
                             )
                             await target.write(actual, claim["original"])
             await self.persist(session)
+
+            async def send(key, target):
+                await target.write(observed[key], commands[key])
+
             try:
-                for k, command in commands.items():
-                    await resolved[k].write(observed[k], command)
-            except HomeAssistantError as err:
-                if isinstance(err, StudioPartialStart):
-                    self.session["claims"][k]["partial"] = err.playback
-                await self.restore(resolved)
-                name = resolved[k].details["name"]
-                raise HomeAssistantError(f"{name} — {err}") from err
+                results = await run_controllers(resolved, commands, send)
             except asyncio.CancelledError:
                 await self.restore(resolved)
                 raise
+            failures = [key for key in commands if results[key] is not None]
+            if failures:
+                for key in failures:
+                    if isinstance(results[key], StudioPartialStart):
+                        self.session["claims"][key]["partial"] = results[key].playback
+                mark("compensate")
+                await self.restore(resolved)
+                failed = failures[0]
+                err = results[failed]
+                name = resolved[failed].details["name"]
+                raise HomeAssistantError(f"{name} — {err}") from err
             self.changed()
 
     async def restore(self, resolved):
@@ -986,36 +1043,42 @@ class StudioPlayer:
         # An older journal is always interpreted as recovery on startup.
         self.session = session
         self.arm()
-        pending = {}
-        for key, claim in session["claims"].items():
-            if not (target := resolved.get(key)):
-                pending[key] = claim
-                continue
-            try:
-                async with target.coordinator.studio_lock(target.device):
-                    actual = await target.read()
-                    partial = actual == claim.get("partial")
-                    if partial or any(
-                        matches_playback(actual, claim[k])
-                        for k in ("sent", "previous")
-                        if k in claim
-                    ):
-                        await target.coordinator.async_check_studio_layout(
-                            target.device, claim["counts"], animated=False
-                        )
-                        # Recheck the exact frame before undoing only the power change.
-                        power_off = session.get("power_off", False)
-                        await target.write(
-                            actual,
-                            {"onState": False} if power_off else claim["original"],
-                            power_only=partial or power_off,
-                        )
-                    elif session.get("power_off") and not actual["onState"]:
-                        continue
-                    elif not matches_playback(actual, claim["original"]):
-                        self.notice = "Playback changed outside Studio. The newer setting was left in place."
-            except HomeAssistantError:
-                pending[key] = claim
+        mark("restore")
+        claims = session["claims"]
+
+        async def restore_one(key, target):
+            claim = claims[key]
+            actual = await target.read()
+            partial = actual == claim.get("partial")
+            if partial or any(
+                matches_playback(actual, claim[k])
+                for k in ("sent", "previous")
+                if k in claim
+            ):
+                await target.coordinator.async_check_studio_layout(
+                    target.device, claim["counts"], animated=False
+                )
+                power_off = session.get("power_off", False)
+                await target.write(
+                    actual,
+                    {"onState": False} if power_off else claim["original"],
+                    power_only=partial or power_off,
+                )
+                mark("restored")
+            elif session.get("power_off") and not actual["onState"]:
+                mark("already_off")
+            elif not matches_playback(actual, claim["original"]):
+                mark("owner_changed")
+                self.notice = "Playback changed outside Studio. The newer setting was left in place."
+            else:
+                mark("already_restored")
+
+        results = await run_controllers(
+            resolved, [k for k in claims if k in resolved], restore_one
+        )
+        pending = {k: v for k, v in claims.items() if k not in results or results[k]}
+        if pending:
+            outcome("restore_pending")
         if pending and len(pending) != len(session["claims"]):
             _LOGGER.warning(
                 "Some Studio controllers are still waiting for a safe restore"

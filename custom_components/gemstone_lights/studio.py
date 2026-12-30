@@ -15,6 +15,7 @@ from .const import DOMAIN
 from .studio_library import DOCUMENTS, check_visibility, descriptions, targets
 from .studio_model import EFFECTS, KEY, NAME, compile_show, identification, integer
 from .studio_player import PLAYER
+from .studio_timings import mark, outcome
 
 PANEL = "gemstone-roofline-studio"
 MODULE = f"/{DOMAIN}/studio.js"
@@ -112,8 +113,10 @@ def websocket_controllers(hass, connection, msg):
                 "extend",
                 "stop",
                 "status",
+                "timings",
             )
         ),
+        vol.Optional("timing_id"): integer(1, 2147483647),
         vol.Optional("section"): vol.In(DOCUMENTS),
         vol.Optional("key"): KEY,
         vol.Optional("revision"): integer(0, 2**53 - 1),
@@ -132,6 +135,19 @@ async def websocket_workspace(hass, connection, msg):
     player = hass.data[PLAYER]
     user = connection.user.id
     op = msg["op"]
+    if op == "timings":
+        # Diagnostics must remain readable while an operation holds the player lock.
+        connection.send_result(
+            msg["id"],
+            {
+                "operations": list(player.timings.history),
+                "controllers": {
+                    player.timings.label(key): value.details["name"]
+                    for key, value in targets(hass).items()
+                },
+            },
+        )
+        return
     if op == "check_zones":
         # A slow catalog read must never hold up Stop or automatic restoration.
         target = targets(hass).get(msg.get("key"))
@@ -145,7 +161,8 @@ async def websocket_workspace(hass, connection, msg):
         except HomeAssistantError as err:
             connection.send_error(msg["id"], "studio_error", str(err))
             return
-    async with player.lock:
+    action = "save_restart" if "restart_id" in msg else op
+    async with player.timings.operation(player.lock, action, msg.get("timing_id")):
         await player.library.load()
         if op == "status":
             connection.send_result(
@@ -158,8 +175,10 @@ async def websocket_workspace(hass, connection, msg):
                 },
             )
             return
+        mark("resolve")
         resolved = targets(hass)
         devices = descriptions(resolved)
+        mark("dispatch")
         restart_error = None
         try:
             if "restart_id" in msg:
@@ -172,6 +191,7 @@ async def websocket_workspace(hass, connection, msg):
                     try:
                         await player.restart_show(resolved)
                     except HomeAssistantError as err:
+                        outcome("saved_restart_failed")
                         restart_error = str(err)
                 if msg["section"] in ("schedules", "everyday", "attributes"):
                     player.changed()
@@ -237,6 +257,7 @@ async def websocket_workspace(hass, connection, msg):
                 player.verify_token(msg["token"])
                 await player.restore(resolved)
         except KeyError, vol.Invalid:
+            outcome("invalid")
             connection.send_error(
                 msg["id"],
                 "invalid_format",
@@ -244,8 +265,10 @@ async def websocket_workspace(hass, connection, msg):
             )
             return
         except HomeAssistantError as err:
+            outcome("failed")
             connection.send_error(msg["id"], "studio_error", str(err))
             return
+        mark("reply")
         connection.send_result(
             msg["id"],
             {

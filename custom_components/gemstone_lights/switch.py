@@ -61,10 +61,10 @@ class RooflineSwitch(SwitchEntity):
 
     async def async_turn_on(self, **kwargs):
         player = self.hass.data[PLAYER]
-        async with player.lock:
+        async with player.timings.operation(player.lock, "switch_on"):
             await player.turn_on(targets(self.hass))
 
     async def async_turn_off(self, **kwargs):
         player = self.hass.data[PLAYER]
-        async with player.lock:
+        async with player.timings.operation(player.lock, "switch_off"):
             await player.turn_off(targets(self.hass))

@@ -13,6 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .const import ANIMATIONS
 from .geometry import MAX_PIXELS
 from .state import scale_color
+from .studio_timings import controller, mark
 
 KEY = vol.All(str, vol.Match(r"^[0-9a-f]{32}\Z"))
 NAME = vol.All(str, str.strip, vol.Length(min=1, max=80))
@@ -660,7 +661,9 @@ def require_animation_firmware(firmware):
         )
 
 
-def compile_show(value, devices, brightness_pct=None, speed=None):
+def compile_show(
+    value, devices, brightness_pct=None, speed=None, *, require_online=True
+):
     """Resolve all targets against current output counts and exact native pixels."""
     show = SHOW(value)
     if not show["groups"]:
@@ -679,7 +682,9 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
         key = group["controller"]
         device = devices.get(key)
         if device and "animation" in group:
-            if not device["available"] or not device["lan"]:
+            if require_online and (not device["available"] or not device["lan"]):
+                with controller(key):
+                    mark("no_local_route")
                 raise HomeAssistantError(
                     f"{device['name']} is unavailable locally. "
                     "Check Wi-Fi and Allow Local Commands, then refresh."
@@ -687,6 +692,8 @@ def compile_show(value, devices, brightness_pct=None, speed=None):
             try:
                 require_animation_firmware(device["firmware"])
             except HomeAssistantError as err:
+                with controller(key):
+                    mark("firmware_check_failed")
                 raise HomeAssistantError(f"{device['name']} — {err}") from err
         check_counts(group["counts"], device)
         design = designs.setdefault(

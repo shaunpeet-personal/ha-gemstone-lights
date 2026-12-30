@@ -21,7 +21,7 @@ from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -55,6 +55,7 @@ from .recovery import RecoveryPolicy
 from .state import encode_cloud_design, matches_playback, same_content, scale_color
 from .storage import GemstoneStore
 from .studio_model import require_animation_firmware
+from .studio_timings import http_trace, mark, measure
 
 _LOGGER = logging.getLogger(__name__)
 _COMMAND_SETTLE_SECONDS = 5
@@ -95,6 +96,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=DOMAIN,
             update_interval=DEFAULT_SCAN_INTERVAL,
             config_entry=entry,
+        )
+        self._lan_session = async_create_clientsession(
+            hass, trace_configs=[http_trace()]
         )
         self.api = api
         self.recovery = RecoveryPolicy()
@@ -504,6 +508,20 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Share command serialization with Studio's multi-controller transactions."""
         return self._device_lock(device_id)
 
+    @asynccontextmanager
+    async def studio_worker(self, device_id, parent):
+        """Lend a held lock to exactly one joined worker for this controller."""
+        if self._write_owners.get(device_id) is not parent:
+            # Independent restores have no enclosing Studio transaction.
+            async with self._device_lock(device_id):
+                yield
+            return
+        self._write_owners[device_id] = asyncio.current_task()
+        try:
+            yield
+        finally:
+            self._write_owners[device_id] = parent
+
     async def async_refresh_native_zones(self, device_id: str) -> None:
         """Read just this controller's app zones without polling or operating lights."""
         if not self.api or self._reauth_started:
@@ -551,7 +569,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     @serialized
-    async def async_read_local_playback(self, device_id: str) -> dict[str, Any]:
+    async def async_read_local_playback(
+        self, device_id: str, *, retry=False
+    ) -> dict[str, Any]:
         """Read a fresh snapshot without enabling LAN or changing transport state."""
         client = self._local.get(device_id)
         info = next((d for d in self._known_devices if d.get("id") == device_id), {})
@@ -573,6 +593,15 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             return await client.async_get_state()
         except GemstoneLocalError as err:
+            if retry and isinstance(err, GemstoneLocalTimeout):
+                # An unconfirmed read changes nothing. Retry only this read,
+                # inside the same transaction, before considering any write.
+                mark("retry_state")
+                try:
+                    async with asyncio.timeout(2):
+                        return await client.async_get_state()
+                except GemstoneLocalError, TimeoutError:
+                    pass
             raise HomeAssistantError("Could not read current LAN playback") from err
 
     @serialized
@@ -588,6 +617,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Retry the read only, never a mismatching layout or a lighting command.
             try:
                 async with asyncio.timeout(2):
+                    mark("retry_settings")
                     await asyncio.sleep(0.2)
                     settings = await client.async_get_settings()
             except GemstoneLocalError, TimeoutError:
@@ -597,6 +627,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if animated:
             require_animation_firmware(settings.get("firmware"))
         if settings.get("pixelCount") != counts:
+            mark("layout_changed")
             raise HomeAssistantError(
                 "Controller outputs changed. Refresh before applying."
             )
@@ -606,9 +637,12 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Compare immediately before a LAN-only write, then verify the result."""
         delay = LOCAL_WRITE_GAP - (monotonic() - self._last_write.get(device_id, 0))
         if delay > 0:
-            await asyncio.sleep(delay)
-        observed = await self.async_read_local_playback(device_id)
+            with measure("write_gap"):
+                await asyncio.sleep(delay)
+        mark("compare")
+        observed = await self.async_read_local_playback(device_id, retry=True)
         if observed != expected:
+            mark("compare_changed")
             raise HomeAssistantError(
                 "Playback changed before the write. Check the controller."
             )
@@ -618,13 +652,31 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await client.async_set_power(state["onState"])
             else:
                 await client.async_play(state)
+        except GemstoneLocalTimeout as err:
+            # Never resend an uncertain command. A late acknowledgement can
+            # leave the requested frame on the device after the first probe.
+            mark("uncertain_write")
+            try:
+                async with asyncio.timeout(3):
+                    late = await self.async_read_local_playback(device_id)
+            except TimeoutError, HomeAssistantError:
+                late = None
+            if late is None or not matches_playback(late, state):
+                raise HomeAssistantError(
+                    "Could not confirm the Studio LAN command."
+                ) from err
+            mark("late_match")
+            self._publish_command(device_id, late)
+            return
         except GemstoneLocalError as err:
             raise HomeAssistantError(
                 "Could not confirm the Studio LAN command."
             ) from err
         finally:
             self._last_write[device_id] = monotonic()
+        mark("verify")
         actual = await self._verify_studio_write(device_id, expected, state)
+        mark("confirmed")
         self._publish_command(device_id, actual)
 
     async def _verify_studio_write(self, device_id, before, requested):
@@ -651,10 +703,13 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if matches_playback(actual, requested):
                 return actual
             if can_restore_power and actual == power_change:
+                mark("power_only_frame")
                 partial_reads += 1
             elif actual == before:
+                mark("previous_frame")
                 partial_reads = 0
             else:
+                mark("unexpected_frame")
                 # A different design, timer or writer is never ours to undo.
                 break
         else:
@@ -738,7 +793,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 existing.host,
                 host,
             )
-        client = GemstoneLocalApi(async_get_clientsession(self.hass), host)
+        client = GemstoneLocalApi(self._lan_session, host)
         self._local[device_id] = client
         return client
 

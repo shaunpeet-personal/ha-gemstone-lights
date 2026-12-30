@@ -42,7 +42,7 @@ def register_services(hass):
 
     async def temporary_show(call):
         player = hass.data[PLAYER]
-        async with player.lock:
+        async with player.timings.operation(player.lock, call.service):
             if call.service == "start_override":
                 await player.start_override(targets(hass), **call.data)
             else:
@@ -75,7 +75,7 @@ def register_services(hass):
         action, item = call.service.split("_", 1)
         kind = "show" if item == "show" else "schedule"
         player = hass.data[PLAYER]
-        async with player.lock:
+        async with player.timings.operation(player.lock, call.service):
             routed = item in ("current_schedule", "everyday")
             resolved = targets(hass)
             if action == "start":
@@ -127,7 +127,7 @@ def register_services(hass):
 
     async def set_stage(call):
         player = hass.data[PLAYER]
-        async with player.lock:
+        async with player.timings.operation(player.lock, call.service):
             await player.set_stage(requested_stage(call.data), targets(hass))
 
     service.async_register_admin_service(

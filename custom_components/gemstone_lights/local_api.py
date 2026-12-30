@@ -13,12 +13,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from time import monotonic
 from typing import Any
 
 import aiohttp
 
 from .const import LOCAL_MAX_PAYLOAD, LOCAL_ORIGIN, LOCAL_TIMEOUT
 from .state import matches_playback
+from .studio_timings import elapsed, mark, measure
 from .validation import validate_state
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,14 +54,23 @@ class GemstoneLocalApi:
     async def _get(self, path: str) -> dict[str, Any]:
         url = f"http://{self._host}{path}"
         try:
-            async with self._session.get(
-                url,
-                headers={"Connection": "close"},
-                timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
-            ) as resp:
-                if resp.status >= 400:
-                    raise GemstoneLocalError(f"GET {path} returned {resp.status}")
-                body = json.loads(await resp.text())
+            step = "state" if path.endswith("currently-playing") else "settings"
+            start = monotonic()
+            with measure(step) as event:
+                async with self._session.get(
+                    url,
+                    headers={"Connection": "close"},
+                    timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
+                    trace_request_ctx=event,
+                ) as resp:
+                    if event is not None:
+                        event.update(status=resp.status, headers_ms=elapsed(start))
+                    if resp.status >= 400:
+                        raise GemstoneLocalError(f"GET {path} returned {resp.status}")
+                    raw = await resp.read()
+                    if event is not None:
+                        event["bytes"] = len(raw)
+                    body = json.loads(raw)
                 if not isinstance(body, dict):
                     raise GemstoneLocalError(f"GET {path} returned an invalid object")
                 return body
@@ -120,25 +131,13 @@ class GemstoneLocalApi:
 
         url = f"http://{self._host}/device-control/play"
         try:
-            async with self._session.post(
-                url,
-                data=encoded,
-                headers={"Content-Type": "application/json", "Connection": "close"},
-                timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
-            ) as resp:
-                if resp.status >= 400:
-                    try:
-                        text = await resp.text()
-                    except TimeoutError:
-                        text = "response body unavailable"
-                    raise GemstoneLocalError(
-                        f"POST /device-control/play returned {resp.status}: {text[:160]}"
-                    )
-                # The controller may reply with an empty or non-JSON body.
-                await resp.read()
+            start = monotonic()
+            with measure(
+                "play" if null_modes else "power", bytes=len(encoded.encode())
+            ) as event:
+                await self._post(url, encoded, event, start)
         except TimeoutError as err:
-            # A lost acknowledgement does not mean the animation failed to
-            # start. Read the hardware directly, never the optimistic HA state.
+            mark("ack_timeout")
             try:
                 async with asyncio.timeout(_VERIFY_TIMEOUT):
                     observed = await self.async_get_state()
@@ -146,12 +145,34 @@ class GemstoneLocalApi:
                 reason = "playback unavailable"
             else:
                 if matches_playback(observed, currently_playing):
+                    mark("ack_timeout_matched")
                     _LOGGER.info("LAN command timed out but playback was verified")
                     return
                 reason = "playback did not match"
             raise GemstoneLocalTimeout(f"Timeout sending command ({reason})") from err
         except aiohttp.ClientError as err:
             raise GemstoneLocalError(f"Error sending command: {err}") from err
+
+    async def _post(self, url, encoded, event, start):
+        async with self._session.post(
+            url,
+            trace_request_ctx=event,
+            data=encoded,
+            headers={"Content-Type": "application/json", "Connection": "close"},
+            timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
+        ) as resp:
+            if event is not None:
+                event.update(status=resp.status, headers_ms=elapsed(start))
+            if resp.status >= 400:
+                try:
+                    text = await resp.text()
+                except TimeoutError:
+                    text = "response body unavailable"
+                raise GemstoneLocalError(
+                    f"POST /device-control/play returned {resp.status}: {text[:160]}"
+                )
+            # The controller may reply with an empty or non-JSON body.
+            await resp.read()
 
     async def async_set_power(self, on: bool) -> None:
         """Turn the lights on or off, keeping the current content."""

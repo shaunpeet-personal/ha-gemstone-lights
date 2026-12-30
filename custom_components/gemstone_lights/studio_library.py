@@ -87,7 +87,7 @@ class Target:
     details: dict
 
     async def read(self):
-        return await self.coordinator.async_read_local_playback(self.device)
+        return await self.coordinator.async_read_local_playback(self.device, retry=True)
 
     async def read_for_playback(self, *, animated):
         try:
@@ -253,7 +253,7 @@ def check_everyday(data, settings, devices, changed_show=None):
             if step["show"] in checked:
                 continue
             checked.add(step["show"])
-            frame = plan(data, "show", step["show"], devices)[0]
+            frame = plan(data, "show", step["show"], devices, require_online=False)[0]
             if controllers is not None and frame.keys() != controllers:
                 raise HomeAssistantError(
                     "Use the same controllers across all stages of a profile."
@@ -458,7 +458,8 @@ class StudioLibrary:
                 )
             collection[key] = value
             if section == "shows":
-                commands = compile_show(value, devices)
+                commands = compile_show(value, devices, require_online=False)
+                preflight_frames([commands])
                 # Even a one-show rotation or a single-stage profile must keep
                 # the same controllers until it releases its original claims.
                 if (
@@ -483,6 +484,7 @@ class StudioLibrary:
                             "schedule",
                             schedule_id,
                             devices,
+                            require_online=False,
                             **(options or {}),
                         )
                         if running:
@@ -495,7 +497,7 @@ class StudioLibrary:
                 if "lighting" in value:
                     check_everyday(next_data, value["lighting"], devices)
                 else:
-                    plan(next_data, "schedule", key, devices)
+                    plan(next_data, "schedule", key, devices, require_online=False)
         await self.commit(next_data)
 
     async def commit(self, next_data):
