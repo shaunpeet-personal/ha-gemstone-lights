@@ -1,5 +1,12 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.21
+
+- Stop reading stable LAN settings every five minutes. Keep routine playback checks and direct checks of wiring and ownership before Studio writes.
+- Read settings on discovery, after a change to the controller address, reported firmware or output counts, and on request. Use **Setup → Controllers → Refresh** to check now.
+- Space out retries when no complete layout is available. A failed manual refresh preserves the last good layout. Background timing records identify discovery, refresh and retry reads.
+- [Upgrade to RC21](ROOFLINE_STUDIO.md#upgrade-to-rc21). Back up HA first and restart after installation. RC20 libraries need no conversion.
+
 ## Roofline Studio 1.9.0-rc.20
 
 - Remove the five-second account refresh after Studio verifies playback or restoration directly. Ordinary optimistic HA commands keep their follow-up check.

@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.20
+# Roofline Studio 1.9.0-rc.21
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,10 +9,10 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC20
+## Upgrade to RC21
 
-RC20 reads RC19 libraries without conversion. Finish any draft before
-the upgrade and refresh Studio after the restart to load the new controls.
+RC21 reads RC20 libraries without conversion. Finish any draft before
+the upgrade and reload Studio after the restart.
 See [Playback timings](#playback-timings) to check a slow action.
 
 RC17 and later record each controller's own output counts when starting playback.
@@ -34,7 +34,7 @@ new per-colour levels. Restore the pre-upgrade backup to roll back after
 editing. For upgrades from RC12 or earlier, building placement,
 favourites and show categories are optional.
 
-Use this procedure for RC1 through RC19. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC20. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -54,7 +54,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.20**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.21**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -127,9 +127,20 @@ to distinguish the original change from a later restoration.
 **Background reads** records existing coordinator LAN traffic, including
 startup and requested refreshes. A verified Studio command no longer starts
 another scan five seconds later. Ordinary HA commands still receive their
-settling check. Regular playback polling continues. Stable LAN settings
-refresh every five minutes, after reconnection and on explicit refresh.
-Each Studio write still checks the actual layout.
+settling check. Regular playback polling continues.
+
+Studio reads LAN settings at startup and when it discovers a controller or
+a change to its address, reported firmware or output counts. A complete
+layout has no periodic refresh. To check a wiring change immediately, use
+**Setup → Controllers → Refresh** or HA's **Update entity** action.
+Opening the panel or viewing timings uses the existing data.
+
+If the first settings read fails or is incomplete, playback polling continues.
+Settings retries wait at least 1, 2, 4, 8 and then 15 minutes between attempts.
+An explicit refresh bypasses this delay. A failed refresh keeps the last good
+layout. Studio still checks live settings and ownership before writing and
+blocks a mismatched layout. Background settings records in the JSON export
+include a reason of `discovery`, `retry` or `refresh`.
 
 An HTTP 5xx response means the LAN endpoint replied with a server error.
 A timeout alone cannot distinguish network trouble from a busy controller.
@@ -154,7 +165,7 @@ Switching controllers in a group keeps the effect and asks for a new zone.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.20**, restart HA and confirm the installed version.
+download **1.9.0-rc.21**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -162,7 +173,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.20` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.21` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -194,7 +205,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC19, use the [in-place upgrade](#upgrade-to-rc20).
+HACS 2.0.5. For RC1 through RC20, use the [in-place upgrade](#upgrade-to-rc21).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
