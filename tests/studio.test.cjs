@@ -446,6 +446,9 @@ async function designer(t, options = {}) {
       window.commands.push(structuredClone(msg));
       if (op === "timings") return {
         controllers: {C1:"First"},
+        polls:{C1:{counts:{state:4,settings:1,http_5xx:1,timeout:1},recent:[
+          {step:"settings",ms:135,status:500,result:"http_5xx",started:new Date().toISOString()},
+          {step:"state",ms:900,result:"timeout",started:new Date().toISOString()}]}},
         operations:[{action:"preview",started:new Date().toISOString(),outcome:"ok",
           request:window.commands.find(c => c.op === "preview")?.timing_id,queue_ms:2,total_ms:932,loop_lag_ms:1,
           events:[{controller:"C1",step:"play",at_ms:482,sent_ms:487,ms:202,status:200},
@@ -2899,16 +2902,20 @@ test("admin timings distinguish browser, HA and controller waits without exporti
   await click("Controllers");
   await page.locator("#timings > summary").click();
   await click("Refresh timings");
-  await page.locator("#timings .history summary").click();
+  await page.locator("#timings .history summary").first().click();
+  await page.getByText(/C1 · Background reads/).click();
   await capture("timings");
   // Then anonymous timing records carry the browser correlation and phases.
-  assert.match(await page.locator("#timings .history summary").innerText(), /Sent 487 ms–512 ms · Total 932 ms/);
+  assert.match(await page.locator("#timings .history summary").first().innerText(), /Sent 487 ms–512 ms · Total 932 ms/);
+  assert.match(await page.locator("#timings").innerText(), /HTTP 500/);
+  assert.match(await page.locator("#timings").innerText(), /1 timeout/);
   assert.match(await page.locator("#timings").innerText(), /Browser .*ms/);
   assert.match(await page.locator("#timings").innerText(),/HTTP 200/);
   const download = page.waitForEvent("download");
   await click("Download JSON");
   const report = JSON.parse(require("node:fs").readFileSync(await (await download).path(),"utf8"));
   assert.equal(report.browser.find(r => r.action === "preview").request,report.operations[0].request);
+  assert.equal(report.polls.C1.recent[0].status,500);
   assert.doesNotMatch(JSON.stringify(report), /First|Second|Demo|Motion|controller_id/);
   assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
 });

@@ -1413,6 +1413,168 @@ async def test_everyday_rc8_storage(rc8_library, workspace, hass, vendor, freeze
     await studio_switch(hass, False)
 
 
+async def test_verified_playback_has_no_delayed_poll(workspace, vendor, hass, freezer):
+    # Given a verified preview and no other pending writes.
+    (key,) = (await workspace())["controllers"]
+    result = await workspace("preview", value=design(key))
+    reads = []
+
+    async def observe(device, path):
+        reads.append(path.rsplit("/", 1)[-1])
+
+    vendor.on_lan_request = observe
+    # When the old post-command deadline passes after Play and Stop.
+    await elapse(hass, freezer, 7)
+    assert not reads
+    await workspace("stop", token=result["session"]["token"])
+    reads.clear()
+    await elapse(hass, freezer, 7)
+    # Then neither operation schedules an extra controller scan.
+    assert not reads and len(vendor.writes) == 2
+
+
+async def test_verified_frame_exposes_new_owner_immediately(
+    workspace, vendor, loaded_entry
+):
+    # Given a verified preview followed by an external change during the old grace period.
+    (key,) = (await workspace())["controllers"]
+    result = await workspace("preview", value=design(key))
+    vendor.states["hub"] = {"onState": False}
+    # When an explicit refresh observes the new owner.
+    await loaded_entry.async_refresh()
+    # Then the controller state wins immediately and Stop cannot overwrite it.
+    assert loaded_entry.device_state("hub") == {"onState": False}
+    await workspace("stop", token=result["session"]["token"])
+    assert len(vendor.writes) == 1
+
+
+async def test_ordinary_write_keeps_its_check_across_studio_play(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given an optimistic HA write on one controller and a verified Studio write on another.
+    await add_controller(vendor, loaded_entry, hass)
+    devices = (await workspace())["controllers"]
+    key = next(k for k, c in devices.items() if c["name"] == "Second")
+    other = next(c["entity_id"] for k, c in devices.items() if k != key)
+    vendor.echo_writes = False
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": other}, blocking=True
+    )
+    vendor.echo_writes = True
+    assert not loaded_entry.device_state("hub")["onState"]
+    result = await workspace("preview", value=design(key))
+    # When the HA write reaches its settlement deadline.
+    await elapse(hass, freezer, 7)
+    # Then its missing change is corrected even though the preview was already verified.
+    assert loaded_entry.device_state("hub")["onState"]
+    await workspace("stop", token=result["session"]["token"])
+
+
+async def test_periodic_poll_reads_state_more_often_than_layout(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given a valid layout, an ordinary status poll can skip the settings GET.
+    calls = []
+
+    async def observe(device, path):
+        calls.append(path.rsplit("/", 1)[-1])
+
+    vendor.on_lan_request = observe
+    # When a normal poll runs, then the settings interval expires.
+    await elapse(hass, freezer, 32)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert calls == ["currently-playing"]
+    await elapse(hass, freezer, 301)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert calls[-2:] == ["currently-playing", "hub-settings"]
+    # Then explicit refresh still reads the new layout immediately.
+    vendor.settings["hub"]["pixelCount"] = [10, 10]
+    calls.clear()
+    await loaded_entry.async_refresh()
+    assert calls == ["currently-playing", "hub-settings"]
+    assert next(iter((await workspace())["controllers"].values()))["counts"] == [10, 10]
+
+
+async def test_background_diagnostics_separate_server_errors_from_timeouts(
+    workspace, vendor, loaded_entry
+):
+    # Given one controller returning an HTTP error and later a missing reply.
+    path = "/device-state/hub-settings"
+    vendor.failures[path] = 500
+    await loaded_entry.async_refresh()
+    vendor.failures.clear()
+
+    async def miss_reply(device, url):
+        if url == path:
+            raise TimeoutError
+
+    vendor.on_lan_request = miss_reply
+    await loaded_entry.async_refresh()
+    # When an administrator reads the report twice.
+    history = (await workspace("timings"))["polls"]
+    assert history == (await workspace("timings"))["polls"]
+    # Then the two outcomes remain distinct without collecting names, addresses or commands.
+    report = history["C1"]
+    assert report["counts"]["http_5xx"] == report["counts"]["timeout"] == 1
+    assert report["recent"][0]["result"] == "timeout"
+    assert report["recent"][2]["status"] == 500
+    assert not any(
+        x in json.dumps(history)
+        for x in ("192.0.2.", vendor.devices[0]["name"], "onState")
+    )
+    assert not vendor.writes
+
+
+async def test_poll_queued_during_a_verified_command(workspace, vendor, loaded_entry):
+    # Given a poll queued while the controller is processing a Studio command.
+    (key,) = (await workspace())["controllers"]
+    queued = []
+    calls = []
+
+    async def observe(device, path):
+        calls.append(path.rsplit("/", 1)[-1])
+        if path.endswith("/play") and not queued:
+            queued.append(asyncio.create_task(loaded_entry.async_refresh()))
+            await asyncio.sleep(0)
+
+    vendor.on_lan_request = observe
+    # When Studio verifies the command and releases the device lock.
+    result = await workspace("preview", value=design(key))
+    await queued[0]
+    # Then the waiting poll uses the verified frame without another read.
+    assert calls[calls.index("play") + 1 :] == ["currently-playing"]
+    assert loaded_entry.device_state("hub") == vendor.states["hub"]
+    await workspace("stop", token=result["session"]["token"])
+
+
+async def test_healthy_poll_finishes_before_studio(workspace, vendor, loaded_entry):
+    # Given a normal in-flight playback GET.
+    (key,) = (await workspace())["controllers"]
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    calls = []
+
+    async def observe(device, path):
+        calls.append(path.rsplit("/", 1)[-1])
+        if not started.is_set():
+            started.set()
+            await asyncio.sleep(0.1)
+            finished.set()
+
+    vendor.on_lan_request = observe
+    poll = asyncio.create_task(loaded_entry.async_refresh())
+    await asyncio.wait_for(started.wait(), 2)
+    # When a preview arrives before the GET completes.
+    result = await workspace("preview", value=design(key))
+    await poll
+    # Then it drains the response, skips the second poll and checks its own layout.
+    assert finished.is_set()
+    assert calls[:3] == ["currently-playing", "hub-settings", "currently-playing"]
+    recent = (await workspace("timings"))["polls"]["C1"]["recent"]
+    assert recent[0]["finished_for_studio"] and recent[0]["result"] == "ok"
+    await workspace("stop", token=result["session"]["token"])
+
+
 @pytest.mark.parametrize("operation", ["preview", "stop"])
 @pytest.mark.parametrize("endpoint", ["currently-playing", "hub-settings"])
 async def test_studio_interrupts_only_poll_reads(
@@ -1447,6 +1609,8 @@ async def test_studio_interrupts_only_poll_reads(
     events = (await workspace("timings"))["operations"][0]["events"]
     assert interrupted.is_set()
     assert any(e["step"] == "poll_yield" for e in events)
+    report = (await workspace("timings"))["polls"]["C1"]
+    assert report["recent"][0]["result"] == "interrupted"
     assert loaded_entry.last_update_success and result["controllers"][key]["lan"]
     assert loaded_entry.device_state("hub") == vendor.states["hub"]
     assert all(write[0] == "local" for write in vendor.writes)
