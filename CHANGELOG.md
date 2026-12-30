@@ -1,5 +1,14 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.16
+
+- Start, preview and restore independent controllers in parallel. Studio still checks all destinations and saves the recovery record before sending a show.
+- Inspect recent actions under **Setup → Controllers → Playback timings**. Expand a row or download the timings for troubleshooting.
+- Retry a missed playback read and check for late confirmation of a timed-out write without repeating the command. Persistent failures still trigger conditional restoration.
+- Share valid shows during a temporary LAN outage using the last verified controller configuration. Live playback still requires fresh checks.
+- See the effect alongside the group name. Switching controllers keeps an animated group's settings and prompts for a new native zone.
+- [Upgrade to RC16](ROOFLINE_STUDIO.md#upgrade-to-rc16). Back up first and refresh the panel after restarting HA.
+
 ## Roofline Studio 1.9.0-rc.15
 
 - Create and update shared shows during playback. Save only preserves the live lighting and HA attributes.
