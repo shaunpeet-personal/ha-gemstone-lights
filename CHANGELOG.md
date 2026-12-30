@@ -1,5 +1,12 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.23
+
+- Review each controller's selections and animation slots in **Zones & bulbs**. One editor covers Show Zones, Track Sections and Individual Bulbs, with side counts, zoom and spacing tools.
+- **Replace** combines overlapping selections. Remaining bulbs stay in their original group with their individual brightness values. Review moves across groups before confirming.
+- Each new animation uses one exact native zone per controller in the group. Choose separate groups for separate animation starts. Complete sets of sections can match a combined Show Zone.
+- [Upgrade to RC23](ROOFLINE_STUDIO.md#upgrade-to-rc23). On first open, Studio associates clear matches with private Show Zones without changing stored playback or splitting existing groups.
+
 ## Roofline Studio 1.9.0-rc.22
 
 - Remove **Stop** from Home. Use **Power** to end playback. HA Stop actions now turn off the lights Studio still controls. Live preview, identification and temporary overrides still restore prior lighting.

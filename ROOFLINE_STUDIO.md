@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.22
+# Roofline Studio 1.9.0-rc.23
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,12 +9,20 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC22
+## Upgrade to RC23
 
-RC22 reads RC21 libraries without conversion. Save drafts before upgrading
-and reload the panel after the restart. RC21 and earlier cannot validate
-Studio groups saved with native **Motionless**. Keep the pre-upgrade backup
-for rollback if you save a show or draft using that effect.
+Back up HA, save drafts and reload the panel after restarting. The first
+Studio load matches existing shows and drafts to each administrator's
+private Show Zones. It compares controller identity, output layout, bulb
+membership and any saved native zone ID. A single exact combined match can
+label several static selections without changing their playback order.
+Ambiguous or partial matches stay as individual bulbs. Review these under
+**Zones & bulbs**. The migration keeps the original playback data, including
+brightness overrides and independent animation starts in older groups.
+
+If you edit the bulbs of a previously split animation, choose one matching
+native zone on that controller or use separate groups. RC21 and earlier
+cannot validate native **Motionless**. Keep the pre-upgrade backup for rollback.
 See [Playback timings](#playback-timings) to check a slow action.
 
 Review automations that use Studio's Stop actions before upgrading. Ending a
@@ -40,9 +48,8 @@ new per-colour levels. Restore the pre-upgrade backup to roll back after
 editing. For upgrades from RC12 or earlier, building placement,
 favourites and show categories are optional.
 
-Use this procedure for RC1 through RC21. Existing maps, Show Zones and shows
-open without conversion. Older groups stay separate. A group with one
-selection still saves in the original format.
+Use this procedure for RC1 through RC22. Existing maps, Show Zones and shows
+keep their identities. Older groups stay separate.
 
 **Back up before upgrading.** RC5 and earlier versions cannot read a group
 with multiple selections. This applies to both shared shows and private drafts.
@@ -60,7 +67,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.22**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.23**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -70,7 +77,7 @@ restore the previous version and its matching storage and automations.
    resuming automations. You can do
    these checks without saving or starting playback.
 4. To try the [show designer](#show-designer), use **⋮ → Duplicate show** on a show.
-   Choose a group and open **Zones & bulbs**. Try **+ Show Zones** or tap a
+   Choose a group and open **Zones & bulbs**. Try **Edit** or tap a
    static bulb in **Editing**. Cancel to discard the copy. **Save draft**
    keeps it private. Either approach leaves the original show and its
    schedules unchanged.
@@ -171,7 +178,7 @@ Switching controllers in a group keeps the effect and asks for a new zone.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.22**, restart HA and confirm the installed version.
+download **1.9.0-rc.23**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -179,8 +186,8 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.22` and that the directory contains `studio.js`, `editor.js`,
-   `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js` and `show_zones.js`. Keep `LICENSE`
+   reports `1.9.0-rc.23` and that the directory contains `studio.js`, `editor.js`,
+   `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js`, `selection.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
    Copy the complete `gemstone_lights` directory into HA's `custom_components`
@@ -211,7 +218,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC21, use the [in-place upgrade](#upgrade-to-rc22).
+HACS 2.0.5. For RC1 through RC22, use the [in-place upgrade](#upgrade-to-rc23).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -271,11 +278,10 @@ before changing packages or restoring a backup.
    preview to check the joins. Choose **Save** per controller.
    Partial maps are supported.
 5. In **Shows → New show**, name the show and tap **+ Group**. Under
-   **Zones & bulbs**, choose Show Zones on one or more controllers.
-   Open **Edit selection** for a track section or numbers such as
-   `1–4, 7, 10`. These tools appear directly when there are no Show Zones.
-   A physical bulb may appear once in a show.
-6. Each animated selection needs an exact controller-defined zone and Hub2
+   **Zones & bulbs → Edit**, select Show Zones or Track Sections on one
+   or more controllers. Choose **Individual Bulbs** for addresses such as
+   `1–4, 7, 10`. A physical bulb may appear once in a show.
+6. Each animated group needs one exact zone per controller and Hub2
    firmware 1.1.5 for LAN playback. Use at most four animated zones per
    controller across all groups in the show. HA-only ranges
    work for static colours. Screen animations approximate controller effects. The master scales each group
@@ -437,26 +443,41 @@ Gemstone account. A failed read keeps the last known list. Local-only users
 can build static Show Zones without an account. Native effects still require
 Hub2 firmware 1.1.5 and allow up to four animated zones per controller.
 
-In **Zones & bulbs**, tap **Choose Show Zones**, tick the zones you want and
-tap **Add**. Use **+ Show Zones** to add more. Zones can overlap in a map.
-The picker lists the available count and the current owners. Choose one
-of two overlapping zones at a time. If a larger zone includes smaller
-selections, review the proposed combination or transfer. **Move & add**
-moves the overlapping bulbs and adds the available ones together as a
-single zone. Check any group that would become empty and be removed.
-**Cancel** leaves the original groups intact. **Undo selection change**
-is available before the next edit. Save to keep the change.
+### Editing a group's selection
 
-A partial move out of an animated selection needs matching native zones
-for every remaining bulb. If a move is blocked, choose a whole zone,
-create the required remainder in Gemstone or switch the source group to
-Static. Each controller supports up to four animated zones. Static colours
-follow each selection's order. Native effects use the controller's order.
+Open **Zones & bulbs** to see the selections, native zone matches and
+animation slots for each controller. Tap **Edit**. Switch controllers at
+the top of the elevation. Each side shows selected bulbs over available
+bulbs. Hidden bulbs and bulbs held by other groups are excluded from the
+available count. Pinch to zoom or drag to pan.
 
-Shared shows store the bulb addresses and native IDs they need to play.
-Private map names stay private. After a map change, use **Editing selection**
-to switch to the affected selection, then **Edit selection → Show Zone**
-to replace its bulbs. Save the show to keep the change.
+- **Show Zones** lists zones across all sides. Select by checkbox.
+  The elevation reflects your choice. Entries marked **Gemstone** are
+  controller zones without a matching Studio zone.
+- **Track Sections** toggles a whole visible section by checkbox or tap.
+  If the complete set of sections on that controller matches one Show Zone,
+  **Done** groups them under that name without changing static playback.
+- **Individual Bulbs** accepts taps, numbers, ranges and spacing patterns.
+  Tap **Apply** before switching tabs. Gold marks this tab's selections,
+  teal marks free bulbs, violet squares belong to another tab and grey
+  bulbs belong to another group.
+
+For an overlap choose **Review**. For example, if a section contains
+1–10 and a zone contains 6–15, **Replace** keeps 1–5 as individual bulbs
+and selects 6–15 once as a zone. **Move & add** transfers bulbs from
+other groups after showing their names, remainders and any empty groups
+that will be removed. **Undo** reverses a step. **Cancel** discards the
+session. **Done** returns to the designer. Save the show to keep the edits.
+
+Studio checks all selected bulbs on each controller for one exact native
+zone. A chase over two slopes needs a combined zone to run through the
+peak. For independent starts, use separate groups. Up to four animated
+zones can run per controller. If an animated group would lose part of a
+zone, the remaining bulbs also need one matching native zone. Move the
+whole zone or switch that group to Static first.
+
+Shared playback uses saved addresses and native IDs. Selection names
+stay private. A map change never expands or rewires a saved show.
 
 ## Show designer
 
@@ -479,7 +500,7 @@ To make a variation, open **⋮** and choose **Duplicate show** or **Duplicate d
 This opens an independent copy with the same groups and settings. Saving
 creates a new item. The original and its schedules stay unchanged. To reuse
 a group's appearance, tap its copy icon on **Full show** or **Duplicate
-group** in **Zones & bulbs**. Assign fresh bulbs or zones to the new group.
+group** below **Zones & bulbs**. Assign fresh bulbs or zones to the new group.
 Individual bulb overrides belong to the original selection.
 
 The arrows above the preview cycle through **Full show** and each group.
@@ -514,12 +535,10 @@ affects your 3D view only. Removing a building keeps its maps intact.
 
 Star a Show Zone and save the map. Favourites appear first within their
 controller, then other zones, both in natural name order. Filter favourites
-in the designer's multiple-zone picker. Tap **Select by elevation** to
-toggle whole sections in a zone or pick individual lamps, ranges and
-sections in a static group. Choose a side and zoom for precision. A range
-uses wire numbers on that side. Gold means selected, teal available and
-grey in use. Hidden lamps stay excluded. **Undo** reverses a step and
-**Done** returns to the editor. Save the map or show to retain edits.
+in the designer's **Show Zones** tab. Use **Select by elevation** in
+Setup to toggle whole sections in a Show Zone. Use **Zones & bulbs → Edit**
+in the designer to choose sections or individual lamps. Save the map or
+show to retain edits.
 
 Create categories in **Setup → Show Categories** and assign one per show
 in **Full show**. The category filter works alongside search and schedule
@@ -553,12 +572,9 @@ summarize the current settings.
   rocket travel and RGBW rocket colour. Tremor offers intensity. Leave
   the switch off to use the controller defaults. Changing the effect or
   turning the switch off clears these custom values.
-- **Zones & bulbs** opens automatically for a new group. To combine custom
-  ranges use **+ Selection** after choosing the first set of bulbs. Where
-  Show Zones exist, open **Edit selection** to reach these controls.
-  For static lighting, **Copy bulbs from zone** takes a one-time copy of a
-  native zone's bulb numbers. Edit the selection freely. The native zone
-  stays unchanged.
+- **Zones & bulbs** opens automatically for a new group. Choose **Edit**
+  to [change selections](#editing-a-groups-selection) across controllers.
+  Studio never writes zone definitions to the controller.
 
 Save controls appear at the top. A grey button means there is nothing
 new to save, or a field needs correction. A dot marks pending changes.
@@ -608,8 +624,8 @@ same controllers when restarting a show or editing a running rotation.
 In **Editing**, tap a static bulb, or tap the bulb icon to see numbered
 pages for the selected controller. Jump to a number, check **Include bulb**
 or clear it, and adjust brightness. A dot marks a brightness override.
-Hidden bulbs are unavailable. Selecting an occupied bulb offers
-a transfer from its current group. **Done** keeps
+Hidden bulbs are unavailable. Use **Zones & bulbs → Edit** to change
+a named selection or transfer a bulb from another group. **Done** keeps
 the changes in the editor. **Cancel** discards them.
 
 You can also choose an assigned bulb under **Colours & brightness →
@@ -641,8 +657,8 @@ Select **Wired in reverse** if the destination starts at
 the opposite end. Check the heights and 3D view, then save. This copies the
 placement once. The destination retains its own addresses and skipped bulbs.
 
-In a static group, open **Zones & bulbs**, expand **Edit selection** if
-shown, then choose **Spacing and symmetry**. Select a Show Zone, mapped
+Open **Zones & bulbs → Edit → Individual Bulbs**, then choose
+**Spacing and symmetry**. Select a Show Zone, mapped
 run or output. A run follows its visible wire order, including reversed runs
 and skips. An output follows visible addresses in ascending order. For example, choose **Both
 ends inward**, spacing 6, group size 2 and offset 1 to leave the first bulb
@@ -650,8 +666,8 @@ at each end dark, then light two bulbs every six positions toward the centre.
 **Centre outward** starts with the middle bulb or middle pair. **Mirror
 selected bulbs** reflects existing picks within the chosen area.
 
-Inspect the proposed bulb numbers. **Use pattern** replaces the active
-selection and **Add to selection** appends new picks. Adjust individual
+Inspect the proposed bulb numbers. **Use pattern** replaces the individual
+bulbs on that controller and **Add to selection** appends new picks. Adjust individual
 numbers as needed. **Mirror colours from both ends** repeats the palette
 from the two ends of the selection toward its middle. Saving the show
 keeps these exact addresses even if the map subsequently changes.

@@ -495,7 +495,9 @@ export const helpPage = `<h1>Help</h1>
   </details>
   <details class="paper"><summary>Show Zones and visual selection</summary>
     <p>Star a Show Zone and save the map. Favourites come first, followed by other zones in name order. In the designer, filter the Show Zones list by Favourites only.</p>
-    <p>Select by elevation uses sections with a side. Choose a wall and tap a section. For static groups, tap individual bulbs or two ends of a range on that side. Pinch to zoom and drag to pan. Gold is selected, teal is available and grey is in use. Undo reverses one selection. Done returns to the editor.</p>
+    <p>In the designer, choose Zones &amp; bulbs → Edit. Each side shows the number selected over the number available to this group. Hidden bulbs and bulbs held by other groups are excluded from the available count. Pinch to zoom and drag to pan.</p>
+    <p>Check Show Zones in the list. Under Track Sections, tap a section to toggle the entire run. Under Individual Bulbs, tap a bulb, enter ranges or use Spacing and symmetry. Apply typed ranges before switching tabs.</p>
+    <p>Gold marks selections on this tab, teal marks free bulbs, violet squares belong to another tab and grey bulbs belong to another group. Done recognises a complete set of sections that matches one Show Zone.</p>
     <p>Under Setup, open Show Zones. Review suggestions from Gemstone or combine sections. For individual bulbs open Advanced and edit Bulb ranges. A dash marks a partly selected section. Hidden bulbs rule out a native zone that contains them.</p>
     <p>Static colours follow your selection order. Effects require an exact match on the controller. Create any missing zone in the Gemstone app using the displayed numbers, then tap the refresh icon beside the link status. Names can differ.</p>
   </details>
@@ -507,13 +509,13 @@ export const helpPage = `<h1>Help</h1>
     <p>When a draft matches one shared title, choose whether to update that show in its schedules or create a separate copy.</p>
     <p>Full show controls master brightness. Expand Home Assistant Integration to allow direct activation or overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
     <p>Use Static to choose individual bulbs and their levels. Stationary → Motionless repeats a fixed palette across a complete native zone. Accent leaves gaps. Neither needs a speed.</p>
-    <p>In Zones &amp; bulbs, choose Show Zones across controllers. Review the affected groups before moving a bulb. A larger zone can replace smaller selections in one step. An animated group needs matching controller zones for any bulbs left behind. Use Undo selection change before making another edit.</p>
-    <p>Use the pencil to replace a selection with a track section, pattern or individual numbers. Each selection starts the palette from the beginning.</p>
+    <p>Use Review for overlaps. Replace keeps the uncovered bulbs as individual selections. Move &amp; add can also transfer bulbs from other groups. Check the remaining bulbs and any groups that will be removed. Undo reverses one step. Cancel discards the session. Done returns to the designer.</p>
+    <p>One continuous chase across two slopes needs a single matching Gemstone zone. For separate starts, create separate groups. The summary shows the matching zones and animation slots.</p>
     <p>Tap a static bulb in Editing or use the bulb icon. Pick a number, include or exclude it and set its brightness. A dot marks an override. Use group level clears it. Choose Done to keep your edits.</p>
     <p>Tap a colour to edit it. Drag its handle or use the arrows to reorder it. Colour brightness scales with group and master brightness. A static bulb override replaces the group level for that bulb. Expand Advanced for the four channels.</p>
     <p>Tap the star to save a colour to your private favourites. Tap a swatch to reuse it. Tap a filled star to remove it. White controls the dedicated white channel (0–255). On-screen colours are approximate.</p>
     <p>Open ⋮ on a show or draft and choose Duplicate show or Duplicate draft to make a separate copy. Copying a group reuses its appearance. Choose new bulbs for the copy.</p>
-    <p>Stationary and Moving use one native zone per selection, up to four per controller. Editing shows each mapped side of the group. Full 3D includes all groups. On-screen effects always run at medium speed. Use Preview live to check your chosen speed on the lights.</p>
+    <p>Stationary and Moving use one native zone per controller in each group, up to four groups per controller. Editing shows each mapped side of the group. Full 3D includes all groups. On-screen effects always run at medium speed. Use Preview live to check your chosen speed on the lights.</p>
     <p>Expand for a larger view. Drag to rotate, pinch to zoom and drag while zoomed to pan. Pause affects only the screen. Preview live sends the whole show. Edits reach the lights on Apply &amp; restart. Stop restores playback, as does 15 minutes of inactivity.</p>
   </details>
   <details class="paper"><summary>Schedules and custom attributes</summary>
