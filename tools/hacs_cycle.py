@@ -280,6 +280,16 @@ async def verify_library(hass, entry, identities):
                 for device in (first, second)
             ],
         }
+        layout["show_zones"] = [{"name": "Private label", "bulbs": [1, 2, 4]}]
+        show["groups"][0]["sources"] = [
+            {
+                "controller": first,
+                "kind": "zone",
+                "name": "Private label",
+                "bulbs": [1, 2, 4],
+            }
+        ]
+        show["groups"][1]["sources"] = []
         for rev, (section, key, value) in enumerate(
             (
                 ("maps", first, layout),
@@ -311,7 +321,9 @@ async def verify_library(hass, entry, identities):
             {**group, "reverse": False, "speed": 128} for group in show["groups"]
         ]
         content = (STORAGE / f"{DOMAIN}.studio_library").read_bytes()
-        assert json.loads(content)["data"]["revision"] == 4
+        library = json.loads(content)["data"]
+        assert library["revision"] == 4
+        assert "Private label" not in json.dumps(library["shows"])
         Path("saved-library.json").write_bytes(content)
     finally:
         connection.async_handle_close()
@@ -357,6 +369,23 @@ async def exercise(hass, phase, vendor):
         "hub_zone_front",
         "hub_zone_back",
     } <= identities.keys()
+    # Studio adds one library switch, independent of the existing devices.
+    # Check its lifecycle separately so the upstream snapshot stays exact.
+    studio_switch = identities.pop("roofline_studio", None)
+    switch_record = Path("studio-switch.json")
+    if studio:
+        assert studio_switch and studio_switch[0] == "switch.roofline_studio"
+        assert studio_switch[2:] == [None, entry.entry_id]
+        assert hass.states.is_state(studio_switch[0], "off")
+        switch_record.write_text(json.dumps(studio_switch))
+    elif phase == "rollback":
+        installed = json.loads(switch_record.read_text())
+        if studio_switch:
+            assert studio_switch == installed
+        state = hass.states.get(installed[0])
+        assert state is None or state.state == "unavailable"
+    else:
+        assert studio_switch is None and not switch_record.exists()
     assert all(hass.states.get(row[0]) for row in identities.values())
     for name in (
         "read_local_playback",
@@ -384,6 +413,7 @@ async def exercise(hass, phase, vendor):
             "preview.js",
             "scene.js",
             "designer.js",
+            "selection.js",
             "show_zones.js",
         ):
             assert (COMPONENT / filename).is_file()
