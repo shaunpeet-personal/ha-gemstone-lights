@@ -990,7 +990,7 @@ class StudioPlayer:
                     session["claims"][k] = {
                         "original": original,
                         "sent": command,
-                        "counts": target.details["counts"],
+                        "counts": resolved[k].details["counts"].copy(),
                     }
             if restart and due is not None and due <= timestamp():
                 raise HomeAssistantError("The schedule has reached its next show.")
