@@ -27,6 +27,30 @@ class PlaybackTimings:
     def label(self, device):
         return self.aliases.setdefault(device, f"C{len(self.aliases) + 1}")
 
+    def progress(self, request_id):
+        """Expose only the phase of an in-flight panel request."""
+        if request_id is None:
+            return None
+        for row in self.history:
+            if row.get("request") != request_id or "total_ms" in row:
+                continue
+            expected = 0
+            accepted = set()
+            for event in row["events"]:
+                if event["step"] == "compensate":
+                    return "recovering"
+                if event["step"] in ("preflight", "restore"):
+                    expected = event["targets"]
+                    accepted.clear()
+                elif (
+                    event["step"] in ("accepted", "confirmed") and "controller" in event
+                ):
+                    accepted.add(event["controller"])
+            if expected and len(accepted) == expected:
+                return "verifying"
+            return "sending"
+        return None
+
     @asynccontextmanager
     async def operation(self, lock, action, request_id=None):
         if action in ("status", "load", "extend", "check_zones", "delete"):

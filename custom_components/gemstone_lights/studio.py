@@ -113,6 +113,7 @@ def websocket_controllers(hass, connection, msg):
                 "extend",
                 "stop",
                 "status",
+                "progress",
                 "timings",
             )
         ),
@@ -135,6 +136,12 @@ async def websocket_workspace(hass, connection, msg):
     player = hass.data[PLAYER]
     user = connection.user.id
     op = msg["op"]
+    if op == "progress":
+        # A progress read must never queue behind the command it is observing.
+        connection.send_result(
+            msg["id"], {"phase": player.timings.progress(msg.get("timing_id"))}
+        )
+        return
     if op == "timings":
         # Diagnostics must remain readable while an operation holds the player lock.
         connection.send_result(
@@ -269,6 +276,8 @@ async def websocket_workspace(hass, connection, msg):
             connection.send_error(msg["id"], "studio_error", str(err))
             return
         mark("reply")
+        if any(device["can_retry"] for device in devices.values()):
+            devices = descriptions(targets(hass))
         connection.send_result(
             msg["id"],
             {

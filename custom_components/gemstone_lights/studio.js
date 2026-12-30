@@ -53,6 +53,10 @@ layout.innerHTML = `
     #timings li {display:grid;grid-template-columns:5.3em 1fr;gap:6px;padding:3px 0;overflow-wrap:anywhere}
     #timings time {text-align:right}
     #timings .issue {color:var(--error-color,#ae3030)}
+    #command-progress:not(:empty) {position:fixed;z-index:20;bottom:max(1rem,env(safe-area-inset-bottom));
+      left:50%;transform:translateX(-50%);white-space:nowrap;pointer-events:none;
+      background:var(--primary-text-color,#142635);color:var(--card-background-color,#fff);
+      font-size:.94rem;border-radius:12px;padding:10px 16px;box-shadow:0 2px 10px #0003}
     @media (max-width:420px) {
       .row {padding:14px;gap:9px}.row > ha-icon {display:none}
       .library {padding:21px 18px 0}svg {width:calc(100% + 36px);margin:4px -18px 0}
@@ -65,6 +69,7 @@ layout.innerHTML = `
     <nav aria-label="Studio"></nav>
     <aside id="session"></aside>
     <p id="message" role="status"></p>
+    <div id="command-progress" role="status" aria-live="polite"></div>
     <div id="help"></div>
     <div id="workspace"></div>
     <div class="library" hidden>
@@ -218,7 +223,9 @@ class RooflineStudioPanel extends HTMLElement {
         const sent = writes.map(e => e.sent_ms);
         const range = sent.length && Math.min(...sent) !== Math.max(...sent)
           ? duration(Math.min(...sent))+"–"+duration(Math.max(...sent)) : duration(sent[0]);
+        const replies = row.events.filter(e => e.step === "accepted").map(e => e.at_ms);
         const title = [start, row.action.replaceAll("_"," "), sent.length && "Sent "+range,
+          replies.length && replies.length === writes.length && "Accepted "+duration(Math.max(...replies)),
           "Total "+duration(row.total_ms)].filter(Boolean).join(" · ");
         const summary = element("summary", row.outcome === "ok" ? "" : "issue",
           title + (row.outcome === "ok" ? "" : " · "+row.outcome.replaceAll("_"," ")));
@@ -253,12 +260,38 @@ class RooflineStudioPanel extends HTMLElement {
     }
   }
 
+  trackCommand(id, op) {
+    const node = this.shadowRoot.querySelector("#command-progress");
+    const hass = this._hass;
+    this.activeCommand = id;
+    node.textContent = op === "stop" ? "Restoring…" : op === "light_off" ? "Turning off…" : "Sending…";
+    const current = () => this.activeCommand === id && this.isConnected && hass.user?.id === this._hass.user?.id;
+    const check = async () => {
+      if (!current()) return;
+      try {
+        const {phase} = await hass.callWS({type:"gemstone_lights/studio/workspace", op:"progress", timing_id:id});
+        if (!current()) return;
+        if (phase === "verifying") node.textContent = "Accepted · Verifying…";
+        if (phase === "recovering") node.textContent = "Restoring previous lights…";
+        if (phase && phase !== "recovering") timer = setTimeout(check, phase === "verifying" ? 750 : 250);
+      } catch { /* Only the original command determines success or failure. */ }
+    };
+    let timer = setTimeout(check, 250);
+    return () => {
+      clearTimeout(timer);
+      if (this.activeCommand !== id) return;
+      this.activeCommand = null;
+      node.textContent = "";
+    };
+  }
+
   async requestData(payload) {
     const user = this._hass.user?.id;
     const timed = !["load","status","timings","extend","delete","check_zones"].includes(payload.op);
     const id = timed && 1 + Math.floor(Math.random()*2147483647);
     const start = performance.now();
     const entry = timed && this.recordBrowser({action:payload.op,request:id});
+    const finish = timed && (payload.op !== "save" || payload.restart_id) ? this.trackCommand(id, payload.op) : null;
     if (entry && this.clickTime != null) entry.dispatch_ms = Math.max(0, Math.round(start-this.clickTime));
     let data;
     try {
@@ -267,6 +300,7 @@ class RooflineStudioPanel extends HTMLElement {
       if (entry) entry.failed = true;
       throw error;
     } finally {
+      finish?.();
       if (entry) entry.round_trip_ms = Math.round(performance.now()-start);
     }
     if (user !== this._hass.user?.id) throw Error("Account changed. Reload Studio.");
