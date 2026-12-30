@@ -1998,6 +1998,7 @@ test("Preview here waits for recovery and edits only reach live playback on Appl
   await click("Full 3D");
   await click("Preview information");
   assert.match(await page.locator("#preview-info").innerText(), /both controllers/);
+  assert.match(await page.locator("#preview-info").innerText(), /medium speed/);
   await click("Preview information");
   await click("Preview live");
   await button("Stop live preview").waitFor();
@@ -2646,7 +2647,7 @@ test("elevation, Full 3D and standalone paint the same Chase frame in each nativ
       return {controller, zone:"edge", counts:[12], bulbs};
     });
     Object.values(shows)[0].groups = [{name:"Ribbon", colors:[255,65280,65535,0xffffff],
-      animation:"chase", targets, level:255, speed:128, reverse:false}];
+      animation:"chase", targets, level:255, speed:0, reverse:false}];
   });
   await reloadWorkspace(page);
   await click("Open Demo");
@@ -2662,7 +2663,8 @@ test("elevation, Full 3D and standalone paint the same Chase frame in each nativ
       return r + 256*g + 65536*b;
     });
   }, count);
-  // When the pattern has advanced one bulb, the rear elevation also mirrors the wall.
+  // At the screen's midpoint pace Chase advances one bulb despite a saved speed
+  // of zero. The rear elevation also mirrors the wall.
   const expected = [255,65535,0xffffff,65280, 65280,0xffffff,65535,255];
   assert.deepEqual(await readFrame(2), expected.slice(0,2));
   await page.getByLabel("Group elevation").selectOption({label:"1 · First · Rear"});

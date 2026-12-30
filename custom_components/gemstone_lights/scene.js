@@ -125,8 +125,10 @@ const mix = (a, b, t) => [0,8,16,24].reduce((color, shift) =>
 
 export const hasMotion = group => !!group.animation && !["accent", "motionless"].includes(group.animation);
 
-// Native firmware timing isn't available. Sample smooth, repeatable effects
-// from a common time, including when only one wall of a pattern is visible.
+// Keep the original midpoint pace (128/255) for every screen view. Only
+// the controller interprets the show's speed and any playback overrides.
+const previewRate = .14 + 128 / 135;
+
 export function sample(group, index, seconds) {
   const { colors, animation, effect_settings: settings = {} } = group;
   const background = colourWord(group.background ?? 0, colourLevel(group, "background"));
@@ -137,7 +139,7 @@ export function sample(group, index, seconds) {
   };
   if (!animation) return color(group.mirror_colors ? Math.min(index, length - 1 - index) : index);
   const i = group.reverse ? length - 1 - index : index;
-  const t = seconds * (.14 + (group.speed ?? 128) / 135);
+  const t = seconds * previewRate;
   const x = i / Math.max(1, length - 1);
   const base = color(i);
   const light = (gain, hue = base) => mix(background, hue, gain);

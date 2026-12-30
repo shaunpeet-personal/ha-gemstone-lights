@@ -474,8 +474,9 @@ The designer preview scrolls with the controls. **Editing** shows a side
 elevation of the group. Choose another side or controller from the menu.
 **Bulbs** shows the selection in wire order when an elevation is unavailable.
 **Full 3D** shows all groups. The info icon gives the unmapped count.
-Screen motion, brightness, timing and colours are simulations. **Pause**
-only affects the screen. Use **Preview live** for a hardware check.
+On-screen animations always use a medium speed. Brightness and colours
+are approximate. **Pause** only affects the screen. Use **Preview live**
+to check your selected speed on the actual lights.
 
 Choose **Preview** from Shows or expand the designer to use the available
 screen, including landscape on phones. Drag to rotate, pinch or double-tap

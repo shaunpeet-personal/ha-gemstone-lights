@@ -310,11 +310,11 @@ test("all 29 native previews have distinct, repeatable signatures in zone order"
     assert.deepEqual(forward, frames(group), animation);
     assert.deepEqual(forward, reverse.map(row => row.reverse()), animation);
     assert.ok(forward.flat().every(word => Number.isInteger(word) && word >= 0 && word <= 0xffffffff));
-    // Then fixed patterns stay fixed, all others respond to speed, and no pair is an alias.
+    // Then motion remains distinct at one screen pace, even at either hardware speed limit.
     const fixed = ["motionless","accent"].includes(animation);
     assert.equal(hasMotion(group), !fixed);
     assert.equal(new Set(forward.map(row => row.join())).size === 1, fixed, animation);
-    if (!fixed) assert.notDeepEqual(forward, frames({...group, speed:0}), animation);
+    for (const speed of [0, 255]) assert.deepEqual(forward, frames({...group, speed}), animation);
     const key = JSON.stringify(forward);
     assert.ok(!signatures.has(key), `${animation} duplicates ${signatures.get(key)}`);
     signatures.set(key, animation);

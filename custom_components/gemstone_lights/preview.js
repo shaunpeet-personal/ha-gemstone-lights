@@ -387,7 +387,7 @@ export function paintPreview(dock, data, show, group, camera, name, edit) {
   } else empty = "Choose bulbs or a native zone to start.";
   dock.querySelector(".scene span").textContent = empty || "";
   dock.querySelector("[data-description]").textContent = caption
-    ? caption + (animated ? " · Simulated effects" : "") : "";
+    ? caption + (animated ? " · Simulated at medium speed" : "") : "";
   canvas.setAttribute("aria-label", empty || caption);
   const pause = dock.querySelector("[data-action=pause]");
   if (pause) {

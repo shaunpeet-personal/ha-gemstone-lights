@@ -88,15 +88,17 @@ which extra fields a controller accepts.
 
 - **Offline tests** exercise all 29 effect names through Studio's preview
   command with simulated controllers. They check native payloads, the static
-  pixel path, direction, time, speed changes and distinct screen samples.
+  pixel path, direction, time and distinct screen samples. The same frame
+  must match at saved speeds 0, 128 and 255.
   A browser test checks the same Chase frame across two differently ordered
   zones, front and rear elevations, Full 3D and standalone at the pixel level.
 - **Timing evidence** from earlier trials suggests Marquee repeats can stay
   similar across zone lengths while an Around pass grows with bulb count.
   Fade and Pulse cycle times differed across controllers at the same speed.
-  Single-cycle clips cannot establish a reliable correction. The preview
-  preserves the existing speed scale and uses illustrative rates per effect.
-  It does not adjust playback speed or attempt to synchronise controllers.
+  Screen previews use a fixed medium pace for each effect regardless of
+  the selected speed. Use **Preview live** to judge the actual speed on
+  each building. Studio sends the requested speed to each controller
+  without trying to align their timing.
 - **Hardware verification remains open.** Compare the same native zone and
   palette in the app and Studio. Start with three contrasting colours. Add a
   duplicate and a dark slot to check spacing. Check reverse, a second speed,
