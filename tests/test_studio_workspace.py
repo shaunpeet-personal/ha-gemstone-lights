@@ -1446,6 +1446,92 @@ async def test_parallel_preview_and_restore_timings(
     assert not vendor.states["aux"]["onState"]
 
 
+@pytest.mark.parametrize("mode", ["schedule", "preview", "off"])
+async def test_distinct_output_layouts_restore_independently(
+    workspace, vendor, loaded_entry, hass, freezer, hass_storage, mode
+):
+    # Given two controllers with different output layouts and original states.
+    await add_controller(vendor, loaded_entry, hass)
+    vendor.settings["aux"] = {"firmware": "1.1.5", "pixelCount": [9, 0]}
+    await loaded_entry.async_refresh()
+    one, two = (await workspace())["controllers"]
+    value = design(one)
+    value["groups"] += design(two, counts=[9, 0])["groups"]
+    if mode == "preview":
+        started = await workspace("preview", value=value)
+    else:
+        for revision, item in enumerate((SHOW, SECOND)):
+            await workspace(
+                "save",
+                section="shows",
+                key=item,
+                revision=revision,
+                value={**value, "name": f"Scene {revision}"},
+            )
+        await workspace(
+            "save",
+            section="schedules",
+            key=SCHEDULE,
+            revision=2,
+            value={
+                "name": "Cycle",
+                "minutes": 1,
+                "order": "ordered",
+                "shows": [SHOW, SECOND],
+            },
+        )
+        await studio_switch(hass, True)
+        await elapse(hass, freezer, 61)
+        started = await workspace()
+        assert started["session"]["show_id"] == SECOND
+    journal = f"{DOMAIN}.studio_session"
+    claims = hass_storage[journal]["data"]["claims"]
+    # When Stop restores each original or Off shuts down the active rotation.
+    await elapse(hass, freezer, 4)
+    result = await workspace(
+        "light_off" if mode == "off" else "stop", token=started["session"]["token"]
+    )
+    # Then no retry is necessary and no other controller's counts were used.
+    assert result["session"] is None
+    assert {k: claim["counts"] for k, claim in claims.items()} == {
+        one: [12, 8],
+        two: [9, 0],
+    }
+    assert not hass_storage[journal]["data"]
+    assert not vendor.states["aux"]["onState"]
+    assert vendor.states["hub"]["onState"] is (mode != "off")
+    if mode != "off":
+        assert vendor.states["hub"]["colorB"]["value"] == 255
+
+
+async def test_changed_output_layout_blocks_only_its_own_restore(
+    workspace, vendor, loaded_entry, hass, freezer, hass_storage
+):
+    # Given different output splits with the same total number of bulbs.
+    await add_controller(vendor, loaded_entry, hass)
+    vendor.settings["aux"] = {"firmware": "1.1.5", "pixelCount": [15, 5]}
+    await loaded_entry.async_refresh()
+    one, two = (await workspace())["controllers"]
+    value = design(two, counts=[15, 5])
+    value["groups"] += design(one)["groups"]
+    started = await workspace("preview", value=value)
+    # When the second controller's outputs change to match the first.
+    vendor.settings["aux"]["pixelCount"] = [12, 8]
+    await elapse(hass, freezer, 4)
+    pending = await workspace("stop", token=started["session"]["token"])
+    # Then only the changed device remains pending until its own layout returns.
+    assert pending["session"]["restoring"]
+    journal = f"{DOMAIN}.studio_session"
+    assert list(hass_storage[journal]["data"]["claims"]) == [two]
+    assert vendor.states["aux"]["onState"]
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+    vendor.settings["aux"]["pixelCount"] = [15, 5]
+    await elapse(hass, freezer, 31)
+    assert not (await workspace("status"))["session"]
+    assert not vendor.states["aux"]["onState"]
+    assert [write[1] for write in vendor.writes[2:]] == ["hub", "aux"]
+
+
 async def test_share_offline_still_checks_zones(workspace, vendor, loaded_entry):
     # Given an already verified animation in a schedule and a transient WAN-only route.
     (key,) = (await workspace())["controllers"]
