@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.gemstone_lights.const import DOMAIN
+from custom_components.gemstone_lights.const import ANIMATIONS, DOMAIN
 from custom_components.gemstone_lights.studio_player import PLAYER
 
 from .test_recovery_rearm import intercept_store_write
@@ -725,10 +725,38 @@ async def test_reject_unknown_or_incompatible_effect_settings(workspace, vendor)
     assert not vendor.writes and not (await workspace())["shows"]
 
 
-async def test_native_preview_background(workspace, vendor):
+async def test_native_motionless_is_distinct_from_static_pixels(workspace, vendor):
+    # Given a repeating native palette and a separate static selection.
+    data = await workspace()
+    (key,) = data["controllers"]
+    assert data["effects"] == ANIMATIONS
+    show = design(
+        key,
+        animation="motionless",
+        zone="front",
+        bulbs=[11, 12, 13],
+        colors=[255, 65280],
+    )
+    show["groups"] += design(key)["groups"]
+    # When the native target is incomplete, then when the full zone is supplied.
+    incomplete = design(key, animation="motionless", zone="front", bulbs=[11, 12])
+    await workspace("preview", value=incomplete, error="studio_error")
+    await workspace("preview", value=show)
+    # Then only the valid document reaches the controller. Static stays independent.
+    assert len(vendor.writes) == 1
+    frame = vendor.writes[0][3]["architectural"]
+    (zone,) = frame["zonePatterns"]
+    assert zone["zoneId"] == "front"
+    assert zone["pattern"]["animation"] == "motionless"
+    assert zone["pattern"]["colors"] == [255, 65280]
+    assert frame["staticColors"] == [{"color": 128, "lights": [0, 2, 3]}]
+
+
+@pytest.mark.parametrize("effect", ANIMATIONS)
+async def test_native_preview_background(workspace, vendor, effect):
     # Given a native group from a show saved before background editing.
     (key,) = (await workspace())["controllers"]
-    show = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    show = design(key, animation=effect, zone="front", bulbs=[11, 12, 13])
     # When the editor supplies an invalid white channel or no background at all.
     for invalid in (True, -1, 0x100000000):
         show["groups"][0]["background"] = invalid
@@ -738,6 +766,7 @@ async def test_native_preview_background(workspace, vendor):
     # Then only the legacy show reaches playback, with the original black background.
     assert len(vendor.writes) == 1
     pattern = vendor.writes[0][3]["architectural"]["zonePatterns"][0]["pattern"]
+    assert pattern["animation"] == effect
     assert pattern["backgroundColor"] == 0
     assert "extraParameters" not in pattern
 

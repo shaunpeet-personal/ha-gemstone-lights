@@ -899,6 +899,15 @@ test("Everyday edits RC8 stages on a phone and manual Play hands off the current
 });
 
 // Read the real canvas to catch collisions between identical controller-local addresses.
+// The first bulb of the synthetic Wave is unmapped. Seek to the second
+// bulb's crest before checking absolute brightness, regardless of CPU load.
+async function seekWaveCrest(page) {
+  await page.locator("gemstone-roofline-studio").evaluate(({editor}) => {
+    editor.camera.paused = editor.camera.start + 400;
+    editor.paintDock();
+  });
+}
+
 function litColours(canvas) {
   const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
   const channels = new Set();
@@ -1477,6 +1486,7 @@ test("Joined sections follow the slope and heading of an earlier end after savin
 test("Full show separates master and HA settings from per-group controls", async (t) => {
   // Given a saved show with one static group and one native group.
   const { page, click, fold, capture } = await designer(t, { overview: true });
+  await seekWaveCrest(page);
   const picker = page.getByRole("combobox", { name: "Show or group" });
   const canvas = page.locator("#preview canvas");
   assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Outline · Static", "Motion · Wave"]);
@@ -1602,6 +1612,7 @@ test("Editing works without maps and folds retain current values", async (t) => 
   await click("Editing");
   // When the selected group changes and its palette, level and native settings are edited.
   await click("Next group");
+  await seekWaveCrest(page);
   assert.deepEqual(await canvas.evaluate(litColours), ["green"]);
   await fold("colours").click();
   await page.getByLabel("Relative brightness", { exact: false }).fill("50");
@@ -1746,6 +1757,7 @@ test("individual static levels update both previews and survive selection edits"
   assert.equal(await level.inputValue(), "100");
   assert.deepEqual(await canvas.evaluate(litColours), ["red"]);
   await click("Full 3D");
+  await seekWaveCrest(page);
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
   await click("Previous group");
   await page.getByLabel("Master brightness").fill("47");
@@ -1825,6 +1837,7 @@ test("Full 3D keeps wire addresses distinct and scrolls with the editor", async 
   const image = () => canvas.evaluate((node) => node.toDataURL());
   // When the user rotates, zooms and scrolls down through the controls.
   await click("Full 3D");
+  await seekWaveCrest(page);
   const start = await image();
   await click("Rotate left");
   assert.ok(await image() !== start);
@@ -2615,6 +2628,87 @@ test("five static selections stay intact when the controller cannot animate all 
   assert.equal(group.animation, undefined);
   assert.deepEqual(group.targets.map((t) => t.bulbs), [[1], [2], [3], [4], [5]]);
   assert.ok(group.targets.every((t) => !t.zone));
+});
+
+test("elevation, Full 3D and standalone paint the same Chase frame in each native zone's order", async t => {
+  // Given one group with different native wiring on two controllers. The first wall
+  // contains only two bulbs, so a renderer restarting the order on that wall fails.
+  const { page, click } = await designer(t, {overview:true});
+  await click("Cancel");
+  await page.evaluate(() => {
+    const {controllers, maps, shows} = window.workspace;
+    const [first, second] = Object.keys(controllers);
+    const targets = [first, second].map((controller, i) => {
+      const bulbs = i ? [2,4,1,3] : [3,1,4,2];
+      controllers[controller].native.edge = {name:"Edge", bulbs};
+      const run = {...maps[controller].runs[0], peak:0, x:4*i, start:1, end:4, side:"Front"};
+      maps[controller].runs = i ? [run] : [{...run,end:2}, {...run,x:2,start:3,side:"Rear"}];
+      return {controller, zone:"edge", counts:[12], bulbs};
+    });
+    Object.values(shows)[0].groups = [{name:"Ribbon", colors:[255,65280,65535,0xffffff],
+      animation:"chase", targets, level:255, speed:128, reverse:false}];
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Next group");
+  const readFrame = count => page.locator("#preview canvas").evaluate((canvas, count) => {
+    const editor = document.querySelector("gemstone-roofline-studio").editor;
+    Object.assign(editor.camera, {paused:editor.camera.start + 400, angle:0, zoom:1});
+    editor.paintDock();
+    const ctx = canvas.getContext("2d");
+    return Array.from({length:count}, (_, i) => {
+      const x = 26 + i * (canvas.width - 52) / (count - 1);
+      const [r,g,b] = ctx.getImageData(x, canvas.height / 2, 1, 1).data;
+      return r + 256*g + 65536*b;
+    });
+  }, count);
+  // When the pattern has advanced one bulb, the rear elevation also mirrors the wall.
+  const expected = [255,65535,0xffffff,65280, 65280,0xffffff,65535,255];
+  assert.deepEqual(await readFrame(2), expected.slice(0,2));
+  await page.getByLabel("Group elevation").selectOption({label:"1 · First · Rear"});
+  assert.deepEqual(await readFrame(2), expected.slice(2,4).reverse());
+  await page.getByLabel("Group elevation").selectOption({label:"2 · Second · Front"});
+  assert.deepEqual(await readFrame(4), expected.slice(4));
+  // Then full views agree with the individual walls, with no light commands.
+  await click("Full 3D");
+  assert.deepEqual(await readFrame(8), expected);
+  await click("Cancel");
+  await click("Preview Demo");
+  assert.deepEqual(await readFrame(8), expected);
+  assert.ok(await page.evaluate(() => window.commands.every(m => ["load","status"].includes(m.op))));
+});
+
+test("Motionless and Accent stay fixed while Gradient has a running preview", async t => {
+  // Given a native effect on a saved zone with a two-colour palette.
+  const {page, button, click, fold} = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    window.workspace.effects.push("motionless", "gradient");
+    Object.values(window.workspace.shows)[0].groups = [{...Object.values(window.workspace.shows)[0].groups[1],
+      animation:"motionless", colors:[255,65280]}];
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await page.locator(".ha-settings summary").click();
+  assert.equal(await page.getByLabel("Speed override").count(), 0);
+  await click("Next group");
+  await fold("animation").click();
+  const effect = page.getByRole("combobox", { name:"Effect", exact:true });
+  // When selecting fixed native effects, no timer, speed or pause control is needed.
+  for (const id of ["motionless","accent"]) {
+    await effect.selectOption(id);
+    assert.equal(await button("Stationary").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByLabel("Speed", {exact:true}).count(), 0);
+    assert.equal(await button("Pause animation").isVisible(), false);
+  }
+  // Then a moving gradient restores the timed preview and keeps the zone.
+  await click("Moving");
+  await effect.selectOption("gradient");
+  assert.ok(await button("Pause animation").isVisible());
+  assert.equal(await page.getByLabel("Speed", {exact:true}).inputValue(), "128");
+  await click("Save draft");
+  const [saved] = await page.evaluate(() => Object.values(window.workspace.drafts)[0].groups);
+  assert.deepEqual([saved.animation,saved.zone,saved.bulbs], ["gradient","edge",[1,2,3,4,5]]);
 });
 
 test("local effects share the site and side previews, with a landscape player", async t => {

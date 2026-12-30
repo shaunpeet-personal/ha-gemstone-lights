@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   changePalette, colourWord, compass, facing, fingerprint, planSelection, turn,
 } from "../custom_components/gemstone_lights/designer.js";
-import { installation, lamp, sample } from "../custom_components/gemstone_lights/scene.js";
+import { hasMotion, installation, lamp, sample } from "../custom_components/gemstone_lights/scene.js";
 import { draw, pack, reflectedRun, rgb, track } from "../custom_components/gemstone_lights/geometry.js";
 
 import {
@@ -289,6 +289,60 @@ test("screen samples preserve native controls, direction and zero levels", () =>
   assert.equal(lamp(group,0,0,.5),"#000000");
   assert.equal(lamp({...group,bulb_levels:{1:0}},0,255,0),"#000000");
   assert.notEqual(lamp({...group,animation:"glitter"},1,255,0),lamp({...group,animation:"glitter"},1,255,.3));
+});
+
+test("all 29 native previews have distinct, repeatable signatures in zone order", () => {
+  // Given the gallery plus Accent and Spectrum, with the same RGBW palette and background.
+  const effects = [
+    "accent", "around", "chase", "eyeball", "fade", "fireworks", "flicker", "flow", "ghost",
+    "glitch", "glitter", "gradient", "gradient_wave", "isofade", "marquee", "motionless",
+    "multipulse", "pacman", "pulse", "pyramid_chase", "smooth", "spectrum", "spotlight",
+    "stack", "starry", "stretch", "sway", "tremor", "wave",
+  ];
+  const bulbs = Array.from({length:31}, (_, i) => 31 - i);
+  const frames = g => [0, .19, .86, 1.65, 3.12, 7.45].map(t => bulbs.map((_, i) => sample(g, i, t)));
+  const signatures = new Map();
+  for (const animation of effects) {
+    const group = {animation, bulbs, colors:[255, 65280, 0xff000000, 0], background:52, speed:128};
+    // When seeking to the same timestamps in either direction.
+    const forward = frames(group);
+    const reverse = frames({...group, reverse:true});
+    assert.deepEqual(forward, frames(group), animation);
+    assert.deepEqual(forward, reverse.map(row => row.reverse()), animation);
+    assert.ok(forward.flat().every(word => Number.isInteger(word) && word >= 0 && word <= 0xffffffff));
+    // Then fixed patterns stay fixed, all others respond to speed, and no pair is an alias.
+    const fixed = ["motionless","accent"].includes(animation);
+    assert.equal(hasMotion(group), !fixed);
+    assert.equal(new Set(forward.map(row => row.join())).size === 1, fixed, animation);
+    if (!fixed) assert.notDeepEqual(forward, frames({...group, speed:0}), animation);
+    const key = JSON.stringify(forward);
+    assert.ok(!signatures.has(key), `${animation} duplicates ${signatures.get(key)}`);
+    signatures.set(key, animation);
+  }
+});
+
+test("moving bands, fixed palettes and whole-zone fades respect palette slots and gaps", () => {
+  // Given a stripe with a doubled red slot, a dark gap and a green slot.
+  const colors = [255,255,0,65280];
+  const frame = (animation, seconds, length = 16, palette = colors) => {
+    const bulbs = Array.from({length}, (_, i) => i + 1);
+    return bulbs.map((_, i) => sample({animation, bulbs, colors:palette, speed:128}, i, seconds));
+  };
+  // When the leading edge moves one position, Chase preserves the original spacing.
+  assert.deepEqual(frame("chase", 0, 4), colors);
+  assert.deepEqual(frame("chase", .4, 4), [65280,255,255,0]);
+  assert.deepEqual(frame("motionless", 4, 4), colors);
+  assert.deepEqual(frame("accent", 4, 7), [255,0,0,255,0,0,0]);
+  // Then repeats keep their pace while a full sweep takes longer on a longer run.
+  assert.deepEqual(frame("marquee", .36, 4), frame("marquee", .36).slice(0, 4));
+  assert.deepEqual(frame("around", 1, 5, [255,65280]), [255,255,255,65280,65280]);
+  assert.equal(frame("around", 1, 20, [255,65280]).filter(c => c === 255).length, 3);
+  assert.equal(new Set(frame("fade", 2)).size, 1);
+  assert.ok(new Set(frame("smooth", 2)).size > 1);
+  assert.equal(new Set(frame("pulse", .63)).size, 1);
+  assert.equal(new Set(frame("multipulse", .63)).size, 3);
+  assert.ok(frame("spectrum", 1, 24, [255,65280]).every(c => c <= 0xffff));
+  assert.deepEqual(frame("gradient", .77, 8, [255]), Array(8).fill(255));
 });
 
 test("front direction preserves custom angles and round trips the compass", () => {
