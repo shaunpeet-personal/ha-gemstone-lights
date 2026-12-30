@@ -91,11 +91,10 @@ class Target:
 
     async def read_for_playback(self, *, animated):
         try:
-            observed = await self.read()
             await self.coordinator.async_check_studio_layout(
                 self.device, self.details["counts"], animated=animated
             )
-            return observed
+            return await self.read()
         except HomeAssistantError as err:
             raise HomeAssistantError(f"{self.details['name']} — {err}") from err
 

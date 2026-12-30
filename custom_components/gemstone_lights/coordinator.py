@@ -55,11 +55,20 @@ from .recovery import RecoveryPolicy
 from .state import encode_cloud_design, matches_playback, same_content, scale_color
 from .storage import GemstoneStore
 from .studio_model import require_animation_firmware
-from .studio_timings import http_trace, mark, measure
+from .studio_timings import elapsed, http_trace, mark, measure
 
 _LOGGER = logging.getLogger(__name__)
 _COMMAND_SETTLE_SECONDS = 5
 _REBOOT_GRACE = timedelta(seconds=90)
+# Studio can retry a missed read or verify an uncertain write directly.
+# Other HA actions keep their normal transport and cloud fallback deadlines.
+_STUDIO_SETTINGS_TIMEOUT = 0.75
+_STUDIO_STATE_TIMEOUT = 1.2
+_STUDIO_ACK_TIMEOUT = 1.5
+
+
+class _PollYielded(Exception):
+    """An interactive command took priority over a background LAN read."""
 
 
 class StudioPartialStart(HomeAssistantError):
@@ -140,6 +149,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The controller drops writes that arrive too close together.
         self._write_locks: dict[str, asyncio.Lock] = {}
         self._write_owners: dict[str, asyncio.Task] = {}
+        self._poll_reads: dict[str, tuple[str, asyncio.Timeout]] = {}
         self._last_write: dict[str, float] = {}
         self._pending_states: dict[str, tuple[float, dict[str, Any]]] = {}
         self._state_aliases: dict[str, dict[str, Any]] = {}
@@ -504,16 +514,52 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._host_override
         return None
 
-    def studio_lock(self, device_id: str):
-        """Share command serialization with Studio's multi-controller transactions."""
-        return self._device_lock(device_id)
+    @asynccontextmanager
+    async def _poll_read(self, device_id, client, step):
+        """Let Studio end a routine HTTP GET without cancelling the HA refresh."""
+        if not isinstance(client, GemstoneLocalApi) or device_id not in (
+            self.data or {}
+        ).get(DATA_DEVICES, {}):
+            yield
+            return
+        deadline = asyncio.timeout(None)
+        try:
+            async with deadline:
+                self._poll_reads[device_id] = (step, deadline)
+                try:
+                    yield
+                    # The response can win the race with the scheduled timeout.
+                    # Do not start another poll GET in front of the waiting action.
+                    if deadline.when() is not None:
+                        raise _PollYielded
+                finally:
+                    self._poll_reads.pop(device_id, None)
+        except TimeoutError as err:
+            if deadline.expired():
+                raise _PollYielded from err
+            raise
+
+    @asynccontextmanager
+    async def studio_lock(self, device_id: str):
+        """Yield only a polling GET. Always wait for the actual device lock."""
+        start = monotonic()
+        event = mark("device_lock")
+        if poll := self._poll_reads.get(device_id):
+            step, deadline = poll
+            if not deadline.expired():
+                mark("poll_yield", kind=step)
+                deadline.reschedule(asyncio.get_running_loop().time())
+        async with self._device_lock(device_id):
+            if event is not None:
+                event["ms"] = elapsed(start)
+            yield
 
     @asynccontextmanager
     async def studio_worker(self, device_id, parent):
         """Lend a held lock to exactly one joined worker for this controller."""
         if self._write_owners.get(device_id) is not parent:
             # Independent restores have no enclosing Studio transaction.
-            async with self._device_lock(device_id):
+            async with self.studio_lock(device_id):
                 yield
             return
         self._write_owners[device_id] = asyncio.current_task()
@@ -568,11 +614,8 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not key.startswith("ha:") and native.get(key) == pixels
         }
 
-    @serialized
-    async def async_read_local_playback(
-        self, device_id: str, *, retry=False
-    ) -> dict[str, Any]:
-        """Read a fresh snapshot without enabling LAN or changing transport state."""
+    def _studio_client(self, device_id: str) -> GemstoneLocalApi:
+        """Require a current, permitted endpoint even for the first settings read."""
         client = self._local.get(device_id)
         info = next((d for d in self._known_devices if d.get("id") == device_id), {})
         hub = info.get("hub") or {}
@@ -590,37 +633,44 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cutoff = (dt_util.utcnow() - _REBOOT_GRACE).timestamp()
         if last_reboot is not None and last_reboot > cutoff:
             raise HomeAssistantError("Wait for the controller to finish restarting")
+        return client
+
+    @serialized
+    async def async_read_local_playback(
+        self, device_id: str, *, retry=False
+    ) -> dict[str, Any]:
+        """Read a fresh snapshot without enabling LAN or changing transport state."""
+        client = self._studio_client(device_id)
         try:
-            return await client.async_get_state()
+            return await client.async_get_state(
+                timeout=_STUDIO_STATE_TIMEOUT if retry else None
+            )
         except GemstoneLocalError as err:
             if retry and isinstance(err, GemstoneLocalTimeout):
                 # An unconfirmed read changes nothing. Retry only this read,
                 # inside the same transaction, before considering any write.
                 mark("retry_state")
                 try:
-                    async with asyncio.timeout(2):
-                        return await client.async_get_state()
-                except GemstoneLocalError, TimeoutError:
+                    return await client.async_get_state(timeout=2)
+                except GemstoneLocalError:
                     pass
             raise HomeAssistantError("Could not read current LAN playback") from err
 
     @serialized
     async def async_check_studio_layout(self, device_id, counts, *, animated):
         """Check current hub settings under the same lock as the fresh snapshot."""
-        client = self._local.get(device_id)
-        if not isinstance(client, GemstoneLocalApi):
-            raise HomeAssistantError("A direct LAN connection is required.")
+        client = self._studio_client(device_id)
         try:
-            settings = await client.async_get_settings()
-        except GemstoneLocalError:
-            # A busy hub can miss the settings read immediately after the snapshot.
-            # Retry the read only, never a mismatching layout or a lighting command.
+            settings = await client.async_get_settings(timeout=_STUDIO_SETTINGS_TIMEOUT)
+        except GemstoneLocalError as err:
+            # Retry a dropped read immediately. Give an explicit error a short
+            # pause. A mismatching layout is never retried or taken from cache.
             try:
-                async with asyncio.timeout(2):
-                    mark("retry_settings")
+                mark("retry_settings")
+                if not isinstance(err, GemstoneLocalTimeout):
                     await asyncio.sleep(0.2)
-                    settings = await client.async_get_settings()
-            except GemstoneLocalError, TimeoutError:
+                settings = await client.async_get_settings(timeout=2)
+            except GemstoneLocalError:
                 raise HomeAssistantError(
                     "Cannot verify controller outputs over LAN. Check the connection."
                 ) from None
@@ -632,11 +682,53 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Controller outputs changed. Refresh before applying."
             )
 
+    def _studio_write_delay(self, device_id):
+        return LOCAL_WRITE_GAP - (monotonic() - self._last_write.get(device_id, 0))
+
+    @serialized
+    async def async_studio_restore(self, device_id, claim, *, power_off):
+        """Restore only a known frame. Return foreign or already restored playback."""
+        # The recovery journal already exists. Check the layout first, then
+        # use one fresh comparison immediately before the write. A changed
+        # owner can still be released if the layout is no longer available.
+        layout_error = None
+        try:
+            await self.async_check_studio_layout(
+                device_id, claim["counts"], animated=False
+            )
+        except HomeAssistantError as err:
+            layout_error = err
+        # A rapid Stop may still be inside the previous write's settling
+        # interval. Check for an outage or a different owner without waiting.
+        settling = self._studio_write_delay(device_id) > 0
+        mark("compare")
+        actual = await self.async_read_local_playback(device_id, retry=True)
+        partial = actual == claim.get("partial")
+        if not partial and not any(
+            matches_playback(actual, claim[field])
+            for field in ("sent", "previous")
+            if field in claim
+        ):
+            return actual
+        if layout_error:
+            raise layout_error
+        power_only = partial or power_off
+        state = {"onState": False} if power_only else claim["original"]
+        if partial or settling:
+            # Recheck transient frames and any read taken before the gap ended.
+            await self.async_studio_write(
+                device_id, actual, state, power_only=power_only
+            )
+        else:
+            await self._send_studio_write(
+                device_id, actual, state, power_only=power_only
+            )
+        return None
+
     @serialized
     async def async_studio_write(self, device_id, expected, state, *, power_only=False):
-        """Compare immediately before a LAN-only write, then verify the result."""
-        delay = LOCAL_WRITE_GAP - (monotonic() - self._last_write.get(device_id, 0))
-        if delay > 0:
+        """Compare after journalling, then verify the result."""
+        if (delay := self._studio_write_delay(device_id)) > 0:
             with measure("write_gap"):
                 await asyncio.sleep(delay)
         mark("compare")
@@ -646,12 +738,15 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise HomeAssistantError(
                 "Playback changed before the write. Check the controller."
             )
-        client = self._local[device_id]
+        await self._send_studio_write(device_id, expected, state, power_only=power_only)
+
+    async def _send_studio_write(self, device_id, expected, state, *, power_only):
+        """Send once under the lock immediately after comparing playback."""
+        client = self._studio_client(device_id)
         try:
-            if power_only:
-                await client.async_set_power(state["onState"])
-            else:
-                await client.async_play(state)
+            await client.async_play(
+                state, null_modes=not power_only, ack_timeout=_STUDIO_ACK_TIMEOUT
+            )
         except GemstoneLocalTimeout as err:
             # Never resend an uncertain command. A late acknowledgement can
             # leave the requested frame on the device after the first probe.
@@ -899,7 +994,8 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         failed_lan = False
         if client:
             try:
-                state = await client.async_get_state()
+                async with self._poll_read(device_id, client, "state"):
+                    state = await client.async_get_state()
                 if not self._local_ok.get(device_id):
                     _LOGGER.info(
                         "Gemstone %s: using local control at %s", device_id, client.host
@@ -908,7 +1004,8 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.recovery.recovered(device_id)
                 self._local_retry_after.pop(device_id, None)
                 try:
-                    self._settings[device_id] = await client.async_get_settings()
+                    async with self._poll_read(device_id, client, "settings"):
+                        self._settings[device_id] = await client.async_get_settings()
                 except GemstoneLocalError:
                     pass
                 return state
@@ -1135,6 +1232,11 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 }
                             else:
                                 self._state_aliases.pop(device_id, None)
+                except _PollYielded:
+                    # Keep the last published record until Studio publishes a
+                    # verified frame or a subsequent refresh reads the device.
+                    result[DATA_DEVICES][device_id] = self.data[DATA_DEVICES][device_id]
+                    continue
                 except GemstoneError as err:
                     self._handle_cloud_error(err)
                     _LOGGER.debug("State fetch failed for %s: %s", device_id, err)

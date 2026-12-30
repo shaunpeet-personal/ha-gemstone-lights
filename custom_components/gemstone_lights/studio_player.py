@@ -952,7 +952,7 @@ class StudioPlayer:
                         "More than one entry points to this controller. Resolve duplicate entries first."
                     )
                 preflight(commands[k])
-                with controller(k), measure("device_lock"):
+                with controller(k):
                     await stack.enter_async_context(
                         target.coordinator.studio_lock(target.device)
                     )
@@ -1048,22 +1048,10 @@ class StudioPlayer:
 
         async def restore_one(key, target):
             claim = claims[key]
-            actual = await target.read()
-            partial = actual == claim.get("partial")
-            if partial or any(
-                matches_playback(actual, claim[k])
-                for k in ("sent", "previous")
-                if k in claim
-            ):
-                await target.coordinator.async_check_studio_layout(
-                    target.device, claim["counts"], animated=False
-                )
-                power_off = session.get("power_off", False)
-                await target.write(
-                    actual,
-                    {"onState": False} if power_off else claim["original"],
-                    power_only=partial or power_off,
-                )
+            actual = await target.coordinator.async_studio_restore(
+                target.device, claim, power_off=session.get("power_off", False)
+            )
+            if actual is None:
                 mark("restored")
             elif session.get("power_off") and not actual["onState"]:
                 mark("already_off")

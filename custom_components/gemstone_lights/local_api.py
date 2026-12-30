@@ -51,18 +51,21 @@ class GemstoneLocalApi:
         """Return the controller's address."""
         return self._host
 
-    async def _get(self, path: str) -> dict[str, Any]:
+    async def _get(self, path: str, timeout: float | None = None) -> dict[str, Any]:
         url = f"http://{self._host}{path}"
         try:
             step = "state" if path.endswith("currently-playing") else "settings"
             start = monotonic()
             with measure(step) as event:
-                async with self._session.get(
-                    url,
-                    headers={"Connection": "close"},
-                    timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
-                    trace_request_ctx=event,
-                ) as resp:
+                async with (
+                    asyncio.timeout(timeout),
+                    self._session.get(
+                        url,
+                        headers={"Connection": "close"},
+                        timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT),
+                        trace_request_ctx=event,
+                    ) as resp,
+                ):
                     if event is not None:
                         event.update(status=resp.status, headers_ms=elapsed(start))
                     if resp.status >= 400:
@@ -79,9 +82,9 @@ class GemstoneLocalApi:
         except (aiohttp.ClientError, ValueError) as err:
             raise GemstoneLocalError(f"GET {path} failed: {err}") from err
 
-    async def async_get_state(self) -> dict[str, Any]:
+    async def async_get_state(self, *, timeout: float | None = None) -> dict[str, Any]:
         """Return the controller's ``currentlyPlaying`` object."""
-        body = await self._get("/device-state/currently-playing")
+        body = await self._get("/device-state/currently-playing", timeout)
         try:
             return validate_state(body["state"]["reported"]["currentlyPlaying"])
         except (KeyError, TypeError, ValueError) as err:
@@ -89,9 +92,11 @@ class GemstoneLocalApi:
                 "Controller returned invalid playing state"
             ) from err
 
-    async def async_get_settings(self) -> dict[str, Any]:
+    async def async_get_settings(
+        self, *, timeout: float | None = None
+    ) -> dict[str, Any]:
         """Return hub settings (firmware, pixel counts, outputs, ...)."""
-        body = await self._get("/device-state/hub-settings")
+        body = await self._get("/device-state/hub-settings", timeout)
         try:
             settings = body["state"]["reported"]["hubSettings"]
             if not isinstance(settings, dict):
@@ -118,7 +123,11 @@ class GemstoneLocalApi:
         return encoded
 
     async def async_play(
-        self, currently_playing: dict[str, Any], *, null_modes: bool = True
+        self,
+        currently_playing: dict[str, Any],
+        *,
+        null_modes: bool = True,
+        ack_timeout: float | None = None,
     ) -> None:
         """Send a ``currentlyPlaying`` object to the controller.
 
@@ -135,7 +144,8 @@ class GemstoneLocalApi:
             with measure(
                 "play" if null_modes else "power", bytes=len(encoded.encode())
             ) as event:
-                await self._post(url, encoded, event, start)
+                async with asyncio.timeout(ack_timeout):
+                    await self._post(url, encoded, event, start)
         except TimeoutError as err:
             mark("ack_timeout")
             try:
