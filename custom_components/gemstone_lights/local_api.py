@@ -38,6 +38,10 @@ class GemstoneLocalTimeout(GemstoneLocalError):
     """No usable LAN acknowledgement arrived before the deadline."""
 
 
+class GemstoneLocalServerError(GemstoneLocalError):
+    """The LAN server returned a 5xx error on a read."""
+
+
 class GemstoneLocalApi:
     """Talks to a Hub2 directly over the LAN."""
 
@@ -68,6 +72,10 @@ class GemstoneLocalApi:
                 ):
                     if event is not None:
                         event.update(status=resp.status, headers_ms=elapsed(start))
+                    if 500 <= resp.status < 600:
+                        raise GemstoneLocalServerError(
+                            f"GET {path} returned {resp.status}"
+                        )
                     if resp.status >= 400:
                         raise GemstoneLocalError(f"GET {path} returned {resp.status}")
                     raw = await resp.read()
@@ -117,7 +125,7 @@ class GemstoneLocalApi:
         body = {
             "state": {"desired": {"currentlyPlaying": payload, "origin": LOCAL_ORIGIN}}
         }
-        encoded = json.dumps(body)
+        encoded = json.dumps(body, separators=(",", ":"))
         if len(encoded.encode()) > LOCAL_MAX_PAYLOAD:
             raise GemstoneLocalError("Payload exceeds the controller's 15 KiB limit")
         return encoded
@@ -128,13 +136,14 @@ class GemstoneLocalApi:
         *,
         null_modes: bool = True,
         ack_timeout: float | None = None,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """Send a ``currentlyPlaying`` object to the controller.
 
         With ``null_modes`` the unused modes are explicitly nulled, matching
         the vendor drivers, since the controller shows one mode at a time.
         Power changes pass ``null_modes=False`` so the hub keeps showing
-        whatever it had.
+        whatever it had. Return the matching readback if the acknowledgement
+        timed out, so callers can avoid verifying that same frame twice.
         """
         encoded = self.encode_play(currently_playing, null_modes=null_modes)
 
@@ -157,11 +166,12 @@ class GemstoneLocalApi:
                 if matches_playback(observed, currently_playing):
                     mark("ack_timeout_matched")
                     _LOGGER.info("LAN command timed out but playback was verified")
-                    return
+                    return observed
                 reason = "playback did not match"
             raise GemstoneLocalTimeout(f"Timeout sending command ({reason})") from err
         except aiohttp.ClientError as err:
             raise GemstoneLocalError(f"Error sending command: {err}") from err
+        return None
 
     async def _post(self, url, encoded, event, start):
         async with self._session.post(

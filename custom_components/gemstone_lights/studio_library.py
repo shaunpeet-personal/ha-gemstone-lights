@@ -87,7 +87,16 @@ class Target:
     details: dict
 
     async def read(self):
-        return await self.coordinator.async_read_local_playback(self.device, retry=True)
+        try:
+            return await self.coordinator.async_read_local_playback(
+                self.device, retry=True
+            )
+        except HomeAssistantError as err:
+            if self.details["can_retry"]:
+                raise HomeAssistantError(
+                    "Controller is unavailable locally. Check Wi-Fi and Allow Local Commands."
+                ) from err
+            raise
 
     async def read_for_playback(self, *, animated):
         try:
@@ -98,9 +107,9 @@ class Target:
         except HomeAssistantError as err:
             raise HomeAssistantError(f"{self.details['name']} — {err}") from err
 
-    async def write(self, expected, state, *, power_only=False):
+    async def write(self, expected, state, *, power_only=False, checked_at=None):
         await self.coordinator.async_studio_write(
-            self.device, expected, state, power_only=power_only
+            self.device, expected, state, power_only=power_only, checked_at=checked_at
         )
 
 
@@ -161,6 +170,7 @@ def targets(hass, unloading=None):
                     "firmware": str(settings.get("firmware") or ""),
                     "lan": coordinator.is_local(device)
                     and bool(coordinator.local_host(device)),
+                    "can_retry": coordinator.studio_can_retry(device),
                 },
             )
     return result

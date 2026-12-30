@@ -22,13 +22,18 @@ start time of an already playing identical animation. In that case the matching
 state is accepted to avoid an unnecessary restart. If the read fails or differs,
 normal fallback applies. Explicit HTTP rejections do not take this shortcut.
 
-A previously healthy LAN connection gets one early retry after a timed-out
-state poll or an unconfirmed write timeout. Local polling becomes eligible
+A previously healthy LAN connection gets one early retry after a timeout or
+HTTP 5xx on a state poll, or an unconfirmed write timeout. Local polling becomes eligible
 after five seconds. A separate per-controller timer requests a refresh at six
 seconds if a normal refresh has not already handled it. The retry reads state
 without replaying a command. A persistent failure returns to the usual five-minute
 backoff, or one minute with automatic recovery enabled. This does not enable
 automatic recovery or bypass the reboot grace period.
+
+An interactive Studio action can check a previously configured LAN endpoint
+during backoff. The layout, firmware and current owner checks still apply.
+A valid direct playback read during that transaction restores the LAN route.
+The standalone `read_local_playback` diagnostic leaves transport selection alone.
 
 Strict local-only mode deliberately becomes unavailable when its local route
 fails; it never contacts the cloud, even if an automatic-recovery preference was

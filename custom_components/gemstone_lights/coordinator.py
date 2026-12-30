@@ -49,7 +49,12 @@ from .const import (
     LOCAL_WRITE_GAP,
 )
 from .geometry import decode_lights
-from .local_api import GemstoneLocalApi, GemstoneLocalError, GemstoneLocalTimeout
+from .local_api import (
+    GemstoneLocalApi,
+    GemstoneLocalError,
+    GemstoneLocalServerError,
+    GemstoneLocalTimeout,
+)
 from .playback import timer_has_no_content
 from .recovery import RecoveryPolicy
 from .state import encode_cloud_design, matches_playback, same_content, scale_color
@@ -313,7 +318,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, device_id: str, error: GemstoneLocalError, backoff: timedelta
     ) -> None:
         """Give a previously healthy LAN route one early retry before backoff."""
-        early = isinstance(error, GemstoneLocalTimeout) and self.is_local(device_id)
+        early = isinstance(
+            error, (GemstoneLocalTimeout, GemstoneLocalServerError)
+        ) and self.is_local(device_id)
         self._local_ok[device_id] = False
         if not early:
             self._local_retry_after[device_id] = dt_util.utcnow() + backoff
@@ -635,26 +642,60 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise HomeAssistantError("Wait for the controller to finish restarting")
         return client
 
+    def studio_can_retry(self, device_id):
+        """Allow an interactive check of a configured endpoint during backoff."""
+        if device_id not in self._local_retry_after:
+            return False
+        try:
+            self._studio_client(device_id)
+        except HomeAssistantError:
+            return False
+        return True
+
+    def _studio_recovered(self, device_id, client):
+        """Retire only the failed route that just answered a Studio read."""
+        if self._studio_client(device_id) is not client:
+            raise HomeAssistantError(
+                "Controller changed during playback. Refresh first."
+            )
+        if self.is_local(device_id):
+            return
+        self._local_ok[device_id] = True
+        self._local_retry_after.pop(device_id, None)
+        if cancel := self._early_retry.pop(device_id, None):
+            cancel()
+        self.recovery.recovered(device_id)
+        mark("lan_recovered")
+        data = dict(self.data)
+        records = dict(data[DATA_DEVICES])
+        records[device_id] = {**records[device_id], DATA_LOCAL: True, "available": True}
+        data[DATA_DEVICES] = records
+        self._state_versions[device_id] = self._state_versions.get(device_id, 0) + 1
+        self.async_set_updated_data(data)
+
     @serialized
     async def async_read_local_playback(
         self, device_id: str, *, retry=False
     ) -> dict[str, Any]:
-        """Read a fresh snapshot without enabling LAN or changing transport state."""
+        """Keep diagnostic snapshots read-only. Studio transactions can recover LAN."""
         client = self._studio_client(device_id)
         try:
-            return await client.async_get_state(
+            observed = await client.async_get_state(
                 timeout=_STUDIO_STATE_TIMEOUT if retry else None
             )
         except GemstoneLocalError as err:
-            if retry and isinstance(err, GemstoneLocalTimeout):
-                # An unconfirmed read changes nothing. Retry only this read,
-                # inside the same transaction, before considering any write.
-                mark("retry_state")
-                try:
-                    return await client.async_get_state(timeout=2)
-                except GemstoneLocalError:
-                    pass
-            raise HomeAssistantError("Could not read current LAN playback") from err
+            if not retry or not isinstance(err, GemstoneLocalTimeout):
+                raise HomeAssistantError("Could not read current LAN playback") from err
+            mark("retry_state")
+            try:
+                observed = await client.async_get_state(timeout=2)
+            except GemstoneLocalError as second:
+                raise HomeAssistantError(
+                    "Could not read current LAN playback"
+                ) from second
+        if retry:
+            self._studio_recovered(device_id, client)
+        return observed
 
     @serialized
     async def async_check_studio_layout(self, device_id, counts, *, animated):
@@ -726,25 +767,33 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return None
 
     @serialized
-    async def async_studio_write(self, device_id, expected, state, *, power_only=False):
+    async def async_studio_write(
+        self, device_id, expected, state, *, power_only=False, checked_at=None
+    ):
         """Compare after journalling, then verify the result."""
         if (delay := self._studio_write_delay(device_id)) > 0:
             with measure("write_gap"):
                 await asyncio.sleep(delay)
-        mark("compare")
-        observed = await self.async_read_local_playback(device_id, retry=True)
-        if observed != expected:
-            mark("compare_changed")
-            raise HomeAssistantError(
-                "Playback changed before the write. Check the controller."
-            )
+            checked_at = None
+        # Reuse only a just-completed post-journal read under the same lock.
+        # If a slower peer held up the group, compare again on this hub.
+        if checked_at is not None and monotonic() - checked_at <= 0.05:
+            mark("handoff_compare")
+        else:
+            mark("compare")
+            observed = await self.async_read_local_playback(device_id, retry=True)
+            if observed != expected:
+                mark("compare_changed")
+                raise HomeAssistantError(
+                    "Playback changed before the write. Check the controller."
+                )
         await self._send_studio_write(device_id, expected, state, power_only=power_only)
 
     async def _send_studio_write(self, device_id, expected, state, *, power_only):
         """Send once under the lock immediately after comparing playback."""
         client = self._studio_client(device_id)
         try:
-            await client.async_play(
+            observed = await client.async_play(
                 state, null_modes=not power_only, ack_timeout=_STUDIO_ACK_TIMEOUT
             )
         except GemstoneLocalTimeout as err:
@@ -761,6 +810,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Could not confirm the Studio LAN command."
                 ) from err
             mark("late_match")
+            mark("confirmed")
             self._publish_command(device_id, late)
             return
         except GemstoneLocalError as err:
@@ -769,10 +819,18 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from err
         finally:
             self._last_write[device_id] = monotonic()
-        mark("verify")
-        actual = await self._verify_studio_write(device_id, expected, state)
+        if observed is None:
+            mark("accepted")
+            design = state.get("architectural") or {}
+            if design.get("zonePatterns") and design.get("staticColors"):
+                # Allow the hub to install both layers before asking for the
+                # full design again. This is after acknowledgement, never before play.
+                with measure("settle_design"):
+                    await asyncio.sleep(0.2)
+            mark("verify")
+            observed = await self._verify_studio_write(device_id, expected, state)
         mark("confirmed")
-        self._publish_command(device_id, actual)
+        self._publish_command(device_id, observed)
 
     async def _verify_studio_write(self, device_id, before, requested):
         """Allow a delayed frame, without retransmitting or claiming a new owner."""

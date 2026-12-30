@@ -5,6 +5,7 @@ import logging
 import random
 from contextlib import AsyncExitStack
 from copy import deepcopy
+from time import monotonic
 from uuid import uuid4
 
 from homeassistant.exceptions import HomeAssistantError
@@ -247,7 +248,7 @@ class StudioPlayer:
         )[0]
         await self.replace_frame(commands, resolved, restart=True)
 
-    async def persist(self, session):
+    async def write_journal(self, session):
         try:
             with measure("journal"):
                 await self.journal.async_save(session or {})
@@ -255,6 +256,9 @@ class StudioPlayer:
             raise HomeAssistantError(
                 "Could not save Studio playback. Check HA storage."
             ) from err
+
+    async def persist(self, session):
+        await self.write_journal(session)
         self.session = session
         self.arm()
 
@@ -941,7 +945,7 @@ class StudioPlayer:
                     session[field] = self.session[field]
         self.notice = None
         self.retry_delay = 30
-        mark("preflight")
+        mark("preflight", targets=len(commands))
         async with AsyncExitStack() as stack:
             routes = [t.coordinator.local_host(t.device) for t in resolved.values()]
             for k in sorted(commands):
@@ -957,16 +961,50 @@ class StudioPlayer:
                         target.coordinator.studio_lock(target.device)
                     )
 
+            # On a like-for-like handoff the original snapshots are already
+            # durable. Record both possible frames before the ownership reads.
+            # New targets, edits, overrides and previews keep the two-read path.
+            handoff = (
+                continuing
+                and kind in ("show", "schedule")
+                and not restart
+                and not temporary
+                and not self.session.get("temporary")
+                and commands.keys() == self.session["claims"].keys()
+                and all(
+                    claim["counts"] == resolved[k].details["counts"]
+                    for k, claim in self.session["claims"].items()
+                )
+            )
+            checked = {}
+            if handoff:
+                for k, claim in self.session["claims"].items():
+                    session["claims"][k] = {
+                        **claim,
+                        "previous": claim["sent"],
+                        "sent": commands[k],
+                    }
+                await self.write_journal(session)
+
             async def prepare(key, target):
                 mark("snapshot")
-                return await target.read_for_playback(
+                actual = await target.read_for_playback(
                     animated=bool(commands[key]["architectural"]["zonePatterns"])
                 )
+                if handoff:
+                    checked[key] = monotonic()
+                return actual
 
-            observed = await run_controllers(resolved, commands, prepare)
+            try:
+                observed = await run_controllers(resolved, commands, prepare)
+                for actual in observed.values():
+                    if isinstance(actual, HomeAssistantError):
+                        raise actual
+            except BaseException:
+                if handoff:
+                    await self.write_journal(self.session)
+                raise
             for k, command in commands.items():
-                if isinstance(observed[k], HomeAssistantError):
-                    raise observed[k]
                 if temporary and temporary["idle"] and observed[k]["onState"]:
                     raise HomeAssistantError(
                         "Another source is controlling these lights."
@@ -1012,10 +1050,16 @@ class StudioPlayer:
                                 target.device, claim["counts"], animated=False
                             )
                             await target.write(actual, claim["original"])
-            await self.persist(session)
+            if handoff:
+                self.session = session
+                self.arm()
+            else:
+                await self.persist(session)
 
             async def send(key, target):
-                await target.write(observed[key], commands[key])
+                await target.write(
+                    observed[key], commands[key], checked_at=checked.get(key)
+                )
 
             try:
                 results = await run_controllers(resolved, commands, send)
@@ -1043,8 +1087,8 @@ class StudioPlayer:
         # An older journal is always interpreted as recovery on startup.
         self.session = session
         self.arm()
-        mark("restore")
         claims = session["claims"]
+        mark("restore", targets=len(claims))
 
         async def restore_one(key, target):
             claim = claims[key]

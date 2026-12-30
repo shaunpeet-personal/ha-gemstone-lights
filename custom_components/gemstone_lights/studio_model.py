@@ -682,7 +682,11 @@ def compile_show(
         key = group["controller"]
         device = devices.get(key)
         if device and "animation" in group:
-            if require_online and (not device["available"] or not device["lan"]):
+            if (
+                require_online
+                and not device.get("can_retry")
+                and (not device["available"] or not device["lan"])
+            ):
                 with controller(key):
                     mark("no_local_route")
                 raise HomeAssistantError(
