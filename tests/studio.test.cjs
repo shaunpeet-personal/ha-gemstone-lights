@@ -448,7 +448,9 @@ async function designer(t, options = {}) {
         controllers: {C1:"First"},
         operations:[{action:"preview",started:new Date().toISOString(),outcome:"ok",
           request:window.commands.find(c => c.op === "preview")?.timing_id,queue_ms:2,total_ms:932,loop_lag_ms:1,
-          events:[{controller:"C1",step:"play",at_ms:482,sent_ms:487,ms:202,status:200},{controller:"C1",step:"confirmed",at_ms:931}]}],
+          events:[{controller:"C1",step:"play",at_ms:482,sent_ms:487,ms:202,status:200},
+            {controller:"C2",step:"power",at_ms:501,sent_ms:512,ms:204,status:200},
+            {controller:"C1",step:"confirmed",at_ms:931}]}],
       };
       if (op === "save" && msg.section === "attributes") {
         window.workspace.fields = structuredClone(msg.value.fields);
@@ -2878,6 +2880,7 @@ test("admin timings distinguish browser, HA and controller waits without exporti
   await page.locator("#timings .history summary").click();
   await capture("timings");
   // Then anonymous timing records carry the browser correlation and phases.
+  assert.match(await page.locator("#timings .history summary").innerText(), /Sent 487 ms–512 ms · Total 932 ms/);
   assert.match(await page.locator("#timings").innerText(), /Browser .*ms/);
   assert.match(await page.locator("#timings").innerText(),/HTTP 200/);
   const download = page.waitForEvent("download");

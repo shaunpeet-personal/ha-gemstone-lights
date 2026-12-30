@@ -1,5 +1,6 @@
 """Stateful external HTTP boundary used by behavior tests."""
 
+import asyncio
 import json
 import re
 from copy import deepcopy
@@ -28,6 +29,7 @@ class Vendor:
         self.power_only_starts = set()
         self.post_write_readbacks = {}
         self.settings_failures = {}
+        self.hold_play_reply = False
         self.on_lan_request = None
         self.lost_replies = set()
         self.zones = {
@@ -142,6 +144,9 @@ class Vendor:
             if device in self.lost_replies:
                 self.lost_replies.remove(device)
                 raise TimeoutError
+            if self.hold_play_reply:
+                self.hold_play_reply = False
+                await asyncio.sleep(4)
             return CallbackResult(status=200)
         key = (
             "currentlyPlaying"

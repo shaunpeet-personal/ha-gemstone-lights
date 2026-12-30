@@ -1396,6 +1396,157 @@ async def test_everyday_rc8_storage(rc8_library, workspace, hass, vendor, freeze
     await studio_switch(hass, False)
 
 
+@pytest.mark.parametrize("operation", ["preview", "stop"])
+@pytest.mark.parametrize("endpoint", ["currently-playing", "hub-settings"])
+async def test_studio_interrupts_only_poll_reads(
+    workspace, vendor, loaded_entry, operation, endpoint
+):
+    # Given a healthy controller with a background GET that stops responding.
+    (key,) = (await workspace())["controllers"]
+    if operation == "stop":
+        token = (await workspace("preview", value=design(key)))["session"]["token"]
+    pending = asyncio.Event()
+    interrupted = asyncio.Event()
+
+    async def slow_poll(device, path):
+        if not pending.is_set() and path.endswith(endpoint):
+            pending.set()
+            try:
+                await asyncio.sleep(3)
+            except asyncio.CancelledError:
+                interrupted.set()
+                raise
+
+    vendor.on_lan_request = slow_poll
+    poll = asyncio.create_task(loaded_entry.async_refresh())
+    await asyncio.wait_for(pending.wait(), 2)
+    # When a user needs the same controller, the in-flight read yields the lock.
+    if operation == "preview":
+        result = await workspace("preview", value=design(key))
+    else:
+        result = await workspace("stop", token=token)
+    await poll
+    # Then no route is demoted and the poll cannot overwrite the new frame.
+    events = (await workspace("timings"))["operations"][0]["events"]
+    assert interrupted.is_set()
+    assert any(e["step"] == "poll_yield" for e in events)
+    assert loaded_entry.last_update_success and result["controllers"][key]["lan"]
+    assert loaded_entry.device_state("hub") == vendor.states["hub"]
+    assert all(write[0] == "local" for write in vendor.writes)
+    if operation == "preview":
+        await workspace("stop", token=result["session"]["token"])
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+
+
+async def test_studio_short_settings_deadline_and_restore_sequence(workspace, vendor):
+    # Given a controller that drops its first settings response.
+    (key,) = (await workspace())["controllers"]
+    calls = []
+    interrupted = False
+
+    async def stalled_read(device, path):
+        nonlocal interrupted
+        calls.append(path.rsplit("/", 1)[-1])
+        if calls.count("hub-settings") == 1 and calls[-1] == "hub-settings":
+            try:
+                await asyncio.sleep(3)
+            except asyncio.CancelledError:
+                interrupted = True
+                raise
+
+    vendor.on_lan_request = stalled_read
+    # When a preview starts, then stops after the firmware settling interval.
+    session = (await workspace("preview", value=design(key)))["session"]
+    await asyncio.sleep(1.6)
+    await workspace("stop", token=session["token"])
+    # Then retry just the read, compare after journalling, and restore with a
+    # single ownership read following layout verification and write pacing.
+    assert interrupted
+    assert calls == [
+        "hub-settings",
+        "hub-settings",
+        "currently-playing",
+        "currently-playing",
+        "play",
+        "currently-playing",
+        "hub-settings",
+        "currently-playing",
+        "play",
+        "currently-playing",
+    ]
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+
+
+async def test_studio_stalled_snapshot_and_final_compare(workspace, vendor):
+    # Given a slow snapshot followed by an outside change during the journal write.
+    (key,) = (await workspace())["controllers"]
+    reads = 0
+
+    async def delayed_snapshot(device, path):
+        nonlocal reads
+        if path.endswith("currently-playing"):
+            reads += 1
+            if reads == 1:
+                await asyncio.sleep(3)
+            elif reads == 3:
+                vendor.states[device] = {"onState": True, "color": 90}
+
+    vendor.on_lan_request = delayed_snapshot
+    # When the snapshot retry succeeds but the comparison shows the new owner.
+    await workspace("preview", value=design(key), error="studio_error")
+    # Then neither the requested show nor compensation can overwrite it.
+    events = (await workspace("timings"))["operations"][0]["events"]
+    assert any(
+        e["step"] == "state" and e.get("error") == "TimeoutError" for e in events
+    )
+    assert any(e["step"] == "compare_changed" for e in events)
+    assert not vendor.writes and not (await workspace())["session"]
+
+
+async def test_studio_missing_layout_never_uses_cached_counts(workspace, vendor):
+    # Given known-good setup data, but an unreachable settings endpoint.
+    (key,) = (await workspace())["controllers"]
+    vendor.settings_failures["hub"] = 2
+    # When both layout reads fail before a new preview.
+    message = await workspace("preview", value=design(key), error="studio_error")
+    # Then playback fails closed and does not reserve a session.
+    assert "verify controller outputs" in message
+    assert not vendor.writes and not (await workspace())["session"]
+
+
+async def test_studio_does_not_replay_a_slow_acknowledgement(workspace, vendor):
+    # Given a controller that applies a command and never acknowledges it.
+    (key,) = (await workspace())["controllers"]
+    vendor.hold_play_reply = True
+    # When the Studio acknowledgement deadline passes.
+    result = await workspace("preview", value=design(key))
+    # Then a direct read confirms the new design without waiting for the full
+    # transport timeout, sending it twice, or starting a cloud fallback.
+    events = (await workspace("timings"))["operations"][0]["events"]
+    assert any(e["step"] == "ack_timeout_matched" for e in events)
+    assert [w[0] for w in vendor.writes] == ["local"]
+    assert vendor.states["hub"]["architectural"]["name"] == "Sample"
+    await workspace("stop", token=result["session"]["token"])
+
+
+async def test_restore_rechecks_owner_after_layout(workspace, vendor):
+    # Given an active preview and a second writer using the same controller.
+    (key,) = (await workspace())["controllers"]
+    session = (await workspace("preview", value=design(key)))["session"]
+    replacement = {"onState": True, "color": 90}
+
+    async def change_owner(device, path):
+        if path.endswith("hub-settings"):
+            vendor.states[device] = replacement.copy()
+
+    vendor.on_lan_request = change_owner
+    # When the other writer changes playback during the settings read.
+    result = await workspace("stop", token=session["token"])
+    # Then the final fresh comparison releases ownership without a write.
+    assert not result["session"] and "outside Studio" in result["notice"]
+    assert len(vendor.writes) == 1 and vendor.states["hub"] == replacement
+
+
 async def test_parallel_preview_and_restore_timings(
     workspace, vendor, loaded_entry, hass
 ):
