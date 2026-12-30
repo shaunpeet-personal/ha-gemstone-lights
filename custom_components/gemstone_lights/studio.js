@@ -43,6 +43,16 @@ layout.innerHTML = `
     .status::before {content:"";width:8px;height:8px;border-radius:50%;background:#d68a25}
     .online::before {background:#22a779}
     .notice {padding:18px}
+    #timings {margin-top:20px}
+    #timings summary {cursor:pointer;padding:10px 0;font-weight:600}
+    #timings .heading {gap:10px;justify-content:flex-start;flex-wrap:wrap}
+    #timings .heading button {color:var(--primary-color,#146e91)}
+    #timings details {border-top:1px solid var(--line);font-size:.9rem}
+    #timings small {display:block;color:var(--muted);margin-bottom:8px}
+    #timings ol {margin:6px 0 14px;padding:0;list-style:none;font-variant-numeric:tabular-nums}
+    #timings li {display:grid;grid-template-columns:5.3em 1fr;gap:6px;padding:3px 0;overflow-wrap:anywhere}
+    #timings time {text-align:right}
+    #timings .issue {color:var(--error-color,#ae3030)}
     @media (max-width:420px) {
       .row {padding:14px;gap:9px}.row > ha-icon {display:none}
       .library {padding:21px 18px 0}svg {width:calc(100% + 36px);margin:4px -18px 0}
@@ -88,6 +98,13 @@ layout.innerHTML = `
     <a href="/config/integrations/integration/gemstone_lights">
       <ha-icon icon="mdi:cog-outline"></ha-icon>Manage controllers
     </a>
+    <details id="timings">
+      <summary>Playback timings</summary>
+      <div class="heading"><button type="button">Refresh timings</button><button type="button" disabled>Download JSON</button></div>
+      <small>Last 50 actions since HA started. Times show controller replies, not visible light changes.</small>
+      <div role="status"></div>
+      <div class="history"></div>
+    </details>
     </footer>
   </main>`;
 
@@ -106,6 +123,27 @@ class RooflineStudioPanel extends HTMLElement {
     this.refresh = this.shadowRoot.querySelector("button");
     this.menu = this.shadowRoot.querySelector("ha-menu-button");
     this.editor = new StudioEditor(this.shadowRoot, (payload) => this.requestData(payload));
+    this.browserTimings = [];
+    this.shadowRoot.addEventListener("click", (event) => {
+      // Only associate immediate commands with this click. Never count the
+      // time spent waiting for the user to choose a confirmation dialog.
+      this.clickTime = event.timeStamp;
+      setTimeout(() => { this.clickTime = null; }, 0);
+    }, true);
+    this.timings = this.shadowRoot.querySelector("#timings");
+    const [reload, download] = this.timings.querySelectorAll("button");
+    this.timings.addEventListener("toggle", () => {
+      if (this.timings.open) this.showTimings();
+    });
+    reload.onclick = () => this.showTimings();
+    download.onclick = () => {
+      if (!this.report) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(this.report, null, 2)], {type:"application/json"}));
+      link.download = "roofline-timings-" + Date.now() + ".json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    };
     this.refresh.addEventListener("click", () => this.editor.act("refresh"));
   }
 
@@ -118,12 +156,19 @@ class RooflineStudioPanel extends HTMLElement {
     this._hass = value;
     this.menu.hass = value;
     if (previous && previous.user?.id !== value.user?.id) {
+      this.browserTimings = [];
+      this.report = null;
+      this.timings.open = false;
+      this.timings.querySelector(".history").replaceChildren();
       this.controllers = null;
       this.list.replaceChildren();
       this.list.closest("footer").hidden = true;
       this.editor.reset();
       this.load();
       return;
+    }
+    if (previous && previous.connected !== value.connected) {
+      this.recordBrowser({event: value.connected ? "connected" : "disconnected"});
     }
     if (
       !previous ||
@@ -149,11 +194,78 @@ class RooflineStudioPanel extends HTMLElement {
     this.editor.disconnect();
   }
 
+  recordBrowser(entry) {
+    entry.started = new Date().toISOString();
+    this.browserTimings.unshift(entry);
+    this.browserTimings.length = Math.min(this.browserTimings.length, 80);
+    return entry;
+  }
+
+  async showTimings() {
+    const status = this.timings.querySelector("[role=status]");
+    const [reload, download] = this.timings.querySelectorAll("button");
+    reload.disabled = download.disabled = true;
+    status.textContent = "Loading…";
+    try {
+      const {operations, controllers} = await this.requestData({op:"timings"});
+      this.report = {format:1, captured:new Date().toISOString(), operations, browser:structuredClone(this.browserTimings)};
+      const duration = ms => ms == null ? "pending" : ms < 1000 ? ms+" ms" : (ms/1000).toFixed(2)+" s";
+      const rows = operations.map(row => {
+        const detail = element("details", "");
+        const start = new Date(row.started).toLocaleTimeString();
+        const browser = this.report.browser.find(b => b.request === row.request && row.request);
+        const title = start+" · "+row.action.replaceAll("_"," ")+" · "+duration(row.total_ms);
+        const summary = element("summary", row.outcome === "ok" ? "" : "issue",
+          title + (row.outcome === "ok" ? "" : " · "+row.outcome.replaceAll("_"," ")));
+        const metrics = ["Queue "+duration(row.queue_ms), "HA loop lag "+duration(row.loop_lag_ms)];
+        if (browser) {
+          if (browser.dispatch_ms != null) metrics.push("Dispatch "+duration(browser.dispatch_ms));
+          metrics.push("Browser "+duration(browser.round_trip_ms));
+        }
+        const events = element("ol", "");
+        const ordered = [...row.events].sort((a,b) => a.at_ms-b.at_ms);
+        for (const e of ordered) {
+          const item = element("li", e.error || e.status >= 400 ? "issue" : "");
+          const label = [e.controller, e.step.replaceAll("_"," "), e.ms != null && duration(e.ms),
+            e.status && "HTTP "+e.status, e.error || e.kind,
+            e.connect_ms != null && "connect "+duration(e.connect_ms),
+            e.headers_ms != null && "headers "+duration(e.headers_ms),
+            ["play","power"].includes(e.step) && e.sent_ms != null && "sent at "+duration(e.sent_ms)
+          ].filter(Boolean).join(" · ");
+          item.append(element("time","", "+"+duration(e.at_ms)),element("span","",label));
+          events.append(item);
+        }
+        detail.append(summary,element("small","",metrics.join(" · ")),events);
+        return detail;
+      });
+      this.timings.querySelector(".history").replaceChildren(...rows);
+      status.textContent = rows.length ? Object.entries(controllers).map(([id,name]) => id+" · "+name).join(" / ") : "No actions recorded.";
+      download.disabled = false;
+    } catch {
+      status.textContent = "Couldn’t load timings. Reconnect and refresh.";
+    } finally {
+      reload.disabled = false;
+    }
+  }
+
   async requestData(payload) {
     const user = this._hass.user?.id;
-    const data = await this._hass.callWS({ type: "gemstone_lights/studio/workspace", ...payload });
+    const timed = !["load","status","timings","extend","delete","check_zones"].includes(payload.op);
+    const id = timed && 1 + Math.floor(Math.random()*2147483647);
+    const start = performance.now();
+    const entry = timed && this.recordBrowser({action:payload.op,request:id});
+    if (entry && this.clickTime != null) entry.dispatch_ms = Math.max(0, Math.round(start-this.clickTime));
+    let data;
+    try {
+      data = await this._hass.callWS({type:"gemstone_lights/studio/workspace", ...payload, ...(timed ? {timing_id:id} : {})});
+    } catch (error) {
+      if (entry) entry.failed = true;
+      throw error;
+    } finally {
+      if (entry) entry.round_trip_ms = Math.round(performance.now()-start);
+    }
     if (user !== this._hass.user?.id) throw Error("Account changed. Reload Studio.");
-    if (payload.op === "status") return data;
+    if (payload.op === "status" || payload.op === "timings") return data;
     this.controllers = Object.values(data.controllers);
     this.renderControllers();
     return data;

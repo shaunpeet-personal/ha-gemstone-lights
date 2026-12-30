@@ -364,7 +364,7 @@ const sum = (counts) => counts.reduce((a, b) => a + b, 0);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const hint = (message) => `<p class="help">${escape(message)}</p>`;
 function effectIssue(device) {
-  if (!device || device.available === false || device.lan === false)
+  if (!device || (!device.firmware && (device.available === false || device.lan === false)))
     return "Controller unavailable locally. Check Wi-Fi and Allow Local Commands.";
   if (!device.firmware) return "Could not read firmware locally. Check the LAN connection and refresh.";
   return device.firmware === "1.1.5" ? "" :
@@ -2859,7 +2859,8 @@ export class StudioEditor {
 
   scopeName(group,i) {
     const name = groupName(group,i);
-    return this.item.groups.some((g,n) => g !== group && groupName(g,n) === name) ? groupTitle(group,i) : name;
+    const label = this.item.groups.some((g,n) => g !== group && groupName(g,n) === name) ? groupTitle(group,i) : name;
+    return label + " · " + (group.animation ? effectName(group.animation) : "Static");
   }
 
   scopePicker(zones) {
@@ -3663,10 +3664,18 @@ export class StudioEditor {
           this.assignBulbs(group,target,bulbs(this.data.maps[target.controller].runs[Number(arg)]),target.bulb_levels,"run/"+arg);
           return;
         case "groupDevice":
-          if (group.targets.length === 1 && target.bulbs.length) {
-            delete group.animation;
-            delete group.effect_settings;
-            delete group.rocket_level;
+          if (arg === target.controller) return;
+          if (group.animation) {
+            const device = this.data.controllers[arg];
+            const zones = visibleNative(device, this.data.maps[arg]?.runs ?? []);
+            if (effectIssue(device) || !Object.keys(zones).length) {
+              this.render();
+              throw Error(effectIssue(device) || "This controller has no native zones. Choose Static first or link an app zone in Setup.");
+            }
+            if (target.bulbs.length && !window.confirm("Keep " + effectName(group.animation) + " and choose a new zone on " + device.name + "?")) {
+              this.render();
+              return;
+            }
           }
           Object.assign(target, {
             controller: arg,
