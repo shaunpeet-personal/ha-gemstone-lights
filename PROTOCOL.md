@@ -95,3 +95,23 @@ design, so include every zone that should remain lit.
 `playlist`, with at most one of the last three active. Pattern bodies come from
 the `patternData` object in `/folders/pattern/list`. Design bodies come from
 `/deviceControl/architectural/list` with `preview: false` added.
+
+### Custom Design persistence
+
+The [Custom Design guide](https://www.gemstonelights.com/support/architectural-design/)
+describes saving a design in the app. The [folder guide](https://www.gemstonelights.com/support/patterns-folders/)
+describes choosing a folder for a pattern. A pattern and a multi-zone
+architectural design have separate data models. An architectural ID in
+currently playing state alone does not establish durable storage.
+
+Studio builds a complete architectural payload for each controller using its
+own native zone IDs and pixel addresses. Both LAN playback and the cloud play
+operation above send content. Neither proves an account save or recall by ID.
+HA's local library is separate from the account library.
+
+Before implementing export, verify the app's create, update and delete
+operations on a disposable design, confirm the returned identity by reopening
+the account list, and establish whether folder membership is supported.
+Check recall separately by observing what the official client sends to play
+the saved design. A multi-controller export would need a stable association
+per controller and a recovery plan if only some saves succeed.
