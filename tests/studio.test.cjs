@@ -187,7 +187,11 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
             mine: true,
             due: Date.now() / 1000 + 90,
           };
-        } else if (op === "stop") window.data.session = null;
+        } else if (op === "stop" || op === "light_off") {
+          const expected = ["show","schedule"].includes(window.data.session.kind) ? "light_off" : "stop";
+          if (op !== expected || msg.token !== window.data.session.token) throw Error("Wrong session end");
+          window.data.session = null;
+        }
         return structuredClone(window.data);
       },
     };
@@ -255,7 +259,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   assert.equal(await page.getByRole("button", { name: "Stop" }).count(), 0);
   await click("Clear filters");
   await click("Home");
-  await click("Stop");
+  await click("Turn off lighting");
   await click("Shows");
   await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Sample" }).click();
   await fill("Show name", "Alternate");
@@ -281,11 +285,11 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await page.locator("#play-choice").selectOption({label:"Evening"});
   await click("Play");
   await page.locator("[data-now]").getByText("Alternate").waitFor();
-  await click("Stop");
+  await click("Turn off lighting");
   await page.locator("#play-choice").selectOption({label:"Current · Evening"});
   await click("Play");
   await page.locator("[data-now]").getByText("Alternate").waitFor();
-  await click("Stop");
+  await click("Turn off lighting");
   // Then identities, geometry, membership and the explicit playback commands survive.
   const { data, ops } = await page.evaluate(() => ({ data: window.data, ops: window.ops }));
   assert.equal(Object.values(data.maps)[0].runs[0].direction, 6);
@@ -307,13 +311,13 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
     "stop",
     "save",
     "play",
-    "stop",
+    "light_off",
     "save",
     "save",
     "play",
-    "stop",
+    "light_off",
     "play_current",
-    "stop",
+    "light_off",
   ]);
   assert.deepEqual(errors, []);
 });
@@ -1153,14 +1157,46 @@ test("Home separates manual playback, schedule priority and safe show previews",
   assert.equal(await page.locator("[data-now] h2").innerText(), "Demo");
   assert.equal(await page.locator(".calendar strong").first().innerText(), "Annual");
   assert.equal(await page.locator("#play-choice").inputValue(), "current/" + "1".repeat(32));
-  assert.equal(await button("Stop").isEnabled(), true);
+  assert.equal(await page.locator(".home [data-action=stop]").count(), 0);
   assert.equal(await button("Turn off lighting").isEnabled(), true);
   for (const width of [320, 390, 1050]) {
     await page.setViewportSize({ width, height: 850 });
     assert.ok(await page.locator("gemstone-roofline-studio").evaluate(el => el.scrollWidth <= el.clientWidth));
+    const menu = await page.locator("#play-choice").boundingBox();
+    const play = await button("Play").boundingBox();
+    assert.ok(Math.abs(menu.y - play.y) < 2 && play.x >= menu.x + menu.width);
     await capture("home-" + width);
   }
   assert.deepEqual(await page.evaluate(() => window.commands.map(m => m.op)), ["load","load"]);
+});
+
+test("Home offers only contextual exits for temporary sessions and preserves retry", async t => {
+  // Given an idle Home, then a preview or identification left open in another view.
+  const {page, click, button} = await designer(t);
+  await click("Cancel");
+  await click("Home");
+  const session = value => page.evaluate(value => {
+    window.workspace.session = value;
+    document.querySelector("gemstone-roofline-studio").editor.accept(structuredClone(window.workspace));
+  }, value);
+  assert.equal(await page.locator("[data-action=stop]").count(), 0);
+  const token = "c".repeat(32);
+  for (const [kind, label] of [["preview","End live preview"],["identify","End identification"]]) {
+    await session({kind, token, mine:true, due:Date.now()/1000 + 300});
+    assert.ok(await button("Turn off lighting").isDisabled());
+    assert.ok(await button("Play").isDisabled());
+    await click(label);
+    assert.equal(await page.locator("[data-now] h2").innerText(), "Off");
+  }
+  // When a power-off needs recovery, the user can retry without starting another show.
+  await session({kind:"schedule", token, mine:true, restoring:true, power_off:true});
+  assert.equal(await page.locator("[data-now] h2").innerText(), "Shutdown pending");
+  await click("Retry");
+  // Then the pending action clears and Home returns to the single power control.
+  assert.equal(await page.locator("[data-action=stop]").count(), 0);
+  assert.equal(await page.locator("[data-now] h2").innerText(), "Off");
+  assert.deepEqual(await page.evaluate(() => window.commands.filter(c => c.op === "stop").map(c => c.token)),
+    [token,token,token]);
 });
 
 test("touch navigation leaves the native dropdown closed on all three pickers", async (t) => {

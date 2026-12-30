@@ -412,6 +412,7 @@ async def test_individual_bulb_levels_follow_physical_labels(workspace, vendor, 
         {"lights": [0], "color": 0xFFFFFFFF},
     ]
     await action(hass, "stop_show", show_id=SHOW)
+    assert vendor.writes[-1][3] == {"onState": False}
 
 
 async def test_colour_levels_scale_palette_only_at_playback(workspace, vendor, hass):
@@ -527,7 +528,7 @@ async def test_panel_play_is_persistent_and_guarded(workspace, vendor, hass, fre
     with pytest.raises(HomeAssistantError, match="busy"):
         await action(hass, "start_schedule", schedule_id=SCHEDULE)
     await workspace("stop", token=session["token"])
-    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+    assert vendor.writes[-1][3] == {"onState": False}
     # Then a manual rotation keeps its owner and rejects a stale Stop after advancing.
     freezer.tick(timedelta(seconds=3))
     rotation = await workspace("play", section="schedules", key=SCHEDULE, revision=2)
@@ -539,7 +540,7 @@ async def test_panel_play_is_persistent_and_guarded(workspace, vendor, hass, fre
     freezer.tick(timedelta(seconds=3))
     await workspace("stop", token=current["token"])
     await elapse(hass, freezer, 61)
-    assert len(vendor.writes) == 5 and vendor.writes[-1][3]["colorB"]["value"] == 255
+    assert len(vendor.writes) == 5 and vendor.writes[-1][3] == {"onState": False}
 
 
 async def test_identification_respects_new_owner(workspace, vendor, hass, freezer):
@@ -575,6 +576,32 @@ async def test_outage_during_stop_and_reload(workspace, vendor, hass, entry, fre
     assert not (await workspace())["session"]
     assert vendor.writes[-1][0] == "local" and vendor.writes[-1][3]["onState"] is False
     assert vendor.writes[-1][3]["colorB"]["brightness"] == 70
+
+
+@pytest.mark.parametrize("takeover", [False, True])
+async def test_shutdown_retry_preserves_intent(
+    workspace, vendor, hass, freezer, takeover
+):
+    # Given a show that replaced a lit controller and then lost its LAN route.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    active = await workspace("play", section="shows", key=SHOW, revision=1)
+    await elapse(hass, freezer, 4)
+    vendor.failures["/device-state/currently-playing"] = 503
+    await workspace("light_off", token=active["session"]["token"], error="studio_error")
+    pending = (await workspace("status"))["session"]
+    assert pending["restoring"] and pending["power_off"]
+    # When the operator retries after reconnection.
+    vendor.failures.clear()
+    if takeover:
+        vendor.states["hub"] = {"onState": True, "color": 42}
+    result = await workspace("stop", token=pending["token"])
+    # Then shutdown never replays the previous colour or overwrites a newer owner.
+    assert not result["session"]
+    if takeover:
+        assert len(vendor.writes) == 1 and vendor.states["hub"]["color"] == 42
+    else:
+        assert vendor.writes[-1][3] == {"onState": False}
 
 
 async def test_play_recovers_a_configured_lan_route(workspace, vendor, loaded_entry):
@@ -810,7 +837,7 @@ async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, free
     with pytest.raises(HomeAssistantError, match="does not own"):
         await action(hass, "stop_show", show_id=SHOW)
     await elapse(hass, freezer, 61)
-    # Then the next member opts into speed alone, and the matching Stop restores playback.
+    # Then the next member opts into speed alone, and the matching Stop powers off.
     frame = vendor.writes[-1][3]["architectural"]
     assert frame["brightness"] == 180
     pattern = frame["zonePatterns"][0]["pattern"]
@@ -819,7 +846,7 @@ async def test_rotation_ha_ownership_and_overrides(workspace, vendor, hass, free
     freezer.tick(timedelta(seconds=3))
     await action(hass, "stop_schedule", schedule_id=SCHEDULE)
     await elapse(hass, freezer, 90)
-    assert len(vendor.writes) == 3 and vendor.writes[-1][3]["colorB"]["value"] == 255
+    assert len(vendor.writes) == 3 and vendor.writes[-1][3] == {"onState": False}
 
 
 async def add_controller(vendor, loaded_entry, hass):
@@ -1345,7 +1372,7 @@ async def test_date_rollover_never_replaces_or_stops_a_session(
     assert info["current_schedule_id"] is None
     assert info["playback"]["schedule_id"] == SCHEDULE and len(vendor.writes) == 1
     await action(hass, "stop_current_schedule")
-    assert len(vendor.writes) == 2 and vendor.writes[-1][3]["colorB"]["value"] == 255
+    assert len(vendor.writes) == 2 and vendor.writes[-1][3] == {"onState": False}
 
 
 def everyday_profile(show, name="Outline"):
@@ -1840,6 +1867,30 @@ async def test_studio_does_not_replay_a_slow_acknowledgement(workspace, vendor):
     await workspace("stop", token=result["session"]["token"])
 
 
+async def test_switch_turns_off_omitted_controller(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given playback on two controllers, including one that was already lit.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    vendor.states["aux"] = {"onState": True, "color": 99}
+    both = design(one)
+    both["groups"].extend(design(two)["groups"])
+    await workspace("save", section="shows", key=SHOW, value=both, revision=0)
+    await workspace("save", section="shows", key=SECOND, value=design(one), revision=1)
+    first = await workspace("play", section="shows", key=SHOW, revision=2)
+    await elapse(hass, freezer, 4)
+    # When the next show uses only the first controller.
+    second = await workspace(
+        "play", section="shows", key=SECOND, revision=2, token=first["session"]["token"]
+    )
+    # Then the omitted controller powers off without replaying its earlier colour.
+    assert vendor.states["hub"]["onState"] and not vendor.states["aux"]["onState"]
+    assert [w[3] for w in vendor.writes if w[1] == "aux"][-1] == {"onState": False}
+    await elapse(hass, freezer, 4)
+    await workspace("light_off", token=second["session"]["token"])
+
+
 async def test_same_controller_switch_uses_one_fresh_compare(
     workspace, vendor, hass, freezer
 ):
@@ -1885,7 +1936,7 @@ async def test_same_controller_switch_uses_one_fresh_compare(
     assert (await workspace("progress", timing_id=99)) == {"phase": None}
     await elapse(hass, freezer, 4)
     await workspace("stop", token=next_show["session"]["token"])
-    assert vendor.states["hub"]["colorB"]["value"] == 255
+    assert not vendor.states["hub"]["onState"]
 
 
 async def test_handoff_waits_for_all_owners(
@@ -1913,10 +1964,11 @@ async def test_handoff_waits_for_all_owners(
     foreign = {"onState": True, "color": 90}
     vendor.states["hub"] = foreign.copy()
     await workspace("play", **args, error="studio_error")
-    # Then the new show is never sent, and only the owned peer is restored.
+    # Then the new show is never sent, and only the owned peer is powered off.
     assert not (await workspace())["session"]
     assert vendor.states["hub"] == foreign
     assert len(vendor.writes) == 3 and vendor.writes[-1][1] != "hub"
+    assert vendor.writes[-1][3] == {"onState": False}
 
 
 async def test_restore_rechecks_owner_after_layout(workspace, vendor):
@@ -2027,7 +2079,7 @@ async def test_distinct_output_layouts_restore_independently(
         assert started["session"]["show_id"] == SECOND
     journal = f"{DOMAIN}.studio_session"
     claims = hass_storage[journal]["data"]["claims"]
-    # When Stop restores each original or Off shuts down the active rotation.
+    # When ending a preview, stopping a rotation from an older panel or turning off.
     await elapse(hass, freezer, 4)
     result = await workspace(
         "light_off" if mode == "off" else "stop", token=started["session"]["token"]
@@ -2040,8 +2092,8 @@ async def test_distinct_output_layouts_restore_independently(
     }
     assert not hass_storage[journal]["data"]
     assert not vendor.states["aux"]["onState"]
-    assert vendor.states["hub"]["onState"] is (mode != "off")
-    if mode != "off":
+    assert vendor.states["hub"]["onState"] is (mode == "preview")
+    if mode == "preview":
         assert vendor.states["hub"]["colorB"]["value"] == 255
 
 
@@ -2522,6 +2574,7 @@ async def test_default_schedule_and_inheritance(workspace, hass, vendor, freezer
     assert p["properties"] == {"sample": True, "label": "test", "level": 4}
     freezer.tick(timedelta(seconds=4))
     await action(hass, "stop_everyday")
+    assert vendor.writes[-1][3] == {"onState": False}
     freezer.tick(timedelta(seconds=4))
     # Then a staged non-default schedule inherits unless the show supplies its own value.
     await workspace(
@@ -2675,8 +2728,8 @@ async def test_everyday_validation_and_stage_audition(workspace, hass, vendor, f
     assert vendor.states["hub"]["architectural"]["brightness"] == 31
     freezer.tick(timedelta(seconds=4))
     await workspace("stop", token=result["session"]["token"])
-    # Then Stop restores the previous colours. Random choice stays fixed across stages.
-    assert vendor.states["hub"]["colorB"]["value"] == 255
+    # Then Stop powers off. Random choice stays fixed across stages.
+    assert not vendor.states["hub"]["onState"]
     freezer.tick(timedelta(seconds=4))
     auto = await workspace("light_on", revision=3)
     freezer.tick(timedelta(seconds=4))
@@ -2724,8 +2777,8 @@ async def test_manual_takeover_cancels_rotation_and_protects_preview(
         and vendor.states["hub"]["architectural"]["name"] == "Other"
     )
     await workspace("stop", token=manual["session"]["token"])
-    # Then manual Stop restores the original, and explicit Off never takes over a preview.
-    assert vendor.states["hub"]["colorB"]["value"] == 255
+    # Then a legacy Stop powers off, and explicit Off never takes over a preview.
+    assert not vendor.states["hub"]["onState"]
     freezer.tick(timedelta(seconds=4))
     preview = await workspace("preview", value=manual["shows"][SHOW])
     with pytest.raises(HomeAssistantError, match="busy"):
@@ -2764,11 +2817,12 @@ async def test_schedule_eligibility_and_stop(workspace, vendor, hass, freezer):
     await action(hass, "start_schedule", schedule_id=SCHEDULE)
     freezer.tick(timedelta(seconds=4))
     await action(hass, "stop_schedule", schedule_id=SCHEDULE)
-    # Then the eligible action ran once and Stop restored the original.
-    assert len(vendor.writes) == 2 and vendor.writes[-1][3]["colorB"]["value"] == 255
+    # Then the eligible action ran once and Stop sent only a power-off command.
+    assert len(vendor.writes) == 2 and vendor.writes[-1][3] == {"onState": False}
 
 
 @pytest.mark.parametrize("taken_over", [False, True])
+@pytest.mark.parametrize("kind", ["preview", "show", "schedule"])
 async def test_recover_persisted_claim_after_restart(
     hass,
     hass_storage,
@@ -2778,6 +2832,7 @@ async def test_recover_persisted_claim_after_restart(
     cognito_external,
     freezer,
     taken_over,
+    kind,
 ):
     # Given a prior process interrupted between persisting and confirming a frame.
     device = dr.async_get(hass).async_get_or_create(
@@ -2801,14 +2856,17 @@ async def test_recover_persisted_claim_after_restart(
         "minor_version": 1,
         "key": key,
         "data": {
-            "kind": "preview",
+            "kind": kind,
             "user": "test",
             "index": 0,
             "token": SHOW,
             "restoring": False,
             "claims": {
                 device.id: {
-                    "original": {"onState": False},
+                    "original": {
+                        "onState": True,
+                        "colorB": {"value": 1, "brightness": 100},
+                    },
                     "counts": [12, 8],
                     "sent": sent,
                 }
@@ -2819,9 +2877,14 @@ async def test_recover_persisted_claim_after_restart(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     await elapse(hass, freezer, 31)
-    # Then only an unchanged Studio frame is restored. Neither case restarts a show.
+    # Then prior lighting returns only for a preview. A newer owner is never touched.
     assert len(vendor.writes) == (0 if taken_over else 1)
-    assert vendor.states["hub"]["onState"] is taken_over
+    if taken_over:
+        assert vendor.states["hub"] == {"onState": True, "color": 14}
+    elif kind == "preview":
+        assert vendor.states["hub"]["colorB"]["value"] == 1
+    else:
+        assert vendor.writes[-1][3] == {"onState": False}
     assert not hass_storage[key]["data"]
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -3098,7 +3161,7 @@ async def test_restart_member_preserves_clock_queue_and_ownership(
     assert current["show_id"] == ids[expected] and len(vendor.writes) == 3
     freezer.tick(timedelta(seconds=4))
     await action(hass, "stop_schedule", schedule_id=SCHEDULE)
-    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+    assert vendor.writes[-1][3] == {"onState": False}
 
 
 async def test_restart_member_rejects_stale_occurrence(
@@ -3247,13 +3310,13 @@ async def test_restart_member_manual_and_foreign_owner(
         value=design(key, 65280),
         restart_id=before["restart_id"],
     )
-    # Then the new frame plays and the same manual session restores its original snapshot.
+    # Then the new frame plays and ending the same manual session turns it off.
     assert saved["session"]["mine"] and saved["session"]["manual"]
     assert len(vendor.writes) == 2
     assert vendor.states["hub"]["architectural"]["staticColors"][0]["color"] == 32768
     await elapse(hass, freezer, 4)
     await workspace("stop", token=before["token"])
-    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+    assert vendor.writes[-1][3] == {"onState": False}
 
 
 async def test_restart_member_external_change_retains_save(
