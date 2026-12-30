@@ -1,11 +1,19 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.19
+
+- Speed up show switches on the same controllers. Studio checks the layout and current owner on every hub. A recent check under the same lock can now serve as the final comparison after the recovery record is saved.
+- Send compact LAN commands. Give mixed static and animated designs a short settling interval after acknowledgement. A matching read after a lost reply no longer needs a second verification.
+- Show **Accepted** while Studio verifies playback. Setup → Controllers → Playback timings separates dispatch, acknowledgement and total time. Only a direct read confirms the controller state.
+- Give a previously healthy controller one early retry after a server error on a state poll. Interactive playback can recheck a configured LAN connection during backoff.
+- [Upgrade to RC19](ROOFLINE_STUDIO.md#upgrade-to-rc19). Back up first and restart Home Assistant after installation. RC18 libraries need no conversion.
+
 ## Roofline Studio 1.9.0-rc.18
 
 - Give Studio priority over background LAN reads during Play, Stop, Off, live preview and automatic changes. In-progress writes still finish under the controller lock.
 - Check settings first and retry a missed read sooner. Use a fresh ownership check immediately before restoring. Keep the recovery journal, firmware pacing and direct verification of uncertain commands.
 - Compare **Sent** with **Total** in Setup → Controllers → Playback timings. Send times measure HA dispatch. Visible response depends on the controller and network.
-- [Upgrade to RC18](ROOFLINE_STUDIO.md#upgrade-to-rc18). Back up first and restart Home Assistant after installation. No library conversion is required.
+- [Upgrade to RC18](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.18/ROOFLINE_STUDIO.md#upgrade-to-rc18). Back up first and restart Home Assistant after installation. No library conversion is required.
 
 ## Roofline Studio 1.9.0-rc.17
 
