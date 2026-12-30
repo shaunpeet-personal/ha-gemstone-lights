@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from copy import deepcopy
 from datetime import timedelta
 
 import pytest
@@ -17,6 +18,7 @@ from homeassistant.util.file import WriteError
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.gemstone_lights.const import ANIMATIONS, DOMAIN
+from custom_components.gemstone_lights.studio_model import compile_show
 from custom_components.gemstone_lights.studio_player import PLAYER
 
 from .test_recovery_rearm import intercept_store_write
@@ -1140,7 +1142,8 @@ async def test_native_limits_and_layout_drift(workspace, vendor, loaded_entry, h
     assert "four" in await workspace(
         "save", section="shows", key=SHOW, revision=0, value=value, error="studio_error"
     )
-    # The same limit applies when a single appearance drives several native zones.
+    # A new group cannot silently restart the same sequence at each zone.
+    separate = value["groups"][:4]
     targets = [
         {k: group[k] for k in ("controller", "counts", "zone", "bulbs")}
         for group in value["groups"]
@@ -1154,10 +1157,10 @@ async def test_native_limits_and_layout_drift(workspace, vendor, loaded_entry, h
             "targets": targets,
         }
     ]
-    assert "four" in await workspace(
+    assert "one native zone" in await workspace(
         "save", section="shows", key=SHOW, revision=0, value=value, error="studio_error"
     )
-    targets.pop()
+    value["groups"] = separate
     await workspace("save", section="shows", key=SHOW, revision=0, value=value)
     vendor.settings["hub"]["pixelCount"] = [10, 10]
     await loaded_entry.async_refresh()
@@ -3473,3 +3476,179 @@ async def test_restart_member_oversize_edit_preserves_next_turn(
     assert (await workspace())["session"]["show_id"] == SECOND
     await elapse(hass, freezer, 4)
     await studio_switch(hass, False)
+
+
+async def test_selection_upgrade_is_private_and_preserves_wire_payload(
+    workspace, hass, hass_admin_user, vendor, monkeypatch
+):
+    # Given an RC22 store with one private map and independent palette starts.
+    initial = await workspace()
+    devices = initial["controllers"]
+    (key,) = devices
+    library = hass.data[PLAYER].library
+    show = design(key)
+    group = show["groups"][0]
+    group.pop("bulbs")
+    group["colors"] = [123, 456]
+    group["targets"] = [
+        {
+            "controller": key,
+            "counts": [12, 8],
+            "bulbs": [4, 1],
+            "bulb_levels": {"4": 52},
+        },
+        {"controller": key, "counts": [12, 8], "bulbs": [3]},
+    ]
+    for field in ("controller", "counts"):
+        group.pop(field)
+    show["groups"].append(
+        design(key, animation="wave", zone="front", bulbs=[11, 12, 13])["groups"][0]
+    )
+    original = deepcopy(show)
+    layout = {
+        "runs": [],
+        "counts": [12, 8],
+        "show_zones": [
+            {"name": "Combined", "bulbs": [1, 3, 4]},
+            {"name": "Small", "bulbs": [1, 4]},
+            {"name": "Alias", "bulbs": [13, 12, 11]},
+            {"name": "Private label", "zone": "front", "bulbs": [11, 12, 13]},
+        ],
+    }
+    stored = {
+        "revision": 7,
+        "users": {hass_admin_user.id: {"maps": {key: layout}, "drafts": {SHOW: show}}},
+        "shows": {SHOW: show},
+        "schedules": {},
+    }
+    await library.store.async_save(stored)
+    library.data = None
+    monkeypatch.setattr(
+        "custom_components.gemstone_lights.studio_model.uuid4", lambda: "sample"
+    )
+    expected = compile_show(original, devices)
+
+    # When the admin first opens Studio and again after a restart.
+    migrated = await workspace()
+    library.data = None
+    reopened = await workspace()
+
+    # Then only the private editing view changes, once, including for the draft.
+    assert migrated["revision"] == reopened["revision"] == 8
+    for section in ("shows", "drafts"):
+        edited = reopened[section][SHOW]
+        assert [g["sources"][0]["name"] for g in edited["groups"]] == [
+            "Combined",
+            "Private label",
+        ]
+        assert compile_show(edited, devices) == expected
+    assert library.data["shows"][SHOW] == original
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+    assert (await workspace(user=other))["shows"][SHOW] == original
+    assert not vendor.writes
+
+
+async def test_private_selection_sources_and_individual_remainders(
+    workspace, hass, vendor
+):
+    # Given a section and an individual address inside a single static target.
+    (key,) = (await workspace())["controllers"]
+    origin = {
+        "kind": "section",
+        "name": "Private run",
+        "controller": key,
+        "bulbs": [3, 4],
+    }
+    show = design(key, sources=[origin])
+    first = await workspace("save", revision=0, section="shows", key=SHOW, value=show)
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+
+    # When another admin edits only the title, selection history stays private.
+    public = (await workspace(user=other))["shows"][SHOW]
+    assert "sources" not in public["groups"][0]
+    public["name"] = "Renamed"
+    await workspace(
+        "save", user=other, revision=1, section="shows", key=SHOW, value=public
+    )
+    assert (await workspace())["shows"][SHOW]["groups"] == first["shows"][SHOW][
+        "groups"
+    ]
+
+    # Then neither overlapping nor fabricated metadata can extend membership.
+    for invalid in ([origin, origin], [{**origin, "bulbs": [20]}]):
+        await workspace(
+            "save",
+            revision=2,
+            section="drafts",
+            key=SECOND,
+            value=design(key, sources=invalid),
+            error="invalid_format",
+        )
+    assert (await workspace())["revision"] == 2
+    assert not vendor.writes
+
+
+async def test_selection_upgrade_preserves_split_effects_and_ambiguous_static(
+    workspace, hass, hass_admin_user, vendor
+):
+    # Given a legacy group with two independent sequences on the same controller.
+    (key,) = (await workspace())["controllers"]
+    show = design(key)
+    show["groups"].append(
+        {
+            "name": "Two starts",
+            "colors": [123],
+            "level": 145,
+            "animation": "wave",
+            "targets": [
+                {
+                    "controller": key,
+                    "counts": [12, 8],
+                    "bulbs": [11, 12, 13],
+                    "zone": "front",
+                },
+                {
+                    "controller": key,
+                    "counts": [12, 8],
+                    "bulbs": [14, 15, 16],
+                    "zone": "back",
+                },
+            ],
+        }
+    )
+    layout = {
+        "counts": [12, 8],
+        "runs": [],
+        "show_zones": [
+            {"name": "A", "bulbs": [4, 3, 1]},
+            {"name": "B", "bulbs": [1, 3, 4]},
+            {"name": "Partial", "bulbs": [1, 3]},
+            {"name": "Together", "bulbs": [11, 12, 13, 14, 15, 16]},
+            {"name": "One", "bulbs": [11, 12, 13], "zone": "front"},
+            {"name": "Two", "bulbs": [14, 15, 16], "zone": "back"},
+        ],
+    }
+    library = hass.data[PLAYER].library
+    await library.store.async_save(
+        {
+            "revision": 4,
+            "users": {hass_admin_user.id: {"maps": {key: layout}, "drafts": {}}},
+            "shows": {SHOW: show},
+            "schedules": {},
+        }
+    )
+    library.data = None
+
+    # When the upgrade finds both ambiguous and exact matches, then a rename is saved.
+    upgraded = (await workspace())["shows"][SHOW]
+    upgraded["name"] = "Rename"
+    await workspace("save", revision=5, section="shows", key=SHOW, value=upgraded)
+
+    # Then the sources preserve two starts and the ambiguous static bulbs stay loose.
+    assert upgraded["groups"][0]["sources"] == []
+    assert [s["name"] for s in upgraded["groups"][1]["sources"]] == ["One", "Two"]
+    assert (
+        library.data["shows"][SHOW]["groups"][1]["targets"]
+        == show["groups"][1]["targets"]
+    )
+    assert not vendor.writes
