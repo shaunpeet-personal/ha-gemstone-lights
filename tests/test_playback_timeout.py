@@ -178,6 +178,27 @@ async def test_read_timeout_gets_one_early_retry(hass, loaded_entry, vendor, fre
         assert vendor.writes == []
 
 
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_server_error_rechecks_once(
+    hass, loaded_entry, vendor, freezer, persistent
+):
+    # Given a healthy endpoint that returns a server error on a poll.
+    path = "/device-state/currently-playing"
+    vendor.failures[path] = 500
+    await loaded_entry.async_refresh()
+    assert reported_transport(hass) == "cloud"
+    # When the one early check runs during a brief or persistent outage.
+    if not persistent:
+        vendor.failures.clear()
+    await advance(hass, freezer, 7)
+    vendor.failures.clear()
+    await advance(hass, freezer, 8)
+    await loaded_entry.async_refresh()
+    # Then a second failure respects normal backoff. Neither retry sends a write.
+    assert reported_transport(hass) == ("cloud" if persistent else "local")
+    assert not vendor.writes
+
+
 async def test_stalled_read_cannot_block_fallback(loaded_entry, vendor):
     # Given a controller that loses the write and stalls the verification read.
     vendor.echo_writes = False

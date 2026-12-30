@@ -577,6 +577,23 @@ async def test_outage_during_stop_and_reload(workspace, vendor, hass, entry, fre
     assert vendor.writes[-1][3]["colorB"]["brightness"] == 70
 
 
+async def test_play_recovers_a_configured_lan_route(workspace, vendor, loaded_entry):
+    # Given an animated show and a failed LAN poll with the endpoint still configured.
+    (key,) = (await workspace())["controllers"]
+    value = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    vendor.failures["/device-state/currently-playing"] = 500
+    await loaded_entry.async_refresh()
+    assert not (await workspace())["controllers"][key]["lan"]
+    vendor.failures.clear()
+    # When the operator starts playback before the retry deadline.
+    result = await workspace("play", section="shows", key=SHOW, revision=1)
+    # Then the fresh LAN checks restore the route without a cloud write.
+    assert result["controllers"][key]["lan"]
+    assert [w[0] for w in vendor.writes] == ["local"]
+    await workspace("stop", token=result["session"]["token"])
+
+
 async def test_cloud_fallback_identifies_controller(workspace, vendor, loaded_entry):
     # Given a saved animation and an online cloud route with stale local settings.
     (key,) = (await workspace())["controllers"]
@@ -1524,9 +1541,90 @@ async def test_studio_does_not_replay_a_slow_acknowledgement(workspace, vendor):
     # transport timeout, sending it twice, or starting a cloud fallback.
     events = (await workspace("timings"))["operations"][0]["events"]
     assert any(e["step"] == "ack_timeout_matched" for e in events)
+    assert len([e for e in events if e["step"] == "state"]) == 3
+    assert not any(e["step"] == "accepted" for e in events)
     assert [w[0] for w in vendor.writes] == ["local"]
     assert vendor.states["hub"]["architectural"]["name"] == "Sample"
     await workspace("stop", token=result["session"]["token"])
+
+
+async def test_same_controller_switch_uses_one_fresh_compare(
+    workspace, vendor, hass, freezer
+):
+    # Given two shows using the same controller with the write gap elapsed.
+    (key,) = (await workspace())["controllers"]
+    for index, item in enumerate((SHOW, SECOND)):
+        await workspace(
+            "save",
+            section="shows",
+            key=item,
+            revision=index,
+            value=design(key, 255 + index),
+        )
+    first = await workspace("play", section="shows", key=SHOW, revision=2)
+    await elapse(hass, freezer, 4)
+    phases = []
+
+    async def observe(device, path):
+        if path.endswith("currently-playing"):
+            phases.append(hass.data[PLAYER].timings.progress(99))
+
+    vendor.on_lan_request = observe
+    # When switching manually, track the acknowledgement during verification.
+    next_show = await workspace(
+        "play",
+        section="shows",
+        key=SECOND,
+        revision=2,
+        token=first["session"]["token"],
+        timing_id=99,
+    )
+    vendor.on_lan_request = None
+    events = (await workspace("timings"))["operations"][0]["events"]
+    steps = [e["step"] for e in events]
+    # Then one post-journal ownership read and one verification suffice.
+    assert phases == ["sending", "verifying"]
+    assert (
+        steps.index("journal")
+        < steps.index("state")
+        < steps.index("handoff_compare")
+        < steps.index("play")
+    )
+    assert (await workspace("progress", timing_id=99)) == {"phase": None}
+    await elapse(hass, freezer, 4)
+    await workspace("stop", token=next_show["session"]["token"])
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+
+
+async def test_handoff_waits_for_all_owners(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given two active controllers with another writer about to take one.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    for index, item in enumerate((SHOW, SECOND)):
+        value = design(one, 255 + index)
+        value["groups"] += design(two)["groups"]
+        await workspace("save", section="shows", key=item, revision=index, value=value)
+    active = await workspace("play", section="shows", key=SHOW, revision=2)
+    await elapse(hass, freezer, 4)
+    original = vendor.states["hub"].copy()
+    # When a layout error blocks the switch before either controller can play.
+    vendor.settings["hub"]["pixelCount"] = [20]
+    args = dict(
+        section="shows", key=SECOND, revision=2, token=active["session"]["token"]
+    )
+    await workspace("play", **args, error="studio_error")
+    assert (await workspace())["session"]["token"] == args["token"]
+    assert vendor.states["hub"] == original and len(vendor.writes) == 2
+    vendor.settings["hub"]["pixelCount"] = [12, 8]
+    foreign = {"onState": True, "color": 90}
+    vendor.states["hub"] = foreign.copy()
+    await workspace("play", **args, error="studio_error")
+    # Then the new show is never sent, and only the owned peer is restored.
+    assert not (await workspace())["session"]
+    assert vendor.states["hub"] == foreign
+    assert len(vendor.writes) == 3 and vendor.writes[-1][1] != "hub"
 
 
 async def test_restore_rechecks_owner_after_layout(workspace, vendor):
@@ -1742,13 +1840,15 @@ async def test_uncertain_rotation_retains_ownership(workspace, vendor, hass, fre
     )
     await studio_switch(hass, True)
     vendor.lost_replies.add("hub")
-    vendor.post_write_readbacks["hub"] = [
-        vendor.states["hub"],
-        vendor.states["hub"],
-        503,
-    ]
+
+    async def miss_first_readback(device, path):
+        if path.endswith("/play"):
+            vendor.post_write_readbacks[device] = [503]
+
+    vendor.on_lan_request = miss_first_readback
     # When the scheduled advance also misses its first readback.
     await elapse(hass, freezer, 61)
+    vendor.on_lan_request = None
     active = (await workspace())["session"]
     record = (await workspace("timings"))["operations"][0]
     # Then the next bounded read confirms the applied design without replay.

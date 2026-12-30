@@ -2866,6 +2866,28 @@ test("the controller picker keeps native effects and requires explicit reassignm
   assert.deepEqual([group.animation,group.zone,group.speed],["wave","other",128]);
 });
 
+test("preview acknowledgement stays distinct from verified playback", async (t) => {
+  const {page,click} = await designer(t);
+  // Given a hub that accepts a command before its state is readable.
+  await page.evaluate(() => {
+    const panel = document.querySelector("gemstone-roofline-studio");
+    const original = panel._hass.callWS;
+    panel._hass.callWS = async msg => {
+      if (msg.op === "progress") return {phase:"verifying"};
+      if (msg.op === "preview") await new Promise(resolve => { window.finishRead = resolve; });
+      return original(msg);
+    };
+  });
+  // When the acknowledgement arrives, a second click cannot start another write.
+  await click("Preview live");
+  await page.getByText("Accepted · Verifying…", {exact:true}).waitFor({timeout:3000});
+  assert.ok(await page.locator("#workspace").evaluate(node => node.inert));
+  await page.evaluate(() => window.finishRead());
+  // Then only verified playback clears progress and enables Stop.
+  await page.getByRole("button", {name:"Stop live preview", exact:true}).waitFor();
+  assert.equal(await page.locator("#command-progress").textContent(), "");
+});
+
 test("admin timings distinguish browser, HA and controller waits without exporting names", async (t) => {
   // Given a preview and a Stop from the current panel.
   const {page,click,capture} = await designer(t);
