@@ -4,7 +4,7 @@ import hashlib
 import math
 import re
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 import voluptuous as vol
@@ -451,11 +451,88 @@ def schedule_selection(schedules, today):
     if not candidates and default is None:
         candidates = other
     return {
+        "date": today.isoformat(),
         "default": default,
         "eligible": matches,
         "candidates": candidates,
         "current": candidates[0] if len(candidates) == 1 else None,
     }
+
+
+def _schedule_boundaries(schedules, today):
+    """Only a start or the day after an inclusive end can change selection."""
+    changes = set()
+    annual = set()
+    for item in schedules.values():
+        if not item.get("enabled", True) or not item.get("start"):
+            continue
+        start = date.fromisoformat(item["start"])
+        end = date.fromisoformat(item["end"])
+        if item.get("annual"):
+            # Use a leap year to keep Feb 29 as a possible transition.
+            annual.add(start.replace(year=2000))
+            after = end.replace(year=2000) + timedelta(days=1)
+            annual.add(after.replace(year=2000))
+        else:
+            changes.add(start)
+            if end < date.max:
+                changes.add(end + timedelta(days=1))
+
+    if annual:
+        # Between one-off boundaries the same calendar repeats. Include the
+        # previous cycle and two future cycles to close the upcoming range.
+        # Leap days can be eight years apart across a non-leap century.
+        span = 8 if date(2000, 2, 29) in annual else 1
+        anchors = {today.year, *(day.year for day in changes)}
+        years = {
+            year
+            for anchor in anchors
+            for year in range(anchor - span, anchor + 2 * span + 1)
+            if date.min.year <= year <= date.max.year
+        }
+        for year in years:
+            for boundary in annual:
+                try:
+                    changes.add(boundary.replace(year=year))
+                except ValueError:
+                    # Month/day eligibility skips directly from Feb 28 to Mar 1.
+                    changes.add(date(year, 3, 1))
+    return sorted(changes)
+
+
+def schedule_calendar(schedules, today):
+    """Return contiguous effective ranges for today and the next distinct preset."""
+
+    def selected(day):
+        selection = schedule_selection(schedules, day)
+        return selection["current"] or selection["default"]
+
+    changes = _schedule_boundaries(schedules, today)
+    key = selected(today)
+    current = upcoming = None
+    if key:
+        current = {"key": key, "start": None, "end": None}
+        for day in reversed(changes):
+            if day <= today and (
+                day == date.min or selected(day - timedelta(days=1)) != key
+            ):
+                current["start"] = day.isoformat()
+                break
+
+    for day in changes:
+        if day <= today:
+            continue
+        match = selected(day)
+        if upcoming:
+            if match != upcoming["key"]:
+                upcoming["end"] = (day - timedelta(days=1)).isoformat()
+                break
+        elif match != key:
+            if current and current["end"] is None:
+                current["end"] = (day - timedelta(days=1)).isoformat()
+            if match:
+                upcoming = {"key": match, "start": day.isoformat(), "end": None}
+    return {"current": current, "upcoming": upcoming}
 
 
 def staged_shows(settings):

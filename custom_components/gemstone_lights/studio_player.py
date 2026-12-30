@@ -32,6 +32,7 @@ from .studio_model import (
     eligible,
     identification,
     resolve_stage,
+    schedule_calendar,
     schedule_selection,
     selections,
 )
@@ -385,6 +386,15 @@ class StudioPlayer:
 
     def selection(self):
         return schedule_selection(self.library.data["schedules"], dt_util.now().date())
+
+    def panel_schedules(self):
+        """Use one HA date for the picker and ranges, outside the playback path."""
+        schedules = self.library.data["schedules"]
+        today = dt_util.now().date()
+        return {
+            "selection": schedule_selection(schedules, today),
+            "calendar": schedule_calendar(schedules, today),
+        }
 
     def changed(self):
         """Refresh sensor metadata without polling or writing controllers."""

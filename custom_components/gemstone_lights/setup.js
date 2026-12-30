@@ -530,5 +530,5 @@ export const helpPage = `<h1>Help</h1>
     <p>For a temporary override, enable direct HA activation on a shared show. Open its ⋮ menu and choose Copy automation ID. Start temporary show expires automatically. End temporary show resumes the previous lighting sooner. A new manual choice cancels the return.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>
-    <p>The default appears first in Schedules. A single matching season takes priority. Home shows the current choice and the next scheduled start date. Set daily triggers in Home Assistant. Dates alone never start the lights.</p>
+    <p>The default appears first in Schedules. A single matching season takes priority. Home shows the dates for today’s schedule and the next different schedule, including any stretch covered by the default. Set daily triggers in Home Assistant. Dates alone never start the lights.</p>
   </details>`;

@@ -298,8 +298,15 @@ prior lighting when they finish. During a preview or identification, Home
 offers **End live preview** or **End identification**. If a controller
 cannot be reached, **Retry** repeats the pending shutdown or restoration.
 
-The current schedule is selected by date and can differ from what is playing. The upcoming
-date is the next enabled season start in HA's time zone.
+**Current schedule** shows the schedule for today in HA's time zone and
+the dates it applies. **Upcoming** shows the next different schedule and
+its dates. For example, if one season ends January 5 and the next begins
+February 1, an undated default covers January 6–31. Without a default or
+other eligible schedule in that gap, Upcoming shows the February season.
+
+Studio skips manual-only schedules and leaves Upcoming hidden if there is
+no other schedule to show. Two presets can share a name and still appear
+back-to-back. **Now playing** shows actual playback, including manual choices.
 
 Choose a staged schedule by name to use a specific profile and stage, or
 leave **As configured** selected. Select the show or schedule counts to

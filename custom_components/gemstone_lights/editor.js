@@ -149,7 +149,8 @@ export const styles = `
   [data-stage-picker]:empty {display:none}
   .calendar {align-items:start}
   .calendar > div {flex:1;min-width:0}
-  .calendar strong {display:block}
+  .calendar strong {display:block;margin:2px 0}
+  .calendar > div > div {min-width:0}
   .calendar .glyph {color:var(--primary-color,#00697b)}
   .stats button {flex:1;min-width:0;border:1px solid var(--line);border-radius:16px;
     background:var(--card-background-color,#fff);padding:16px}
@@ -387,24 +388,16 @@ const idleWarning = () => `<button type="button" class="idle-warning" data-actio
 const tabs = ["Home", "Shows", "Schedules", "Setup", "Help"];
 const tabIcons = { Home: "everyday", Shows: "bulbs", Schedules: "calendar", Setup: "settings", Help: "help" };
 
-export function nextSeason(schedules, today) {
-  const upcoming = [];
-  for (const item of Object.values(schedules)) {
-    if (!item.start || item.enabled === false) continue;
-    let date = item.start;
-    if (item.annual) {
-      const year = Number(today.slice(0, 4));
-      for (let y = year; y <= year + 8; y++) {
-        const candidate = y + item.start.slice(4);
-        if (candidate > today && new Date(candidate).toISOString().startsWith(candidate)) {
-          date = candidate;
-          break;
-        }
-      }
-    }
-    if (date > today) upcoming.push({ name: item.name, date });
-  }
-  return upcoming.sort((a, b) => a.date.localeCompare(b.date))[0];
+// HA supplies calendar dates. Keep them on the same day in every browser time zone.
+const calendarDate = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+});
+function scheduleRange({start, end} = {}) {
+  if (!start && !end) return "";
+  const text = !start ? `Through ${calendarDate.format(new Date(end))}` :
+    !end ? `From ${calendarDate.format(new Date(start))}` :
+      calendarDate.formatRange(new Date(start), new Date(end));
+  return `<small class="dates">${escape(text)}</small>`;
 }
 
 // Categories are for browsing only. Saved groups retain the original native effect ID.
@@ -981,7 +974,6 @@ export class StudioEditor {
     this.updateIntegration();
     this.updateSaves();
     if (this.page === "Shows") this.filterShows();
-    if (this.page === "Home") this.homeDate = this.localDate();
     this.updateBanner();
     this.paint(false);
     const head = this.main.querySelector(".designer-head, .setup-top, .site-layout");
@@ -989,7 +981,7 @@ export class StudioEditor {
   }
 
   home() {
-    const { shows, schedules, selection = {}, controllers, maps } = this.data;
+    const { shows, schedules, selection = {}, calendar, controllers, maps } = this.data;
     const current = selection.current ?? selection.default;
     const selected = schedules[current];
     const ordered = (items) => Object.entries(items).sort(([, a], [, b]) => byName.compare(a.name, b.name));
@@ -1000,7 +992,7 @@ export class StudioEditor {
         `<option value="${section}/${escape(key)}">${escape(item.name)}</option>`).join("")}</optgroup>`;
     };
     const showCount = Object.keys(shows).length, scheduleCount = Object.keys(schedules).length;
-    const next = nextSeason(schedules, this.localDate());
+    const next = schedules[calendar?.upcoming?.key];
     const stat = (tab, total) => `<button data-action="nav" data-arg="${tab}">
       ${icon(tabIcons[tab])}<span>${tab}</span><strong>${total}</strong></button>`;
     const devices = Object.entries(controllers);
@@ -1034,9 +1026,10 @@ export class StudioEditor {
       <div class="paper calendar">
         <div>${icon("calendar")}<div><small>Current schedule</small>
           <strong>${escape(selected?.name ?? (selection.candidates?.length > 1 ? "Multiple matches" : "None"))}</strong>
+          ${calendar?.current ? scheduleRange(calendar.current) : ""}
           ${selection.candidates?.length > 1 && selected ? hint("Overlapping schedules · Using default") : ""}</div></div>
-        ${next ? `<div>${icon("next")}<div><small>Upcoming · ${escape(next.date)}</small>
-          <strong>${escape(next.name)}</strong></div></div>` : ""}
+        ${next ? `<div>${icon("next")}<div><small>Upcoming</small>
+          <strong>${escape(next.name)}</strong>${scheduleRange(calendar.upcoming)}</div></div>` : ""}
       </div>
       <div class="stats">
         ${stat("Shows", showCount)}${stat("Schedules", scheduleCount)}
@@ -1048,11 +1041,6 @@ export class StudioEditor {
         ${devices.length ? `<button data-action="mapZones">${icon("zones")}<span>Show Zones</span><strong>${zones}</strong>${icon("next")}</button>` : ""}
       </div>
     </div>`;
-  }
-
-  localDate() {
-    const zone = this.root.host._hass?.config?.time_zone;
-    return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
   }
 
   updateHealth() {
@@ -3346,8 +3334,7 @@ export class StudioEditor {
           const latest = await this.request({ op: "status" });
           if (session !== this.data?.session || this.busy) return;
           if (["Home", "Shows", "Schedules"].includes(this.page) &&
-              (latest.revision !== this.data.revision || !same(latest.selection, this.data.selection) ||
-               (this.page === "Home" && this.homeDate !== this.localDate()))) {
+              (latest.revision !== this.data.revision || !same(latest.selection, this.data.selection))) {
             this.accept(await this.request({ op: "load" }));
             return;
           }

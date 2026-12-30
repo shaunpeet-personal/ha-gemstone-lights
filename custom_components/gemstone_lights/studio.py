@@ -298,7 +298,7 @@ async def websocket_workspace(hass, connection, msg):
             {
                 **player.library.view(user),
                 **({"restart_error": restart_error} if restart_error else {}),
-                "selection": player.selection(),
+                **player.panel_schedules(),
                 "controllers": devices,
                 "effects": EFFECTS,
                 "session": player.status(user),

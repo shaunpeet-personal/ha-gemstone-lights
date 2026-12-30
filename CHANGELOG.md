@@ -3,6 +3,7 @@
 ## Roofline Studio 1.9.0-rc.22
 
 - Remove **Stop** from Home. Use **Power** to end playback. HA Stop actions now turn off the lights Studio still controls. Live preview, identification and temporary overrides still restore prior lighting.
+- Show the date ranges for today's schedule and the next different schedule on Home, including the default between seasons.
 - Group activation, applicable overrides and custom attributes under **Home Assistant Integration** in both designers.
 - Choose **Preview as** to compare Standalone with each saved schedule using a show. Open a show from a rotation or profile stage to start in that schedule's context.
 - Add native Motionless alongside Static. Improve the shared on-screen previews for all three views and document [effect coverage and remaining differences](ANIMATION_REVIEW.md).
