@@ -1,11 +1,18 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.22
+
+- Group activation, applicable overrides and custom attributes under **Home Assistant Integration** in both designers.
+- Choose **Preview as** to compare Standalone with each saved schedule using a show. Open a show from a rotation or profile stage to start in that schedule's context.
+- Add native Motionless alongside Static. Improve the shared on-screen previews for all three views and document [effect coverage and remaining differences](ANIMATION_REVIEW.md).
+- [Upgrade to RC22](ROOFLINE_STUDIO.md#upgrade-to-rc22). Back up HA first. RC21 libraries open without conversion. Use the backup to roll back after saving native Motionless groups.
+
 ## Roofline Studio 1.9.0-rc.21
 
 - Stop reading stable LAN settings every five minutes. Keep routine playback checks and direct checks of wiring and ownership before Studio writes.
 - Read settings on discovery, after a change to the controller address, reported firmware or output counts, and on request. Use **Setup → Controllers → Refresh** to check now.
 - Space out retries when no complete layout is available. A failed manual refresh preserves the last good layout. Background timing records identify discovery, refresh and retry reads.
-- [Upgrade to RC21](ROOFLINE_STUDIO.md#upgrade-to-rc21). Back up HA first and restart after installation. RC20 libraries need no conversion.
+- [Upgrade to RC21](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.21/ROOFLINE_STUDIO.md#upgrade-to-rc21). Back up HA first and restart after installation. RC20 libraries need no conversion.
 
 ## Roofline Studio 1.9.0-rc.20
 

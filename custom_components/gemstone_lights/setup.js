@@ -505,7 +505,8 @@ export const helpPage = `<h1>Help</h1>
     <p>Save controls are at the top. A dot marks pending changes. Save draft keeps a private copy. Share show updates the library.</p>
     <p>While a show plays, choose Share show and Save only to keep it running unchanged. Save &amp; restart applies your edits now. The rotation keeps its next change time. Another admin’s manual show and temporary overrides can only be saved.</p>
     <p>When a draft matches one shared title, choose whether to update that show in its schedules or create a separate copy.</p>
-    <p>Full show controls master brightness and Home Assistant overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
+    <p>Full show controls master brightness. Expand Home Assistant Integration to allow direct activation or overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
+    <p>Use Static to choose individual bulbs and their levels. Stationary → Motionless repeats a fixed palette across a complete native zone. Accent leaves gaps. Neither needs a speed.</p>
     <p>In Zones &amp; bulbs, choose Show Zones across controllers. Review the affected groups before moving a bulb. A larger zone can replace smaller selections in one step. An animated group needs matching controller zones for any bulbs left behind. Use Undo selection change before making another edit.</p>
     <p>Use the pencil to replace a selection with a track section, pattern or individual numbers. Each selection starts the palette from the beginning.</p>
     <p>Tap a static bulb in Editing or use the bulb icon. Pick a number, include or exclude it and set its brightness. A dot marks an override. Use group level clears it. Choose Done to keep your edits.</p>
@@ -516,7 +517,9 @@ export const helpPage = `<h1>Help</h1>
   </details>
   <details class="paper"><summary>Schedules and custom attributes</summary>
     <p>Choose one Default schedule for dates with no unique match. Leave its dates blank for year-round use. A timed rotation changes shows after a set interval. Profiles and stages keep one profile until stopped. Each schedule has its own stages.</p>
-    <p>In Setup → Custom Attributes, add a name, a permanent lowercase key and a type. Set a default if needed. In Full show or a schedule, choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults. Direct Play has no schedule values.</p>
+    <p>In Setup → Custom Attributes, add a name, a permanent lowercase key and a type. Set a default if needed. Expand Home Assistant Integration in Full show or a schedule. Choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults.</p>
+    <p>Preview as compares values for a shared show. Standalone uses no schedule. Choose a schedule or open the show with the pencil beside a saved rotation entry or profile stage. Changing this view leaves playback and saved values alone.</p>
+    <p>Clear Automatic selection and activation in a schedule to keep it manual. Dates alone never start the lights.</p>
   </details>
   <details class="paper"><summary>Profiles and the Studio switch</summary>
     <p>In Schedules, open a schedule with Profiles and stages. Use Edit profiles and stages to name and order the signals shared by that schedule’s profiles. The first stage starts the lights. Adding a stage copies the last choice in each profile.</p>

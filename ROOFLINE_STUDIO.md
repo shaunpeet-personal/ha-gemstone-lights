@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.21
+# Roofline Studio 1.9.0-rc.22
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,10 +9,12 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC21
+## Upgrade to RC22
 
-RC21 reads RC20 libraries without conversion. Finish any draft before
-the upgrade and reload Studio after the restart.
+RC22 reads RC21 libraries without conversion. Save drafts before upgrading
+and reload the panel after the restart. RC21 and earlier cannot validate
+Studio groups saved with native **Motionless**. Keep the pre-upgrade backup
+for rollback if you save a show or draft using that effect.
 See [Playback timings](#playback-timings) to check a slow action.
 
 RC17 and later record each controller's own output counts when starting playback.
@@ -34,7 +36,7 @@ new per-colour levels. Restore the pre-upgrade backup to roll back after
 editing. For upgrades from RC12 or earlier, building placement,
 favourites and show categories are optional.
 
-Use this procedure for RC1 through RC20. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC21. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -54,7 +56,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.21**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.22**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -165,7 +167,7 @@ Switching controllers in a group keeps the effect and asks for a new zone.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.21**, restart HA and confirm the installed version.
+download **1.9.0-rc.22**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -173,7 +175,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.21` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.22` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -205,7 +207,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC20, use the [in-place upgrade](#upgrade-to-rc21).
+HACS 2.0.5. For RC1 through RC21, use the [in-place upgrade](#upgrade-to-rc22).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -523,8 +525,11 @@ summarize the current settings.
   screen. Playback uses the actual RGBW channels.
 - **Animation** offers **Static** for fixed colours, **Stationary** for
   effects such as Pulse and Fade, and **Moving** for effects such as Wave
-  and Chase. Selecting a native effect reveals its speed, direction and
-  RGBW background in this section. Each effect determines how it uses them.
+  and Chase. **Stationary → Motionless** repeats a fixed palette across
+  a complete native zone. Use **Static** for individual bulb choices
+  and levels. Accent and Motionless have no speed control. The effect
+  determines how it uses direction and the RGBW background. See the
+  [animation review](ANIMATION_REVIEW.md) for details and preview limits.
   For Fireworks, turn on **Custom settings** to set the firework count,
   rocket travel and RGBW rocket colour. Tremor offers intensity. Leave
   the switch off to use the controller defaults. Changing the effect or
@@ -704,7 +709,9 @@ the shuffle boundary when there is more than one member. **In order** uses
 the list from top to bottom, with **Move up** and **Move down** controls.
 Both modes repeat until stopped.
 
-Use an optional inclusive date range, with annual recurrence if desired.
+Under **Home Assistant Integration**, clear **Automatic selection and activation**
+to make the preset manual only. Use an optional inclusive date range with
+annual recurrence if desired.
 For a season across New Year, enter the end date in the following year.
 Studio uses HA's local date. A single eligible dated preset takes priority
 over the default. With no eligible default or dated match, one eligible
@@ -720,12 +727,22 @@ Use the panel or HA for daily decisions such as starting at sunset.
 
 In **Setup → Custom Attributes**, define a name, a stable lowercase key and a type
 (Yes / No, number or text). Use letters, digits and underscores, starting
-with a letter. Defaults are optional. Use **Custom Attributes** in Full show
-or a schedule to assign values. Unchecked number and text controls inherit.
+with a letter. Defaults are optional. Expand **Home Assistant Integration** in
+**Full show** or a schedule to edit **Custom Attributes**. Choose **Inherit**
+for a Yes / No field or uncheck a number or text field to inherit its value.
 The order is show, active schedule, then Setup. A direct show has no schedule.
 An explicit No, zero or empty string wins over inherited values. Remove
 assignments from shows, schedules and drafts before deleting a definition.
 Use only non-sensitive values. HA can record these attributes in history.
+
+For a shared show used in schedules, **Preview as** compares effective
+values. Opening from Shows starts with **Standalone**. Opening with the
+pencil beside a saved rotation member or profile stage starts with that
+schedule. Each schedule appears once, even if it uses the show several
+times. The value beside each field names the source. **Unset** means no
+value was supplied. The selector only changes what the editor displays.
+It never starts a show or changes the attributes received by HA. Editing
+a show from a schedule still edits the shared show for every schedule.
 
 Read the switch's `properties` dictionary or `get_studio` playback response.
 `current_schedule_id` retains the matching non-default candidate for existing
@@ -772,7 +789,8 @@ restoration is pending, check the controller connection and choose **Retry**.
 The drawing returns once the session ends. Studio skips restoration when
 it detects that another writer has changed playback.
 
-New shows have **Allow direct HA activation** switched off under **Full show**.
+New shows have **Direct activation** switched off under
+**Full show → Home Assistant Integration**.
 Enable it for exceptional triggers. Older shows retain direct access until
 you disable it. This setting leaves stage and schedule playback available.
 Open **⋮ → Copy automation ID** on an opted-in show or a schedule. Paste
