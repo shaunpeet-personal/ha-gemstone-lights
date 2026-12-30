@@ -276,7 +276,8 @@ async def websocket_workspace(hass, connection, msg):
                 await player.extend(msg["token"], user)
             elif op == "stop":
                 player.verify_token(msg["token"])
-                await player.restore(resolved)
+                # Also handle retries and older panels with a Stop button.
+                await player.finish(resolved)
         except KeyError, vol.Invalid:
             outcome("invalid")
             connection.send_error(

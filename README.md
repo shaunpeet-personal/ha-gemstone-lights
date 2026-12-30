@@ -5,7 +5,7 @@ switch starts today's matching schedule or the eligible default. Choose a
 timed rotation or [profiles and stages](ROOFLINE_STUDIO.md#everyday-lighting).
 Define your stages in Studio. Home Assistant signals when to change stages.
 Each profile can change the show, brightness or speed, or keep playing.
-Manual Play takes control until you stop it or explicitly turn the switch off.
+Manual Play takes control until you switch the lights off or resume automation.
 
 **Back up HA before [upgrading from an earlier prerelease](ROOFLINE_STUDIO.md#upgrade-to-rc22).**
 RC22 opens RC21 libraries without conversion. Use **Home Assistant Integration**
@@ -37,7 +37,9 @@ to manage rotations or stages. The default schedule appears first.
 Start with an empty library, discover the configured controllers and map
 individual bulbs without app zones. Mirror a roofline, adjust individual
 static bulbs, or choose stationary and moving effects for native zones.
-Save private drafts or shared shows. Use **Play** and **Stop** on Home. Schedule presets shuffle shows by default or follow a chosen
+Save private drafts or shared shows. Use **Play** on Home for manual playback
+and **Power** to turn off the lights Studio controls.
+Schedule presets shuffle shows by default or follow a chosen
 order, with one interval for the whole preset. Dates select a season.
 People or HA automations decide when to start and stop the lights.
 
@@ -53,7 +55,7 @@ Opening the panel, editing and saving leave the lights alone.
 **Preview live** replaces playback on every controller in the show.
 Use **Apply & restart** to send edits and
 **Stop** or **Preview here** to restore playback.
-**Identify live**, **Play**, **Stop** and playback actions
+**Identify live**, **Play**, **Power** and playback actions
 also control real hardware when connected. Studio playback requires a
 working LAN route and is still awaiting hardware verification.
 

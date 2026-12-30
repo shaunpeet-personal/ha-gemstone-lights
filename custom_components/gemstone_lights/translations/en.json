@@ -193,7 +193,7 @@
     },
     "stop_current_schedule": {
       "name": "Stop current schedule",
-      "description": "Restore playback only if today's matching preset is playing. For a schedule that spans a date change, stop it by ID."
+      "description": "Turn off the lights controlled by the automatic schedule, even after midnight. Manual playback is protected."
     },
     "start_show": {
       "name": "Start show",
@@ -215,7 +215,7 @@
     },
     "stop_show": {
       "name": "Stop show",
-      "description": "End this show and restore controllers still owned by Studio.",
+      "description": "End this show and turn off the lights Studio still controls.",
       "fields": {
         "show_id": {
           "name": "Show ID",
@@ -243,7 +243,7 @@
     },
     "stop_schedule": {
       "name": "Stop schedule",
-      "description": "End this schedule and restore controllers still owned by Studio.",
+      "description": "End this schedule and turn off the lights Studio still controls.",
       "fields": {
         "schedule_id": {
           "name": "Schedule ID",

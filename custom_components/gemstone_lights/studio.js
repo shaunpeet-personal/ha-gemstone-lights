@@ -282,7 +282,8 @@ class RooflineStudioPanel extends HTMLElement {
     const node = this.shadowRoot.querySelector("#command-progress");
     const hass = this._hass;
     this.activeCommand = id;
-    node.textContent = op === "stop" ? "Restoring…" : op === "light_off" ? "Turning off…" : "Sending…";
+    const off = op === "light_off" || (op === "stop" && this.editor.data?.session?.power_off);
+    node.textContent = off ? "Turning off…" : op === "stop" ? "Restoring…" : "Sending…";
     const current = () => this.activeCommand === id && this.isConnected && hass.user?.id === this._hass.user?.id;
     const check = async () => {
       if (!current()) return;
@@ -290,7 +291,7 @@ class RooflineStudioPanel extends HTMLElement {
         const {phase} = await hass.callWS({type:"gemstone_lights/studio/workspace", op:"progress", timing_id:id});
         if (!current()) return;
         if (phase === "verifying") node.textContent = "Accepted · Verifying…";
-        if (phase === "recovering") node.textContent = "Restoring previous lights…";
+        if (phase === "recovering") node.textContent = off ? "Turning off…" : "Recovering playback…";
         if (phase && phase !== "recovering") timer = setTimeout(check, phase === "verifying" ? 750 : 250);
       } catch { /* Only the original command determines success or failure. */ }
     };

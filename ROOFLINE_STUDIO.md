@@ -17,6 +17,10 @@ Studio groups saved with native **Motionless**. Keep the pre-upgrade backup
 for rollback if you save a show or draft using that effect.
 See [Playback timings](#playback-timings) to check a slow action.
 
+Review automations that use Studio's Stop actions before upgrading. Ending a
+show or schedule now turns off its lights. If you want another show to follow,
+start it explicitly.
+
 RC17 and later record each controller's own output counts when starting playback.
 In RC16, a multi-controller session could use one controller's layout
 for all of them. Stop or Off could then leave restoration pending.
@@ -247,7 +251,7 @@ Studio keeps its library in a separate versioned HA store. Maps, favourites and
 drafts belong to the signed-in admin. Shared shows and schedules are visible to all
 Studio admins. Maps and groups refer to HA device registry IDs, so renaming a
 light does not break those links. Rolling back to upstream leaves the Studio
-library on disk. Stop playback and confirm restoration on every controller
+library on disk. End playback and verify the state of every controller
 before changing packages or restoring a backup.
 
 ## First use
@@ -280,14 +284,21 @@ before changing packages or restoring a backup.
    library item for all Studio admins. Saving alone leaves playback unchanged. Another
    tab's changes invalidate stale saves. Refresh before editing again.
 8. On **Home**, choose a shared show or schedule and press **Play**.
-   **Stop** restores the previous lighting. No automation is required.
+   Press **Power** to turn off the lights. No automation is required.
 
 ## Home
 
-**Power** uses the Studio switch. **Play** takes manual control of the
-selected show or schedule. **Stop** restores previous lighting while
-**Power off** switches off the lights Studio controls. The current schedule
-is selected by date and can differ from what is playing. The upcoming
+**Power** starts the current schedule under HA control. **Play** takes
+manual control of the selected show or schedule. While either is running,
+**Power** turns off the lights Studio still controls. Switching to a show
+that uses fewer controllers also turns off the ones it leaves behind.
+
+Live previews, bulb identification and temporary overrides return to the
+prior lighting when they finish. During a preview or identification, Home
+offers **End live preview** or **End identification**. If a controller
+cannot be reached, **Retry** repeats the pending shutdown or restoration.
+
+The current schedule is selected by date and can differ from what is playing. The upcoming
 date is the next enabled season start in HA's time zone.
 
 Choose a staged schedule by name to use a specific profile and stage, or
@@ -698,8 +709,7 @@ rotations, previews and identification ignore them. Duplicate stage signals
 leave playback unchanged. Power off using **Switch: Turn off** to end
 lighting, including a manual show. Studio only powers down controllers it
 still owns. It ignores unrelated lighting and protects live previews and
-identification. **Stop** in the panel instead restores the lights from before
-the session, even after a manual handoff.
+identification.
 
 ## Schedule presets
 
@@ -801,13 +811,13 @@ the text from the prompt. The following actions require admin access.
 | Action | Required input | Purpose |
 | --- | --- | --- |
 | `gemstone_lights.start_show` | `show_id` | Play a shared show |
-| `gemstone_lights.stop_show` | Same `show_id` | Restore that session |
+| `gemstone_lights.stop_show` | Same `show_id` | Turn off that show's lights |
 | `gemstone_lights.start_schedule` | `schedule_id` | Start an eligible preset in its configured order |
-| `gemstone_lights.stop_schedule` | Same `schedule_id` | End rotation and restore that session |
+| `gemstone_lights.stop_schedule` | Same `schedule_id` | End that schedule and turn off its lights |
 | `gemstone_lights.start_current_schedule` | None | Start today's unique match or Everyday |
-| `gemstone_lights.stop_current_schedule` | None | Restore the automatic session, even after midnight |
+| `gemstone_lights.stop_current_schedule` | None | Turn off the automatic session's lights, even after midnight |
 | `gemstone_lights.start_everyday` | None | Start the eligible default schedule |
-| `gemstone_lights.stop_everyday` | None | End the automated default schedule |
+| `gemstone_lights.stop_everyday` | None | Turn off the automated default schedule's lights |
 | `gemstone_lights.set_stage` | `stage` | Change the active everyday stage |
 | `gemstone_lights.get_studio` | Response variable | Read the shared library, eligibility and playback |
 
@@ -817,7 +827,8 @@ a stop in your own HA automations. HA decides the trigger and stop time. An
 active rotation continues across a date boundary until stopped. Repeated switch,
 current and everyday starts leave the active choice alone. Both automatic
 start actions accept an optional initial `stage` for Everyday. Targeted starts
-reject conflicting playback. Automation Stop actions cannot interrupt manual playback.
+reject conflicting playback. Automation Stop actions affect only lights
+Studio still controls and cannot interrupt manual playback.
 
 To discover the library without a controller read, use this step in an HA
 script or automation.
@@ -872,21 +883,22 @@ and require readback. Studio retries a missed settings read once and
 allows up to three playback reads after an acknowledged write. These
 checks never resend the show.
 
-If a start fails, Studio attempts to restore each owned controller.
+If the initial start fails partway through, Studio tries to undo its writes.
 When a controller starts from off, repeated reads must show the same
 previous design or pattern, including its ID and name, with only power
 changed. Studio checks again before sending a power-only Off. A power
 change without an identifiable prior design is ambiguous. Check the lights
 manually in that case. A separate command producing the identical state
 cannot be distinguished from a partial start.
-Studio checks the design identity and content before advancing or restoring.
+Studio checks the design identity and content before advancing, turning off or restoring.
 A changed controller is left alone. Studio cannot prevent another HA automation,
 app or external scheduler from writing to the same controller. Avoid overlapping
 commands and pause competing triggers before testing.
 
 An unavailable controller stays pending. Retry after restoring connectivity,
 or wait for automatic retries with backoff. Reload or restart ends the
-session and permits only restoration of previously owned playback. Starting
+session. Studio turns off regular playback, restores previews and
+identification, and retries any pending recovery. Starting
 a new show is blocked until recovery finishes. If the original route or
 wiring changed, check it before retrying. Physical controller normalization,
 readback timing and power-off restoration still require hardware tests.
@@ -930,8 +942,8 @@ in controlled testing until the remaining checks pass.
       user privacy, schedule dates, annual boundaries, interval and enabled state.
 - [ ] In an agreed hardware window, pause competing writers, record initial
       power, colour and active playback, and confirm a manual recovery method.
-      Start with one short static run and verify endpoints, Stop, power-off
-      restoration and a second preview after applying the same content twice.
+      Start with one short static run and verify endpoints, normal power-off,
+      preview restoration and a second preview after applying the same content twice.
       Check individual static levels at zero, intermediate and full brightness
       before and after master dimming. Check stationary and moving patterns
       alongside static bulbs on separate addresses, multi-controller

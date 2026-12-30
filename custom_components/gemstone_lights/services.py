@@ -119,10 +119,10 @@ def register_services(hass):
                 raise HomeAssistantError(
                     "This action does not own the active Studio session."
                 )
-            await player.restore(resolved)
+            await player.finish(resolved)
             if player.session:
                 raise HomeAssistantError(
-                    "Restore pending. Studio will retry when the controllers respond."
+                    "Shutdown pending. Studio will retry when the controllers respond."
                 )
 
     async def set_stage(call):

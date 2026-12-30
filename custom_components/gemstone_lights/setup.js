@@ -467,7 +467,7 @@ export const setupStyles = `
 
 export const helpPage = `<h1>Help</h1>
   <details class="paper"><summary>Home and playback</summary>
-    <p>Power starts the current schedule under Home Assistant control. Choose a show or schedule and press Play to take manual control. Stop restores previous playback. Power off switches off the lights Studio still controls.</p>
+    <p>Power starts the current schedule under Home Assistant control. Choose a show or schedule and press Play to take manual control. Press Power to turn off the lights Studio still controls.</p>
     <p>Tap a count to open its list. Controllers opens connection status. The mapping total includes hidden sections and excluded bulbs.</p>
   </details>
   <details class="paper"><summary>Map a section</summary>
@@ -526,7 +526,7 @@ export const helpPage = `<h1>Help</h1>
     <p>In Schedules, open a schedule with Profiles and stages. Use Edit profiles and stages to name and order the signals shared by that schedule’s profiles. The first stage starts the lights. Adding a stage copies the last choice in each profile.</p>
     <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides in Full show to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
     <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant controls timing with Set lighting stage. Send the stage name or its HA ID. The ID stays the same if you rename a stage. Unknown values leave the lights alone.</p>
-    <p>Power starts the matching schedule. With no match or a tie it uses the eligible default. On Home, choose a show or schedule and tap Play for manual control. Select a staged schedule by name to choose a specific profile and stage. Stop restores the original lights. Power off turns off lights Studio still controls.</p>
+    <p>Power starts the matching schedule. With no match or a tie it uses the eligible default. On Home, choose a show or schedule and tap Play for manual control. Select a staged schedule by name to choose a specific profile and stage.</p>
     <p>For a temporary override, enable direct HA activation on a shared show. Open its ⋮ menu and choose Copy automation ID. Start temporary show expires automatically. End temporary show resumes the previous lighting sooner. A new manual choice cancels the return.</p>
   </details>
   <details class="paper"><summary>Schedules and playback</summary>

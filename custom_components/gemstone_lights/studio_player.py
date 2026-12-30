@@ -1,4 +1,4 @@
-"""Exclusive Studio sessions with durable, conditional LAN restoration."""
+"""Exclusive Studio sessions with durable, conditional LAN recovery."""
 
 import asyncio
 import logging
@@ -166,9 +166,16 @@ class StudioPlayer:
         self.retry_delay = 30
 
     async def initialize(self):
-        """A restart always ends playback. Only conditional restoration may resume."""
+        """A restart ends playback and retries only outstanding controller cleanup."""
         self.session = await self.journal.async_load() or None
         if self.session:
+            # Older journals recorded power_off only for explicit switch Off.
+            # Honour a recovery already in progress, including failed-start rollback.
+            self.session.setdefault(
+                "power_off",
+                not self.session.get("restoring")
+                and self.session["kind"] not in PREVIEW_SECONDS,
+            )
             self.session["restoring"] = True
         await self.library.load()
 
@@ -186,7 +193,7 @@ class StudioPlayer:
                     for key in self.session["claims"]
                     if key in resolved
                 ):
-                    await self.restore(resolved)
+                    await self.finish(resolved)
             self.arm()
 
     def status(self, user):
@@ -207,6 +214,7 @@ class StudioPlayer:
             "mine": user == session["user"],
             "due": session.get("due"),
             "restoring": session["restoring"],
+            "power_off": session["restoring"] and session["power_off"],
             "index": session["index"],
         }
 
@@ -303,7 +311,7 @@ class StudioPlayer:
             )
         except HomeAssistantError:
             if self.session and not self.session["restoring"]:
-                await self.restore(resolved)
+                await self.finish(resolved)
 
     async def timer(self, now):
         async with self.timings.operation(self.lock, "timer"):
@@ -312,7 +320,7 @@ class StudioPlayer:
             if session["restoring"]:
                 mark("retry_restore")
                 self.retry_delay = min(900, self.retry_delay * 2)
-                await self.restore(targets(self.hass))
+                await self.finish(targets(self.hass))
                 return
             if self.blinking() and session["due"] > now.timestamp():
                 await self.alternate_endpoint()
@@ -332,7 +340,7 @@ class StudioPlayer:
                         self.cancel = async_call_later(self.hass, 30, self.timer)
                 return
             if session["kind"] != "schedule":
-                await self.restore(resolved)
+                await self.finish(resolved)
                 return
             mark("advance")
             try:
@@ -351,7 +359,7 @@ class StudioPlayer:
                     "Rotation stopped. Check the controller layout and playback."
                 )
                 if self.session and not self.session["restoring"]:
-                    await self.restore(resolved)
+                    await self.finish(resolved)
 
     def verify_token(self, token, user=None):
         session = self.session
@@ -760,7 +768,7 @@ class StudioPlayer:
         if not active or (show_id and active["show_id"] != show_id):
             return
         if active["idle"]:
-            await self.restore(resolved)
+            await self.finish(resolved)
             return
         await self.replace_frame(
             active["base"], resolved, seconds=active.get("remaining_seconds")
@@ -775,7 +783,7 @@ class StudioPlayer:
                 "Studio is busy. Finish preview or restoration first."
             )
         await self.persist({**self.session, "power_off": True, "restoring": True})
-        await self.restore(resolved)
+        await self.finish(resolved)
         if self.session:
             raise HomeAssistantError(
                 "Shutdown pending. Studio will retry when controllers respond."
@@ -923,6 +931,10 @@ class StudioPlayer:
             "index": index,
             "due": due,
             "restoring": False,
+            # Only temporary lighting borrows the previous state. Ending a
+            # normal show or schedule leaves its owned controllers off.
+            "power_off": kind not in PREVIEW_SECONDS
+            and not (temporary and temporary["idle"]),
             "claims": {},
         }
         if kind in ("show", "schedule"):
@@ -1013,7 +1025,7 @@ class StudioPlayer:
                     claim = self.session["claims"][k]
                     if not matches_playback(observed[k], claim["sent"]):
                         mark("owner_changed")
-                        await self.restore(resolved)
+                        await self.finish(resolved)
                         raise HomeAssistantError(
                             "Another writer changed playback. Studio stopped."
                         )
@@ -1049,7 +1061,9 @@ class StudioPlayer:
                             await target.coordinator.async_check_studio_layout(
                                 target.device, claim["counts"], animated=False
                             )
-                            await target.write(actual, claim["original"])
+                            await target.write(
+                                actual, {"onState": False}, power_only=True
+                            )
             if handoff:
                 self.session = session
                 self.arm()
@@ -1064,7 +1078,7 @@ class StudioPlayer:
             try:
                 results = await run_controllers(resolved, commands, send)
             except asyncio.CancelledError:
-                await self.restore(resolved)
+                await self.finish(resolved, rollback=not continuing)
                 raise
             failures = [key for key in commands if results[key] is not None]
             if failures:
@@ -1072,53 +1086,57 @@ class StudioPlayer:
                     if isinstance(results[key], StudioPartialStart):
                         self.session["claims"][key]["partial"] = results[key].playback
                 mark("compensate")
-                await self.restore(resolved)
+                await self.finish(resolved, rollback=not continuing)
                 failed = failures[0]
                 err = results[failed]
                 name = resolved[failed].details["name"]
                 raise HomeAssistantError(f"{name} — {err}") from err
             self.changed()
 
-    async def restore(self, resolved):
-        """Never overwrite a new owner. Keep unreachable targets for a later check."""
+    async def finish(self, resolved, *, rollback=False):
+        """End a session only on controllers that still match our last write."""
         session = deepcopy(self.session)
+        if rollback:
+            # A failed initial start must undo partial writes, even on retry.
+            session["power_off"] = False
         session["restoring"] = True
-        # Restoration must still run if the disk fills after a successful Apply.
+        # Cleanup must still run if the disk fills after a successful Apply.
         # An older journal is always interpreted as recovery on startup.
         self.session = session
         self.arm()
         claims = session["claims"]
+        power_off = session["power_off"]
         mark("restore", targets=len(claims))
 
-        async def restore_one(key, target):
+        async def finish_one(key, target):
             claim = claims[key]
             actual = await target.coordinator.async_studio_restore(
-                target.device, claim, power_off=session.get("power_off", False)
+                target.device, claim, power_off=power_off
             )
             if actual is None:
-                mark("restored")
-            elif session.get("power_off") and not actual["onState"]:
+                mark("powered_off" if power_off else "restored")
+            elif power_off and not actual["onState"]:
                 mark("already_off")
-            elif not matches_playback(actual, claim["original"]):
+            elif power_off or not matches_playback(actual, claim["original"]):
                 mark("owner_changed")
                 self.notice = "Playback changed outside Studio. The newer setting was left in place."
             else:
                 mark("already_restored")
 
         results = await run_controllers(
-            resolved, [k for k in claims if k in resolved], restore_one
+            resolved, [k for k in claims if k in resolved], finish_one
         )
         pending = {k: v for k, v in claims.items() if k not in results or results[k]}
         if pending:
             outcome("restore_pending")
         if pending and len(pending) != len(session["claims"]):
             _LOGGER.warning(
-                "Some Studio controllers are still waiting for a safe restore"
+                "Some Studio controllers are still waiting for safe cleanup"
             )
         try:
             await self.persist({**session, "claims": pending} if pending else None)
         except HomeAssistantError:
-            self.notice = "Could not clear the restore record. Check HA storage."
+            self.notice = "Could not clear the recovery record. Check HA storage."
             self.arm()
         self.changed()
 

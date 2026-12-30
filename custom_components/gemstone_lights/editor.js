@@ -141,12 +141,10 @@ export const styles = `
   .now span[role="timer"] {display:block;font-variant-numeric:tabular-nums}
   .now .power {border-radius:50%;width:54px;height:54px;flex:none}
   .power .glyph {width:24px;height:24px}
-  .manual {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
+  .manual {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
   .manual select {margin:0;min-width:0;text-overflow:ellipsis}
   .manual > button {grid-row:1}
   .manual .primary {grid-column:2}
-  .manual .end {grid-column:3;border:1px solid var(--line)}
-  .manual .end:not(:disabled) {color:var(--error-color,#ad3834)}
   [data-stage-picker] {grid-column:1/-1;display:flex;gap:8px}
   [data-stage-picker]:empty {display:none}
   .calendar {align-items:start}
@@ -162,9 +160,6 @@ export const styles = `
   .progress progress {display:block;width:calc(100% - 60px);height:6px;margin:0 16px 4px 44px;accent-color:#098575}
   .progress .warning {color:var(--warning-color,#a4520a)}
   @container (max-width:510px) {
-    .manual {grid-template-columns:1fr 1fr}
-    .manual .primary,.manual .end {grid-column:auto;grid-row:auto}
-    .manual > select {grid-column:1/-1}
     .calendar {flex-direction:column}
     .stats,.stats button {gap:6px}
     .stats button {padding:11px 8px}
@@ -1034,7 +1029,6 @@ export class StudioEditor {
           </select>
           <div data-stage-picker></div>
           <button class="primary" data-action="play">${icon("play")}Play</button>
-          <button class="end" data-action="stop">${icon("stop")}Stop</button>
         </div>
       </div>
       <div class="paper calendar">
@@ -1101,13 +1095,10 @@ export class StudioEditor {
     power.setAttribute("aria-label", power.title);
     this.main.querySelector('[data-action="play"]').disabled =
       !!blocked || !this.main.querySelector("#play-choice").value;
-    const stop = this.main.querySelector('[data-action="stop"]');
-    stop.disabled = !session;
-    stop.innerHTML = icon("stop") + (session?.restoring ? "Retry" : "Stop");
     const schedule = this.data.schedules[session?.schedule_id];
     const profile = session?.everyday;
     const stage = schedule?.lighting?.stages.find(s => s.id === profile?.stage);
-    const title = !session ? "Off" : session.restoring ? "Restoration pending" :
+    const title = !session ? "Off" : session.restoring ? (session.power_off ? "Shutdown pending" : "Restoration pending") :
       session.kind === "preview" ? "Live preview" : session.kind === "identify" ? "Identifying bulbs" :
       session.override || session.show_name || session.name;
     const detail = !session || blocked ? "" : [session.override ? "Temporary" : session.manual ? "Manual" : "",
@@ -1115,9 +1106,12 @@ export class StudioEditor {
     const timer = session?.due && session.kind !== "preview" && !session.restoring;
     const extra = !session?.mine || session.restoring ? "" : session.kind === "preview" ? idleWarning() :
       session.kind === "identify" ? button("Extend", "extend") : "";
+    const recovery = session?.restoring ? button("Retry", "stop") :
+      session?.kind === "preview" ? button("End live preview", "stop") :
+      session?.kind === "identify" ? button("End identification", "stop") : "";
     this.main.querySelector("[data-now]").innerHTML = `<small>${session ? "Now playing" : "Studio"}</small>
       <h2>${escape(title)}</h2>${detail ? `<span>${escape(detail)}</span>` : ""}
-      ${timer ? '<span role="timer"></span>' : ""}${extra}`;
+      ${timer ? '<span role="timer"></span>' : ""}${extra}${recovery}`;
     this.updateHealth();
     this.countdown();
   }
@@ -2138,7 +2132,7 @@ export class StudioEditor {
         : "Add a group before previewing live.");
     }
     if (session?.restoring) {
-      notes.push("Restoration pending. Check the controller connection and retry.");
+      notes.push(session.power_off ? "Shutdown pending." : "Restoration pending.", "Check the controller connection and retry.");
       extra = button("Retry", "stop");
     } else if (own) {
       notes.push("Apply & restart sends the whole show. Stop or Preview here restores previous playback.",
@@ -2149,7 +2143,8 @@ export class StudioEditor {
     } else if (session) {
       const identifying = session.kind === "identify";
       notes.push(identifying ? "Identifying bulbs." : session.kind === "preview" ? "Another preview is active." : `Playing ${session.name}.`,
-        "Stop playback on Home before previewing live.");
+        identifying || session.kind === "preview" ? "End it on Home before previewing live." :
+          "Use Power on Home to turn off playback before previewing live.");
       extra = identifying ? (session.mine ? button("Extend", "extend") : "") + button("Stop", "stop", "", "stop") : "";
     }
     const destination = live
@@ -3069,7 +3064,8 @@ export class StudioEditor {
       saving.querySelector("svg").outerHTML = icon("refresh");
     }
     const dock = this.main.querySelector("#preview");
-    const pending = { stop: "Restoring playback…", preview: "Applying whole show…" }[payload.op];
+    const pending = { stop: this.data.session?.power_off ? "Turning off…" : "Restoring playback…",
+      preview: "Applying whole show…" }[payload.op];
     if (dock && pending) {
       dock.setAttribute("aria-busy", "true");
       dock.dataset.pending = pending;
@@ -3861,7 +3857,8 @@ export class StudioEditor {
           if (
             action === "stop" &&
             !session.mine &&
-            !window.confirm("Stop the active Studio session and restore its controllers?")
+            !window.confirm(session.power_off ? "Retry turning off the lights Studio controls?" :
+              "End the active Studio session and restore its controllers?")
           )
             return;
           await this.command({ op: action, token: session.token });
