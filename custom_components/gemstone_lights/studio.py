@@ -118,6 +118,7 @@ def websocket_controllers(hass, connection, msg):
         vol.Optional("key"): KEY,
         vol.Optional("revision"): integer(0, 2**53 - 1),
         vol.Optional("token"): KEY,
+        vol.Optional("restart_id"): KEY,
         vol.Optional("stage"): NAME,
         vol.Optional("profile"): integer(0, 63),
         vol.Optional("confirm_manual"): bool,
@@ -159,9 +160,19 @@ async def websocket_workspace(hass, connection, msg):
             return
         resolved = targets(hass)
         devices = descriptions(resolved)
+        restart_error = None
         try:
+            if "restart_id" in msg:
+                player.check_restart(user, msg)
             if op in ("save", "delete"):
                 await player.library.change(user, msg, devices, player.session)
+                if "restart_id" in msg:
+                    # The save is durable. Even if a controller then fails, the
+                    # browser needs the new revision and the actual session.
+                    try:
+                        await player.restart_show(resolved)
+                    except HomeAssistantError as err:
+                        restart_error = str(err)
                 if msg["section"] in ("schedules", "everyday", "attributes"):
                     player.changed()
             elif op == "light_off":
@@ -239,6 +250,7 @@ async def websocket_workspace(hass, connection, msg):
             msg["id"],
             {
                 **player.library.view(user),
+                **({"restart_error": restart_error} if restart_error else {}),
                 "selection": player.selection(),
                 "controllers": devices,
                 "effects": EFFECTS,

@@ -2261,3 +2261,271 @@ async def test_identification_validation_and_new_owner(
     # Then Studio releases ownership without an extra write.
     assert (await workspace())["session"] is None
     assert len(vendor.writes) == 1 and vendor.states["hub"]["color"] == 42
+
+
+@pytest.mark.parametrize("order", ["ordered", "random"])
+async def test_restart_member_preserves_clock_queue_and_ownership(
+    workspace, hass, vendor, freezer, order
+):
+    # Given a running HA rotation with three minutes left in a 15 minute slot.
+    (key,) = (await workspace())["controllers"]
+    ids = [SHOW, SECOND, "4" * 32]
+    for revision, item in enumerate(ids):
+        value = {**design(key), "name": f"Member {revision}"}
+        await workspace(
+            "save", section="shows", key=item, revision=revision, value=value
+        )
+    preset = {"name": "Mix", "minutes": 15, "order": order, "shows": ids}
+    await workspace("save", section="schedules", key=SCHEDULE, revision=3, value=preset)
+    await action(hass, "start_schedule", schedule_id=SCHEDULE, brightness_pct=40)
+    await elapse(hass, freezer, 720)
+    original = (await workspace())["session"]
+    expected = hass.data[PLAYER].session["remaining"][-1] if order == "random" else 1
+    edited = {**design(key, 65280), "name": "Revised"}
+    # When the current member is edited, the default save leaves the frame alone.
+    saved = await workspace(
+        "save", section="shows", key=original["show_id"], revision=4, value=edited
+    )
+    assert saved["session"] == original
+    assert len(vendor.writes) == 1
+    changed = await workspace(
+        "save",
+        section="shows",
+        key=original["show_id"],
+        revision=5,
+        value={**edited, "name": "Updated"},
+        restart_id=original["restart_id"],
+    )
+    # Then restart retains the deadline, override, owner, session and order.
+    assert "restart_error" not in changed
+    active = changed["session"]
+    assert active["show_name"] == "Updated" and not active["manual"]
+    assert active["name"] == "Mix" and active["schedule_id"] == SCHEDULE
+    for field in ("due", "index", "token", "show_id"):
+        assert active[field] == original[field]
+    assert len(vendor.writes) == 2
+    assert vendor.states["hub"]["architectural"]["brightness"] == 102
+    await elapse(hass, freezer, 179)
+    assert len(vendor.writes) == 2
+    await elapse(hass, freezer, 2)
+    current = (await workspace())["session"]
+    assert current["show_id"] == ids[expected] and len(vendor.writes) == 3
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
+async def test_restart_member_rejects_stale_occurrence(
+    workspace, vendor, hass, freezer
+):
+    # Given a one-member schedule whose session token survives each turn.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, revision=0, value=design(key))
+    preset = {"name": "Mix", "minutes": 1, "shows": [SHOW]}
+    await workspace("save", section="schedules", key=SCHEDULE, revision=1, value=preset)
+    await studio_switch(hass, True)
+    original = (await workspace())["session"]
+    await elapse(hass, freezer, 61)
+    current = (await workspace())["session"]
+    assert current["token"] == original["token"] and current["show_id"] == SHOW
+    # When a late confirmation, a stale save or a schedule edit arrives.
+    await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=2,
+        value=design(key, 42),
+        restart_id=original["restart_id"],
+        error="studio_error",
+    )
+    await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=1,
+        value=design(key, 42),
+        restart_id=current["restart_id"],
+        error="studio_error",
+    )
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        revision=2,
+        value=preset,
+        error="studio_error",
+    )
+    await workspace(
+        "delete", section="shows", key=SHOW, revision=2, error="studio_error"
+    )
+    # Then none of these operations can edit the library or interrupt the new slot.
+    result = await workspace()
+    assert result["revision"] == 2 and result["session"] == current
+    assert len(vendor.writes) == 2
+    await elapse(hass, freezer, 4)
+    await studio_switch(hass, False)
+
+
+async def test_restart_member_stage_properties_and_override(
+    workspace, vendor, hass, freezer
+):
+    # Given a staged show with an attribute permitting temporary lighting.
+    request = await override_fixture(workspace)
+    await studio_switch(hass, True)
+    await elapse(hass, freezer, 4)
+    await action(hass, "set_stage", stage="late")
+    before = await workspace()
+    show = {
+        **before["shows"][SHOW],
+        "name": "New title",
+        "properties": {"sample": False},
+    }
+    # When the show is saved and a temporary override starts and ends.
+    await workspace("save", section="shows", key=SHOW, revision=6, value=show)
+    await elapse(hass, freezer, 4)
+    await action(hass, "start_override", **request)
+    held = (await workspace())["session"]
+    assert held["override"] and held["restart_id"] is None
+    await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=7,
+        value=show,
+        restart_id=before["session"]["restart_id"],
+        error="studio_error",
+    )
+    await elapse(hass, freezer, 4)
+    await action(hass, "end_override", show_id=SCHEDULE)
+    playback = (await studio_info(hass))["playback"]
+    assert (
+        playback["properties"] == {"sample": True} and playback["show_name"] == "Sample"
+    )
+    assert len(vendor.writes) == 4
+    # Then only an explicit restart applies the new policy, preserving the active stage.
+    await elapse(hass, freezer, 4)
+    current = (await workspace())["session"]
+    saved = await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=7,
+        value={**show, "brightness": 240},
+        restart_id=current["restart_id"],
+    )
+    assert "restart_error" not in saved
+    playback = (await studio_info(hass))["playback"]
+    assert (
+        playback["properties"] == {"sample": False}
+        and playback["show_name"] == "New title"
+    )
+    assert playback["stage"] == "late" and not playback["manual"]
+    assert vendor.states["hub"]["architectural"]["brightness"] == 31
+    await elapse(hass, freezer, 4)
+    await action(hass, "set_stage", stage="overnight")
+    assert (await studio_info(hass))["playback"]["show_id"] == SECOND
+    await elapse(hass, freezer, 4)
+    await studio_switch(hass, False)
+
+
+async def test_restart_member_manual_and_foreign_owner(
+    workspace, vendor, hass, freezer
+):
+    # Given a manually playing show and a different administrator.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, revision=0, value=design(key))
+    before = (await workspace("play", section="shows", key=SHOW, revision=1))["session"]
+    other = await hass.auth.async_create_user("Other", group_ids=["system-admin"])
+    assert (await workspace(user=other))["session"]["restart_id"] is None
+    await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=1,
+        value=design(key, 123),
+        restart_id=before["restart_id"],
+        user=other,
+        error="studio_error",
+    )
+    # When an unrelated show is added, then the owner restarts the manual show.
+    await workspace(
+        "save", section="shows", key=SECOND, revision=1, value=design(key, 44)
+    )
+    assert len(vendor.writes) == 1
+    await elapse(hass, freezer, 4)
+    saved = await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=2,
+        value=design(key, 65280),
+        restart_id=before["restart_id"],
+    )
+    # Then the new frame plays and the same manual session restores its original snapshot.
+    assert saved["session"]["mine"] and saved["session"]["manual"]
+    assert len(vendor.writes) == 2
+    assert vendor.states["hub"]["architectural"]["staticColors"][0]["color"] == 32768
+    await elapse(hass, freezer, 4)
+    await workspace("stop", token=before["token"])
+    assert vendor.writes[-1][3]["colorB"]["value"] == 255
+
+
+async def test_restart_member_external_change_retains_save(
+    workspace, vendor, hass, freezer
+):
+    # Given another writer has taken a controller while the editor was open.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, revision=0, value=design(key))
+    await action(hass, "start_show", show_id=SHOW)
+    original = (await workspace())["session"]
+    await elapse(hass, freezer, 4)
+    vendor.states["hub"] = {"onState": True, "color": 90}
+    # When the library save succeeds but ownership verification blocks the restart.
+    saved = await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        revision=1,
+        value={**design(key), "name": "Saved"},
+        restart_id=original["restart_id"],
+    )
+    # Then the client receives the new revision and no light is overwritten.
+    assert saved["restart_error"] and saved["revision"] == 2
+    assert saved["shows"][SHOW]["name"] == "Saved"
+    assert not saved["session"] and len(vendor.writes) == 1
+    assert vendor.states["hub"] == {"onState": True, "color": 90}
+
+
+async def test_restart_member_oversize_edit_preserves_next_turn(
+    workspace, vendor, hass, freezer, loaded_entry
+):
+    # Given a running rotation with a large controller and small shows.
+    vendor.settings["hub"]["pixelCount"] = [6000]
+    await loaded_entry.async_refresh()
+    (key,) = (await workspace())["controllers"]
+    for revision, item in enumerate([SHOW, SECOND]):
+        await workspace(
+            "save",
+            section="shows",
+            key=item,
+            revision=revision,
+            value=design(key, counts=[6000]),
+        )
+    preset = {"name": "Mix", "minutes": 1, "order": "ordered", "shows": [SHOW, SECOND]}
+    await workspace("save", section="schedules", key=SCHEDULE, revision=2, value=preset)
+    await studio_switch(hass, True)
+    # When a future member's replacement exceeds the LAN command limit.
+    error = await workspace(
+        "save",
+        section="shows",
+        key=SECOND,
+        revision=3,
+        value=design(key, counts=[6000], bulbs=list(range(1, 6001))),
+        error="studio_error",
+    )
+    # Then the saved version still plays on time.
+    assert "15 KiB" in error
+    await elapse(hass, freezer, 61)
+    assert (await workspace())["session"]["show_id"] == SECOND
+    await elapse(hass, freezer, 4)
+    await studio_switch(hass, False)

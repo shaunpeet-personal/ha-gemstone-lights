@@ -15,10 +15,17 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 from .coordinator import StudioPartialStart
-from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .state import matches_playback, scale_color
 from .storage import GemstoneStore
-from .studio_library import StudioLibrary, default_profiles, descriptions, plan, targets
+from .studio_library import (
+    StudioLibrary,
+    default_profiles,
+    descriptions,
+    plan,
+    preflight,
+    preflight_frames,
+    targets,
+)
 from .studio_model import (
     effective_properties,
     eligible,
@@ -60,13 +67,12 @@ def snapshot(state):
     return result
 
 
-def preflight(command):
-    try:
-        GemstoneLocalApi.encode_play(command)
-    except GemstoneLocalError as err:
-        raise HomeAssistantError(
-            "This design or its restore exceeds the 15 KiB LAN limit."
-        ) from err
+def stage_options(step, options):
+    """Use the same stage overrides for activation and an in-place restart."""
+    return {
+        **options,
+        **{k: step[k] for k in ("brightness_pct", "speed") if k in step},
+    }
 
 
 def next_member(schedule, previous):
@@ -168,12 +174,52 @@ class StudioPlayer:
             "key": session.get("key"),
             "name": session.get("name"),
             "show_name": session.get("show_name"),
+            "show_id": session.get("show_id"),
+            "restart_id": self.restart_id(user),
             "token": session["token"],
             "mine": user == session["user"],
             "due": session.get("due"),
             "restoring": session["restoring"],
             "index": session["index"],
         }
+
+    def restart_id(self, user):
+        """A session token spans rotations. Bind a restart to this occurrence only."""
+        s = self.session
+        if (
+            not s
+            or s["kind"] not in ("show", "schedule")
+            or s["user"] not in (None, user)
+            or s["restoring"]
+            or s.get("temporary")
+            or (s["due"] is not None and s["due"] <= timestamp())
+        ):
+            return None
+        return s.get("restart_id")
+
+    def check_restart(self, user, msg):
+        if (
+            msg["op"] != "save"
+            or msg.get("section") != "shows"
+            or msg["restart_id"] != self.restart_id(user)
+            or msg.get("key") != self.session["show_id"]
+        ):
+            raise HomeAssistantError(
+                "Playback changed. Review the current show or save without restarting."
+            )
+
+    async def restart_show(self, resolved):
+        """Recompile only the saved member, without advancing or taking control."""
+        s = self.session
+        options = s["options"] or {}
+        if profile := s.get("everyday"):
+            lighting = self.library.data["schedules"][s["source"]]["lighting"]
+            step = lighting["profiles"][profile["index"]]["stages"][profile["stage"]]
+            options = stage_options(step, options)
+        commands = plan(
+            self.library.data, "show", s["show_id"], descriptions(resolved), **options
+        )[0]
+        await self.replace_frame(commands, resolved, restart=True)
 
     async def persist(self, session):
         try:
@@ -323,11 +369,7 @@ class StudioPlayer:
             "override_id": temporary.get("show_id"),
             "override_name": temporary.get("name"),
             "override_from_idle": temporary.get("idle", False),
-            "properties": effective_properties(
-                self.library.data, source, session.get("show_id")
-            )
-            if session.get("show_id")
-            else {},
+            "properties": deepcopy(session.get("properties", {})),
             "position": session["index"] + 1 if schedule else None,
             "due": session.get("due"),
         }
@@ -548,10 +590,7 @@ class StudioPlayer:
             if user is not None:
                 raise HomeAssistantError("Choose a stage with a show to play.")
             return False
-        levels = dict(options)
-        for field in ("brightness_pct", "speed"):
-            if field in step:
-                levels[field] = step[field]
+        levels = stage_options(step, options)
         frame = plan(
             self.library.data, "show", step["show"], descriptions(resolved), **levels
         )[0]
@@ -655,7 +694,9 @@ class StudioPlayer:
             commands = overlay_static(base, commands)
         await self.replace_frame(commands, resolved, temporary=active)
 
-    async def replace_frame(self, commands, resolved, *, temporary=None, seconds=None):
+    async def replace_frame(
+        self, commands, resolved, *, temporary=None, seconds=None, restart=False
+    ):
         s = self.session
         await self.apply(
             s["kind"],
@@ -672,6 +713,8 @@ class StudioPlayer:
             continuing=True,
             temporary=temporary,
             seconds=seconds,
+            restart=restart,
+            preserve_base=not restart,
         )
 
     async def end_override(self, resolved, show_id=None):
@@ -743,9 +786,7 @@ class StudioPlayer:
             raise HomeAssistantError(
                 "This schedule is disabled or outside its date range."
             )
-        for frame in frames:
-            for command in frame.values():
-                preflight(command)
+        preflight_frames(frames)
         index, remaining, seconds = 0, [], None
         if kind == "schedule":
             schedule = data["schedules"][key]
@@ -781,6 +822,8 @@ class StudioPlayer:
         seconds=None,
         continuing=False,
         advance_blink=False,
+        restart=False,
+        preserve_base=False,
         temporary=None,
         everyday=None,
         source=None,
@@ -816,7 +859,7 @@ class StudioPlayer:
             raise HomeAssistantError("This preview has expired.")
         seconds = PREVIEW_SECONDS.get(kind, seconds)
         due = timestamp() + seconds if seconds else None
-        if advance_blink:
+        if advance_blink or restart:
             due = self.session["due"]
         if temporary:
             due = temporary["expires"]
@@ -845,7 +888,16 @@ class StudioPlayer:
                 remaining=remaining,
                 show_id=show_id,
                 show_name=self.library.data["shows"][show_id]["name"],
+                restart_id=uuid4().hex,
+                properties=effective_properties(
+                    self.library.data, session["source"], show_id
+                ),
             )
+            if preserve_base:
+                # An override and its restoration reuse the captured lighting,
+                # even when the saved show was edited during the override.
+                for field in ("name", "show_name", "properties"):
+                    session[field] = self.session[field]
         self.notice = None
         self.retry_delay = 30
         async with AsyncExitStack() as stack:
@@ -891,6 +943,8 @@ class StudioPlayer:
                         "sent": command,
                         "counts": target.details["counts"],
                     }
+            if restart and due is not None and due <= timestamp():
+                raise HomeAssistantError("The schedule has reached its next show.")
             if takeover:
                 # Release controllers omitted by the new show. A failed handoff must
                 # retain their old claims for recovery before any new write.

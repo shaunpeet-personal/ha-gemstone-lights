@@ -9,6 +9,7 @@ from homeassistant.helpers import entity_registry as er
 from .const import DOMAIN
 from .coordinator import GemstoneCoordinator
 from .geometry import MAX_PIXELS
+from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .storage import GemstoneStore
 from .studio_model import (
     ATTRIBUTE_SETUP,
@@ -187,6 +188,21 @@ def check_visibility(library, show, *, owner=None):
                 raise HomeAssistantError(
                     "This selection includes hidden bulbs. Review the controller map and group."
                 )
+
+
+def preflight(command):
+    try:
+        GemstoneLocalApi.encode_play(command)
+    except GemstoneLocalError as err:
+        raise HomeAssistantError(
+            "This design or its restore exceeds the 15 KiB LAN limit."
+        ) from err
+
+
+def preflight_frames(frames):
+    for frame in frames:
+        for command in frame.values():
+            preflight(command)
 
 
 def plan(library, kind, key, devices, **overrides):
@@ -384,9 +400,9 @@ class StudioLibrary:
             private = next_data["users"].setdefault(user, {"maps": {}, "drafts": {}})
             collection = private.setdefault(section, {})
         else:
-            if active:
+            if active and (section != "shows" or msg["op"] != "save"):
                 raise HomeAssistantError(
-                    "Stop playback before editing the shared library."
+                    "Stop playback before deleting a show or editing schedules."
                 )
             collection = next_data[section]
         if msg["op"] == "delete":
@@ -442,12 +458,35 @@ class StudioLibrary:
                 )
             collection[key] = value
             if section == "shows":
-                compile_show(value, devices)
+                commands = compile_show(value, devices)
+                # Even a one-show rotation or a single-stage profile must keep
+                # the same controllers until it releases its original claims.
+                if (
+                    active
+                    and active.get("source")
+                    and active.get("show_id") == key
+                    and commands.keys() != active["claims"].keys()
+                ):
+                    raise HomeAssistantError(
+                        "Stop this schedule before changing its controllers."
+                    )
                 for schedule_id, schedule in next_data["schedules"].items():
                     if "lighting" in schedule:
                         check_everyday(next_data, schedule["lighting"], devices, key)
                     elif key in schedule["shows"]:
-                        plan(next_data, "schedule", schedule_id, devices)
+                        # The timer preflights every member on each advance.
+                        # Avoid interrupting it with an oversized edit.
+                        running = active and active.get("source") == schedule_id
+                        options = active.get("options") if running else None
+                        frames = plan(
+                            next_data,
+                            "schedule",
+                            schedule_id,
+                            devices,
+                            **(options or {}),
+                        )
+                        if running:
+                            preflight_frames(frames)
             elif section == "schedules":
                 if value.get("default"):
                     for other, schedule in collection.items():
