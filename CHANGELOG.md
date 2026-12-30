@@ -1,11 +1,18 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.18
+
+- Give Studio priority over background LAN reads during Play, Stop, Off, live preview and automatic changes. In-progress writes still finish under the controller lock.
+- Check settings first and retry a missed read sooner. Use a fresh ownership check immediately before restoring. Keep the recovery journal, firmware pacing and direct verification of uncertain commands.
+- Compare **Sent** with **Total** in Setup → Controllers → Playback timings. Send times measure HA dispatch. Visible response depends on the controller and network.
+- [Upgrade to RC18](ROOFLINE_STUDIO.md#upgrade-to-rc18). Back up first and restart Home Assistant after installation. No library conversion is required.
+
 ## Roofline Studio 1.9.0-rc.17
 
 - Fix Stop, Off and preview restoration for controllers with different output layouts. Each controller now retains its own verified output counts, including across schedule changes.
 - Keep the safety check for a real change in output sizes or wiring. Only the affected controller waits for restoration.
 - RC16 libraries require no conversion. Resolve any pending restoration before upgrading. The fix applies to new sessions.
-- [Upgrade to RC17](ROOFLINE_STUDIO.md#upgrade-to-rc17). Back up first, then restart Home Assistant and refresh Studio.
+- [Upgrade to RC17](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.17/ROOFLINE_STUDIO.md#upgrade-to-rc17). Back up first, then restart Home Assistant and refresh Studio.
 
 ## Roofline Studio 1.9.0-rc.16
 
