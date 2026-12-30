@@ -170,6 +170,18 @@ def check_groups(groups):
     if sum(len(selections(group)) for group in groups) > 128:
         raise vol.Invalid("Use at most 128 selections per show")
     for group in groups:
+        if "sources" in group:
+            available = {
+                (part["controller"], n)
+                for part in selections(group)
+                for n in part["bulbs"]
+            }
+            for source in group["sources"]:
+                for bulb in source["bulbs"]:
+                    pair = (source["controller"], bulb)
+                    if pair not in available:
+                        raise vol.Invalid("Overlapping or unassigned selection source")
+                    available.remove(pair)
         if "color_levels" in group and len(group["color_levels"]) != len(
             group["colors"]
         ):
@@ -235,7 +247,19 @@ SELECTION = {
     vol.Optional("bulb_levels"): {str: LEVEL},
     vol.Optional("zone"): NAME,
 }
+# Selection origins describe membership only. A single origin may span several
+# independent playback targets (and vice versa). Unlabelled bulbs are individual.
+ORIGIN = vol.Schema(
+    {
+        "controller": KEY,
+        "kind": vol.In(("zone", "section")),
+        "name": NAME,
+        "bulbs": vol.All([BULB], vol.Length(min=1, max=MAX_PIXELS)),
+    },
+    required=True,
+)
 APPEARANCE = {
+    vol.Optional("sources"): vol.All([ORIGIN], vol.Length(max=1024)),
     "name": NAME,
     "colors": PALETTE,
     vol.Optional("color_levels"): vol.All([LEVEL], vol.Length(min=1, max=20)),

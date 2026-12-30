@@ -202,6 +202,8 @@ async def websocket_workspace(hass, connection, msg):
         mark("dispatch")
         restart_error = None
         try:
+            if op == "load":
+                await player.library.upgrade_sources(devices)
             if "restart_id" in msg:
                 player.check_restart(user, msg)
             if op in ("save", "delete"):

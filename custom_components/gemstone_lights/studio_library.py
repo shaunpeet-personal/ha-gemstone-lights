@@ -25,6 +25,7 @@ from .studio_model import (
     compile_show,
     everyday_settings,
     hidden_bulbs,
+    selections,
     show_selections,
     staged_shows,
 )
@@ -324,6 +325,121 @@ def check_fields(data, fields):
             check_properties(fields, item.get("properties", {}))
 
 
+def check_animation_selections(show, previous):
+    """Allow saved legacy sequences to keep their independent start points."""
+
+    def split_sequences(document):
+        for group in document["groups"]:
+            if not group.get("animation"):
+                continue
+            zones = {}
+            for part in selections(group):
+                zones.setdefault(part["controller"], []).append(
+                    (part.get("zone"), tuple(part["bulbs"]))
+                )
+            for controller, parts in zones.items():
+                if len(parts) > 1:
+                    yield controller, tuple(parts)
+
+    required = set(split_sequences(show))
+    if not required:
+        return
+    for saved in previous:
+        required.difference_update(split_sequences(saved))
+    if required:
+        raise HomeAssistantError(
+            "Choose one native zone per controller in each animated group. "
+            "Use separate groups for independent animations."
+        )
+
+
+def infer_sources(group, maps, devices):
+    """Identify whole Show Zones without changing any playback boundaries."""
+    sources = []
+    by_device = {}
+    for part in selections(group):
+        if part["bulbs"]:
+            by_device.setdefault(part["controller"], []).append(part)
+    for key, parts in by_device.items():
+        layout = maps.get(key)
+        if not layout or any(t["counts"] != layout["counts"] for t in parts):
+            continue
+        zones = layout.get("show_zones", [])
+        native = devices.get(key, {}).get("native", {})
+
+        def match(bulbs, link=None, *, options=zones, catalog=native, controller=key):
+            ids = set(bulbs)
+            if len(ids) != len(bulbs):
+                return False
+            candidates = [z for z in options if set(z["bulbs"]) == ids]
+            if link:
+                if link in catalog and catalog[link]["bulbs"] != bulbs:
+                    return False
+                exact = [z for z in candidates if z.get("zone") == link]
+                candidates = exact or [
+                    z for z in candidates if not z.get("zone") and link in catalog
+                ]
+            if len(candidates) != 1:
+                return False
+            sources.append(
+                {
+                    "controller": controller,
+                    "kind": "zone",
+                    "name": candidates[0]["name"],
+                    "bulbs": list(bulbs),
+                }
+            )
+            return True
+
+        if len(parts) > 1 and not group.get("animation"):
+            if match([n for part in parts for n in part["bulbs"]]):
+                continue
+        for part in parts:
+            match(part["bulbs"], part.get("zone"))
+    return sources
+
+
+def migrate_sources(data, devices):
+    """Keep each admin's labels private. Never infer a second time after editing."""
+    for workspace in data["users"].values():
+        if not workspace.get("maps"):
+            continue
+        origins = workspace.setdefault("selection_sources", {})
+        for section, collection in (
+            ("shows", data["shows"]),
+            ("drafts", workspace.get("drafts", {})),
+        ):
+            history = origins.setdefault(section, {})
+            for key, show in collection.items():
+                if key not in history:
+                    history[key] = [
+                        infer_sources(group, workspace["maps"], devices)
+                        for group in show["groups"]
+                    ]
+
+
+def save_sources(data, user, section, key, show=None):
+    """Remove editor metadata from playback, including shared restart payloads."""
+    if section == "shows":
+        previous = data["shows"].get(key)
+
+        def addresses(doc):
+            return [
+                [(p["controller"], p["bulbs"]) for p in selections(g)]
+                for g in doc["groups"]
+            ]
+
+        if not show or not previous or addresses(show) != addresses(previous):
+            for workspace in data["users"].values():
+                workspace.get("selection_sources", {}).get(section, {}).pop(key, None)
+    workspace = data["users"].setdefault(user, {"maps": {}, "drafts": {}})
+    history = workspace.setdefault("selection_sources", {}).setdefault(section, {})
+    if show is None or not any("sources" in g for g in show["groups"]):
+        history.pop(key, None)
+    else:
+        history[key] = [group.pop("sources", []) for group in show["groups"]]
+
+
 class StudioLibrary:
     """Call under the shared Studio lock. Commit to disk before exposing changes."""
 
@@ -348,8 +464,23 @@ class StudioLibrary:
                 )
         return self.data
 
+    async def upgrade_sources(self, devices):
+        """Migrate existing libraries atomically once the catalog is available."""
+        if self.data.get("selection_version") == 1:
+            return
+        updated = deepcopy(self.data)
+        migrate_sources(updated, devices)
+        updated["selection_version"] = 1
+        if any(
+            w.get("selection_sources") and (updated["shows"] or w.get("drafts"))
+            for w in updated["users"].values()
+        ):
+            await self.commit(updated)
+        else:
+            self.data = updated
+
     def view(self, user):
-        return deepcopy(
+        result = deepcopy(
             {
                 "revision": self.data["revision"],
                 "shows": self.data["shows"],
@@ -362,6 +493,18 @@ class StudioLibrary:
                 **self.data["users"].get(user, {"maps": {}, "drafts": {}}),
             }
         )
+
+        origins = result.pop("selection_sources", {})
+        for section, history in origins.items():
+            for key, sources in history.items():
+                if key in result[section] and len(
+                    result[section][key]["groups"]
+                ) == len(sources):
+                    for group, labels in zip(
+                        result[section][key]["groups"], sources, strict=True
+                    ):
+                        group["sources"] = labels
+        return result
 
     async def change(self, user, msg, devices, active):
         if msg["revision"] != self.data["revision"]:
@@ -428,6 +571,8 @@ class StudioLibrary:
             ):
                 raise HomeAssistantError("Remove this show from Everyday first.")
             del collection[key]
+            if section in ("shows", "drafts"):
+                save_sources(next_data, user, section, key)
         else:
             value = DOCUMENTS[section](msg["value"])
             check_properties(next_data.get("fields", []), value.get("properties", {}))
@@ -465,6 +610,14 @@ class StudioLibrary:
                 check_visibility(
                     next_data, value, owner=user if section == "drafts" else None
                 )
+                check_animation_selections(
+                    value,
+                    [
+                        *self.data["shows"].values(),
+                        *self.data["users"].get(user, {}).get("drafts", {}).values(),
+                    ],
+                )
+                save_sources(next_data, user, section, key, value)
             collection[key] = value
             if section == "shows":
                 commands = compile_show(value, devices, require_online=False)
