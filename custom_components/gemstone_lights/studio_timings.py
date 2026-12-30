@@ -1,7 +1,7 @@
 """Bounded admin playback measurements. Never retain requests or response bodies."""
 
 import asyncio
-from collections import deque
+from collections import Counter, deque
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -11,10 +11,57 @@ from aiohttp import TraceConfig
 
 _current = ContextVar("studio_operation", default=None)
 _lane = ContextVar("studio_controller", default=None)
+_poll = ContextVar("studio_poll", default=None)
 
 
 def elapsed(start):
     return round((monotonic() - start) * 1000)
+
+
+class PollHistory:
+    """Metadata for coordinator LAN reads, separate from interactive timings."""
+
+    def __init__(self):
+        self.recent = deque(maxlen=64)
+        self.counts = Counter()
+
+    def snapshot(self):
+        return {"counts": dict(self.counts), "recent": list(self.recent)}
+
+    @contextmanager
+    def record(self, step):
+        start = monotonic()
+        event = {
+            "step": step,
+            "started": datetime.now(UTC).isoformat(timespec="milliseconds"),
+        }
+        token = _poll.set(event)
+        try:
+            yield event
+        except BaseException as err:
+            if not event.get("finished_for_studio"):
+                event.setdefault("error", type(err).__name__)
+            raise
+        finally:
+            _poll.reset(token)
+            event["ms"] = elapsed(start)
+            status = event.get("status", 0)
+            if status >= 500:
+                result = "http_5xx"
+            elif status >= 400:
+                result = "http_4xx"
+            elif event.get("yielded"):
+                result = "interrupted"
+            elif event.get("error") in ("GemstoneLocalTimeout", "TimeoutError"):
+                result = "timeout"
+            elif event.get("error"):
+                result = "failed"
+            else:
+                result = "ok"
+            event["result"] = result
+            self.counts[step] += 1
+            self.counts[result] += 1
+            self.recent.appendleft(event)
 
 
 class PlaybackTimings:
@@ -125,7 +172,9 @@ def mark(step, **fields):
 @contextmanager
 def measure(step, **fields):
     start = monotonic()
-    event = mark(step, **fields)
+    event = _poll.get()
+    if event is None or event["step"] != step:
+        event = mark(step, **fields)
     try:
         yield event
     except BaseException as err:
@@ -152,7 +201,7 @@ def http_trace():
             ctx.trace_request_ctx["connect_ms"] = elapsed(ctx.connected_at)
 
     async def sent(_session, ctx, _params):
-        if ctx.trace_request_ctx and (active := _current.get()):
+        if ctx.trace_request_ctx and _poll.get() is None and (active := _current.get()):
             ctx.trace_request_ctx["sent_ms"] = elapsed(active[1])
 
     config.on_connection_create_start.append(connecting)

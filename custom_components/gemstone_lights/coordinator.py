@@ -60,10 +60,12 @@ from .recovery import RecoveryPolicy
 from .state import encode_cloud_design, matches_playback, same_content, scale_color
 from .storage import GemstoneStore
 from .studio_model import require_animation_firmware
-from .studio_timings import elapsed, http_trace, mark, measure
+from .studio_timings import PollHistory, elapsed, http_trace, mark, measure
 
 _LOGGER = logging.getLogger(__name__)
 _COMMAND_SETTLE_SECONDS = 5
+_SETTINGS_INTERVAL = timedelta(minutes=5)
+_POLL_GRACE_SECONDS = 0.45
 _REBOOT_GRACE = timedelta(seconds=90)
 # Studio can retry a missed read or verify an uncertain write directly.
 # Other HA actions keep their normal transport and cloud fallback deadlines.
@@ -155,6 +157,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._write_locks: dict[str, asyncio.Lock] = {}
         self._write_owners: dict[str, asyncio.Task] = {}
         self._poll_reads: dict[str, tuple[str, asyncio.Timeout]] = {}
+        self._poll_history: dict[str, PollHistory] = {}
+        self._explicit_refreshes: set[asyncio.Task] = set()
+        self._settings_due: dict[str, datetime] = {}
         self._last_write: dict[str, float] = {}
         self._pending_states: dict[str, tuple[float, dict[str, Any]]] = {}
         self._state_aliases: dict[str, dict[str, Any]] = {}
@@ -280,17 +285,25 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         device_id: str,
         state: dict[str, Any],
         wire_state: dict[str, Any] | None = None,
+        *,
+        verified: bool = False,
     ) -> None:
-        """Publish a successful command immediately and protect it from stale echoes."""
+        """Only optimistic commands need echo protection and a delayed refresh."""
         self._state_versions[device_id] = self._state_versions.get(device_id, 0) + 1
-        self._pending_states[device_id] = (
-            monotonic() + _COMMAND_SETTLE_SECONDS,
-            deepcopy(state),
-        )
-        self._state_aliases[device_id] = {
-            "logical": deepcopy(state),
-            "wire": deepcopy(wire_state or state),
-        }
+        if verified:
+            # Studio has read the actual frame under the controller lock.
+            # A later app change should be visible on the very next poll.
+            self._pending_states.pop(device_id, None)
+            self._state_aliases.pop(device_id, None)
+        else:
+            self._pending_states[device_id] = (
+                monotonic() + _COMMAND_SETTLE_SECONDS,
+                deepcopy(state),
+            )
+            self._state_aliases[device_id] = {
+                "logical": deepcopy(state),
+                "wire": deepcopy(wire_state or state),
+            }
         data = dict(self.data or {})
         records = dict(data.get(DATA_DEVICES, {}))
         records[device_id] = {
@@ -301,6 +314,12 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         data[DATA_DEVICES] = records
         self.async_set_updated_data(data)
+        if verified:
+            # Do not cancel or postpone another controller's outstanding check.
+            if self._refresh_cancel and not self._pending_states:
+                self._refresh_cancel()
+                self._refresh_cancel = None
+            return
         if self._refresh_cancel:
             self._refresh_cancel()
 
@@ -521,30 +540,45 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._host_override
         return None
 
+    def poll_diagnostics(self, device_id):
+        """Return recent LAN read metadata without performing any I/O."""
+        history = self._poll_history.get(device_id)
+        return history.snapshot() if history else {"counts": {}, "recent": []}
+
     @asynccontextmanager
     async def _poll_read(self, device_id, client, step):
-        """Let Studio end a routine HTTP GET without cancelling the HA refresh."""
-        if not isinstance(client, GemstoneLocalApi) or device_id not in (
-            self.data or {}
-        ).get(DATA_DEVICES, {}):
+        """Give a healthy in-flight GET a chance to finish before a Studio write."""
+        if not isinstance(client, GemstoneLocalApi):
             yield
             return
-        deadline = asyncio.timeout(None)
-        try:
-            async with deadline:
-                self._poll_reads[device_id] = (step, deadline)
-                try:
-                    yield
-                    # The response can win the race with the scheduled timeout.
-                    # Do not start another poll GET in front of the waiting action.
-                    if deadline.when() is not None:
-                        raise _PollYielded
-                finally:
-                    self._poll_reads.pop(device_id, None)
-        except TimeoutError as err:
-            if deadline.expired():
+        history = self._poll_history.setdefault(device_id, PollHistory())
+        with history.record(step) as event:
+            if device_id not in (self.data or {}).get(DATA_DEVICES, {}):
+                yield
+                return
+            deadline = asyncio.timeout(None)
+            try:
+                async with deadline:
+                    self._poll_reads[device_id] = (step, deadline)
+                    try:
+                        yield
+                    finally:
+                        self._poll_reads.pop(device_id, None)
+            except TimeoutError as err:
+                if not deadline.expired():
+                    raise
+                event["yielded"] = True
                 raise _PollYielded from err
-            raise
+            except GemstoneLocalError as err:
+                if deadline.when() is None:
+                    raise
+                # A waiting Studio action has its own fresh checks. Don't start
+                # a cloud request under its lock if this background read failed.
+                event["error"] = type(err).__name__
+                raise _PollYielded from err
+            if deadline.when() is not None:
+                event["finished_for_studio"] = True
+                raise _PollYielded
 
     @asynccontextmanager
     async def studio_lock(self, device_id: str):
@@ -553,9 +587,11 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         event = mark("device_lock")
         if poll := self._poll_reads.get(device_id):
             step, deadline = poll
-            if not deadline.expired():
+            if not deadline.expired() and deadline.when() is None:
                 mark("poll_yield", kind=step)
-                deadline.reschedule(asyncio.get_running_loop().time())
+                deadline.reschedule(
+                    asyncio.get_running_loop().time() + _POLL_GRACE_SECONDS
+                )
         async with self._device_lock(device_id):
             if event is not None:
                 event["ms"] = elapsed(start)
@@ -811,7 +847,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ) from err
             mark("late_match")
             mark("confirmed")
-            self._publish_command(device_id, late)
+            self._publish_command(device_id, late, verified=True)
             return
         except GemstoneLocalError as err:
             raise HomeAssistantError(
@@ -830,7 +866,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mark("verify")
             observed = await self._verify_studio_write(device_id, expected, state)
         mark("confirmed")
-        self._publish_command(device_id, observed)
+        self._publish_command(device_id, observed, verified=True)
 
     async def _verify_studio_write(self, device_id, before, requested):
         """Allow a delayed frame, without retransmitting or claiming a new owner."""
@@ -948,6 +984,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         client = GemstoneLocalApi(self._lan_session, host)
         self._local[device_id] = client
+        self._settings_due.pop(device_id, None)
         return client
 
     async def _async_enable_local(self, device_id: str) -> None:
@@ -1044,6 +1081,15 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             self._catalog_retry_after = dt_util.utcnow() + timedelta(minutes=1)
 
+    async def async_refresh(self) -> None:
+        """Keep on-demand refreshes complete, including HA's Update Entity action."""
+        task = asyncio.current_task()
+        self._explicit_refreshes.add(task)
+        try:
+            await super().async_refresh()
+        finally:
+            self._explicit_refreshes.discard(task)
+
     async def _async_state_for(
         self, device_id: str, info: dict[str, Any]
     ) -> dict[str, Any]:
@@ -1055,17 +1101,36 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 async with self._poll_read(device_id, client, "state"):
                     state = await client.async_get_state()
                 if not self._local_ok.get(device_id):
+                    self._settings_due.pop(device_id, None)
                     _LOGGER.info(
                         "Gemstone %s: using local control at %s", device_id, client.host
                     )
                 self._local_ok[device_id] = True
                 self.recovery.recovered(device_id)
                 self._local_retry_after.pop(device_id, None)
-                try:
-                    async with self._poll_read(device_id, client, "settings"):
-                        self._settings[device_id] = await client.async_get_settings()
-                except GemstoneLocalError:
-                    pass
+                # Firmware and wiring seldom change. Keep periodic playback
+                # reads, explicit refresh and every pre-write layout check.
+                due = self._settings_due.get(device_id)
+                if (
+                    not due
+                    or dt_util.utcnow() >= due
+                    or asyncio.current_task() in self._explicit_refreshes
+                ):
+                    self._settings_due.pop(device_id, None)
+                    try:
+                        async with self._poll_read(device_id, client, "settings"):
+                            settings = await client.async_get_settings()
+                        self._settings[device_id] = settings
+                        if (
+                            isinstance(client, GemstoneLocalApi)
+                            and settings.get("firmware")
+                            and settings.get("pixelCount")
+                        ):
+                            self._settings_due[device_id] = (
+                                dt_util.utcnow() + _SETTINGS_INTERVAL
+                            )
+                    except GemstoneLocalError:
+                        pass
                 return state
             except GemstoneLocalError as err:
                 if isinstance(client, GemstoneLocalApi):
@@ -1276,6 +1341,16 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 available = True
                 try:
                     async with self._device_lock(device_id):
+                        # Skip a queued read only if Studio verified playback
+                        # while we waited. Optimistic commands and recovering
+                        # cloud routes still need their settlement checks.
+                        if (
+                            device_id not in self._pending_states
+                            and self.is_local(device_id)
+                            and self._state_versions.get(device_id, 0)
+                            != versions.get(device_id, 0)
+                        ):
+                            raise _PollYielded
                         state = await self._async_state_for(device_id, device)
                         pending = self._pending_states.get(device_id)
                         if pending and monotonic() < pending[0]:
