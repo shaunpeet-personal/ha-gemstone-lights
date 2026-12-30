@@ -1,12 +1,19 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.15
+
+- Create and update shared shows during playback. Save only preserves the live lighting and HA attributes.
+- Save & restart updates the playing show in place, preserving ownership, schedule order, the next change time and the previous lighting for Stop.
+- Choose between updating a uniquely matched shared show and creating a separate copy when reopening a private draft.
+- [Upgrade to RC15](ROOFLINE_STUDIO.md#upgrade-to-rc15). Back up first and refresh the panel after restarting HA.
+
 ## Roofline Studio 1.9.0-rc.14
 
 - Set the front of each building by compass direction. Existing placements and custom angles are preserved.
 - Review selections by controller. Move bulbs between groups, combine smaller selections into one Show Zone and undo the change. Native effects still require exact controller zones.
 - Save at the top of the editor. A dot marks pending changes. Reverting an edit clears it.
 - Edit one colour at a time, reorder the palette and set brightness per colour. Advanced includes the four RGBW channels. Cloud fallback also applies group brightness to custom Fireworks rockets.
-- [Upgrade to RC14](ROOFLINE_STUDIO.md#upgrade-to-rc14). Back up before installing and restore that backup for rollback after edits.
+- Upgrade to RC14. Back up before installing and restore that backup for rollback after edits.
 
 ## Roofline Studio 1.9.0-rc.13
 

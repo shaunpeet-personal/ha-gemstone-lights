@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.14
+# Roofline Studio 1.9.0-rc.15
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -9,7 +9,11 @@ integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
 
-## Upgrade to RC14
+## Upgrade to RC15
+
+RC15 reads RC14 libraries without conversion. Finish any draft before
+the upgrade and reopen Studio after the restart. Older panels do not
+offer [Save & restart](#save-during-playback).
 
 Existing building angles, zone memberships, show IDs, brightness levels
 and HA actions carry over. No map or show rewrite is required. A colour
@@ -18,7 +22,7 @@ new per-colour levels. Restore the pre-upgrade backup to roll back after
 editing. For upgrades from RC12 or earlier, building placement,
 favourites and show categories are optional.
 
-Use this procedure for RC1 through RC13. Existing maps, Show Zones and shows
+Use this procedure for RC1 through RC14. Existing maps, Show Zones and shows
 open without conversion. Older groups stay separate. A group with one
 selection still saves in the original format.
 
@@ -38,7 +42,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.14**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.15**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -69,7 +73,7 @@ covered by it. Keep a separate backup of later work if needed.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.14**, restart HA and confirm the installed version.
+download **1.9.0-rc.15**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -77,7 +81,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.14` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.15` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -109,7 +113,7 @@ and their existing command locks. Pause any other automations or schedules
 that could change the selected lights during testing.
 
 The sequence below applies to switching between upstream and Studio in
-HACS 2.0.5. For RC1 through RC13, use the [in-place upgrade](#upgrade-to-rc14).
+HACS 2.0.5. For RC1 through RC14, use the [in-place upgrade](#upgrade-to-rc15).
 Marketplace can block removal of an integration that still has config
 entries, even disabled entries. If it reports that the integration is in
 use, stop and keep the entries intact. Do not install a second owner.
@@ -179,7 +183,7 @@ before changing packages or restoring a backup.
    work for static colours. Screen animations approximate controller effects. The master scales each group
    and each colour. HA overrides are optional and default to off for each show.
 7. **Save draft** keeps work private to your HA account. **Share show** saves a
-   library item for all Studio admins. Saving never starts playback. Another
+   library item for all Studio admins. Saving alone leaves playback unchanged. Another
    tab's changes invalidate stale saves. Refresh before editing again.
 8. On **Home**, choose a shared show or schedule and press **Play**.
    **Stop** restores the previous lighting. No automation is required.
@@ -451,6 +455,37 @@ A static bulb override replaces just the group level. Master, group
 and colour levels accept decimal percentages. Studio stores the
 nearest controller level (0–255) and displays rounded percentages when
 you reopen the show.
+
+### Save during playback
+
+Use **Share show** to create or update a show while the lights run.
+Editing another show leaves playback alone. When you edit the playing show,
+choose how to apply your changes.
+
+- **Save only** keeps the current lights and HA attributes until the next
+  time that show starts. This also preserves the base lighting underneath
+  a temporary override.
+- **Save & restart** applies the new show now. A manual show stays manual.
+  During a rotation, the current member restarts and the next show starts
+  at its original time. The queue, owner, stage, applicable HA overrides
+  and original restoration state stay in place. A show with three minutes
+  left still has three minutes left after restart.
+- **Cancel** returns to the editor without saving.
+
+Restart is unavailable during previews, identification, restoration,
+temporary overrides and another admin's manual playback. If the rotation
+advances before you confirm, review the current show before trying again.
+A controller error after saving leaves the new library revision in place.
+Check **Home** for playback and restoration status before retrying.
+
+**Save draft** remains private. When reopening a draft with a single
+matching shared title, choose **Update shared show** to keep its schedule
+references, or **Create separate copy** for a new show ID. If the matched
+show is playing, **Save only** and **Save & restart** both update the
+existing ID. The draft stays private in either case.
+
+Stop playback before deleting shows or editing schedules. Keep the
+same controllers when restarting a show or editing a running rotation.
 
 ### Individual brightness
 
