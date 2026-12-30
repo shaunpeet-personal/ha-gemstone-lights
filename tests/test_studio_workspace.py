@@ -2803,8 +2803,12 @@ async def test_hub_settings_changed_between_polls(workspace, vendor):
     vendor.settings["hub"]["pixelCount"] = [10, 10]
     # When starting a show before the next coordinator refresh.
     message = await workspace("preview", value=design(key), error="studio_error")
-    # Then fresh settings block even the initial write.
+    # Then fresh settings block the write without adopting a rejected layout.
     assert "outputs" in message and not vendor.writes
+    assert (await workspace())["controllers"][key]["counts"] == [12, 8]
+    vendor.settings["hub"]["pixelCount"] = [12, 8]
+    result = await workspace("preview", value=design(key))
+    await workspace("stop", token=result["session"]["token"])
 
 
 async def test_incomplete_group_stays_private(workspace, vendor):
