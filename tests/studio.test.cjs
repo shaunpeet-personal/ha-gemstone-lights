@@ -2739,3 +2739,93 @@ test("a compact palette moves brightness with each colour and tracks unsaved cha
   assert.equal(g.colors[1],255);
   assert.notEqual(g.colors[0],255);
 });
+
+async function playingEditor(t, {draft = false, temporary = false} = {}) {
+  const ui = await designer(t);
+  const {page, click} = ui;
+  await click("Cancel");
+  await page.evaluate(({draft,temporary}) => {
+    const w = window.workspace;
+    const key = Object.keys(w.shows)[0], preset = "c".repeat(32);
+    w.schedules[preset] = {name:"Mix",shows:[key],minutes:15,order:"random"};
+    w.session = {kind:"schedule",schedule_id:preset,key:preset,show_name:"Demo",show_id:key,
+      manual:false,token:"b".repeat(32),index:0,due:Date.now()/1000+180,
+      restart_id:temporary ? null : "a".repeat(32),override:temporary ? "Brief" : null};
+    if (draft) w.drafts["d".repeat(32)] = {...structuredClone(w.shows[key]),brightness:95};
+  },{draft,temporary});
+  await reloadWorkspace(page);
+  await page.getByRole("list",{name:draft ? "Private drafts" : "Shows"})
+    .getByRole("button",{name:"Open Demo"}).click();
+  if (!draft) await page.getByLabel("Master brightness").fill("40");
+  return ui;
+}
+
+test("sharing the scheduled show offers a non-disruptive save and binds restart to the displayed occurrence", async t => {
+  // Given a pending change to the current show on a small phone.
+  const {page,click,capture} = await playingEditor(t);
+  await page.setViewportSize({width:320,height:568});
+  await click("Share show");
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.innerText(),/next show starts at .* either way/);
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth <= el.clientWidth));
+  await capture("restart-scheduled");
+  await dialog.getByText("Cancel").click();
+  assert.equal(await page.evaluate(()=>window.commands.some(m=>m.op==="save")),false);
+  // When the user requests restart, a single save carries the original playback identity.
+  await click("Share show");
+  await click("Save & restart");
+  await page.getByText("Show saved and restarted.").waitFor();
+  // Then there is no manual Play, Stop or schedule reset.
+  const commands = await page.evaluate(()=>window.commands.filter(m=>!["load","status"].includes(m.op)));
+  assert.deepEqual(commands.map(m=>m.op),["save"]);
+  assert.equal(commands[0].key,"e".repeat(32));
+  assert.equal(commands[0].restart_id,"a".repeat(32));
+  assert.equal(commands[0].value.brightness,102);
+});
+
+test("sharing a matching private draft preserves schedule references only on explicit update", async t => {
+  // Given a reopened draft sharing a unique title with the current show.
+  const {page,click,button,capture} = await playingEditor(t,{draft:true});
+  await click("Share show");
+  await capture("draft-match");
+  assert.ok(await button("Create separate copy").isVisible());
+  // When updating the existing show without a restart.
+  await click("Save only");
+  await page.getByText("Shared show saved.").waitFor();
+  // Then the existing ID is reused, playback is untouched and the draft survives.
+  const {workspace,commands} = await page.evaluate(()=>({workspace:window.workspace,commands:window.commands}));
+  assert.deepEqual(Object.keys(workspace.shows),["e".repeat(32)]);
+  assert.equal(Object.values(workspace.shows)[0].brightness,95);
+  assert.equal(Object.keys(workspace.drafts).length,1);
+  assert.equal(commands.at(-1).restart_id,undefined);
+  assert.equal(workspace.session.manual,false);
+});
+
+test("a temporary override suppresses restart and a draft copy stays separate", async t => {
+  // Given an override and an existing shared title.
+  const {page,click,button} = await playingEditor(t,{draft:true,temporary:true});
+  await click("Share show");
+  assert.equal(await button("Save & restart").count(),0);
+  // When choosing a separate copy.
+  await click("Create separate copy");
+  await page.getByText("Shared show saved.").waitFor();
+  // Then the scheduled original retains its identity and settings.
+  const data = await page.evaluate(()=>window.workspace);
+  assert.equal(Object.keys(data.shows).length,2);
+  assert.equal(data.shows[data.session.show_id].brightness,255);
+  assert.equal(data.session.override,"Brief");
+});
+
+test("saving during playback reports a failed restart separately from the saved change", async t => {
+  // Given a controller error after a successful save.
+  const {page, click} = await playingEditor(t);
+  await page.evaluate(()=>{ window.workspace.restart_error = "Controller unavailable."; });
+  // When the current show is saved with restart.
+  await click("Share show");
+  await click("Save & restart");
+  await page.getByText("Show saved. Restart failed. Controller unavailable.").waitFor();
+  // Then reopening the show uses the new value and the client does not try again.
+  await click("Open Demo");
+  assert.equal(await page.getByLabel("Master brightness").inputValue(),"40");
+  assert.equal(await page.evaluate(()=>window.commands.filter(m=>m.op==="save").length),1);
+});

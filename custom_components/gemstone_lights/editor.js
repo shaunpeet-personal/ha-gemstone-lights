@@ -46,6 +46,10 @@ export const styles = `
   button.commit:disabled {opacity:1;background:#e6ebed;color:#65727c}
   button.commit.pending::after {content:"";width:9px;height:9px;border-radius:50%;position:absolute;
     top:-2px;right:-2px;border:2px solid var(--card-background-color,white);background:#ffbb32}
+  .bulb-dialog.save-show {width:min(92vw,390px);overflow-wrap:anywhere}
+  .save-show p {font-size:.96rem;line-height:1.45;margin:10px 0 14px}
+  .save-show form {display:grid;gap:8px}
+  .save-show button {width:100%}
   button.commit[aria-busy] .glyph {animation:saving 1s infinite linear}
   @keyframes saving {to{transform:rotate(360deg)}}
   .site-north {position:relative}
@@ -2997,6 +3001,7 @@ export class StudioEditor {
       }
       this.updateBanner();
       if (result.notice) this.message(result.notice);
+      return result;
     } catch (error) {
       if (payload.op !== "load") {
         try {
@@ -3018,6 +3023,53 @@ export class StudioEditor {
       this.main.inert = false;
       this.busy = false;
     }
+  }
+
+  async shareChoice(value) {
+    const existing = this.saved.shows;
+    const fromDraft = !existing && this.saved.drafts;
+    // Older drafts have no link to a shared show. Never infer replacement
+    // from a name alone. Offer it only for a single, explicit match.
+    const matches = fromDraft ? Object.keys(this.data.shows).filter(key =>
+      this.data.shows[key].name.trim() === value.name.trim()) : [];
+    const key = existing || (matches.length === 1 ? matches[0] : null);
+    if (!key) return {key:id()};
+    const session = this.data.session;
+    const playing = session?.show_id === key && !session.restoring && !session.override;
+    const restart = playing && session.restart_id;
+    if (!fromDraft && !playing)
+      return window.confirm("Replace this shared show in every schedule?") ? {key} : null;
+
+    const dialog = document.createElement("dialog");
+    dialog.className = "bulb-dialog save-show";
+    dialog.setAttribute("aria-labelledby","save-show-title");
+    let detail = "";
+    if (restart && session.due) {
+      const time = new Date(session.due * 1000).toLocaleTimeString(undefined, {
+        hour:"numeric", minute:"2-digit", timeZone:this.root.host._hass?.config?.time_zone,
+      });
+      detail = `The next show starts at ${escape(time)} either way.`;
+    } else if (restart && session.everyday) {
+      detail = "Restart keeps the current stage.";
+    }
+    const save = playing ? "Save only" : "Update shared show";
+    dialog.innerHTML = `<h2 id="save-show-title">Update “${escape(this.data.shows[key].name)}”?</h2>
+      <p>${fromDraft ? "Updating replaces the shared show in every schedule. " : ""}${playing ? "Save only leaves the lights unchanged. " : ""}${detail}</p>
+      <form method="dialog">
+        <button value="save" class="primary">${save}</button>
+        ${restart ? '<button value="restart">Save &amp; restart</button>' : ""}
+        ${fromDraft ? '<button value="copy">Create separate copy</button>' : ""}
+        <button value="cancel">Cancel</button>
+      </form>`;
+    this.main.append(dialog);
+    const choice = await new Promise(resolve => {
+      dialog.onclose = () => resolve(dialog.returnValue);
+      dialog.showModal();
+    });
+    dialog.remove();
+    if (choice === "copy") return {key:id()};
+    if (choice === "restart" && restart) return {key,restart_id:restart};
+    return choice === "save" ? {key} : null;
   }
 
   async act(action, arg, source) {
@@ -3299,18 +3351,17 @@ export class StudioEditor {
           break;
         }
         case "save": {
-          const key = arg === "maps" ? this.device : this.saved[arg] || id();
           if (this.profileSchedule) this.checkProfiles();
           const value = arg === "maps" ? this.mapDocument() : this.currentDocument();
+          const item = this.item;
+          const revision = this.data.revision;
+          const choice = arg === "shows" ? await this.shareChoice(value) :
+            {key:arg === "maps" ? this.device : this.saved[arg] || id()};
+          if (!choice || item !== this.item) return;
+          const {key} = choice;
           if (arg==="schedules" && value.default && Object.entries(this.data.schedules).some(([k,s])=>s.default&&k!==key)
             && !window.confirm("Replace the current default schedule?")) return;
-          if (
-            arg === "shows" &&
-            this.saved.shows &&
-            !window.confirm("Replace this shared show in every schedule?")
-          )
-            return;
-          await this.command({ op: "save", section: arg, key, value, revision: this.data.revision });
+          const result = await this.command({ op:"save", section:arg, ...choice, value, revision });
           this.dirty = false;
           if (arg === "maps") {
             this.openMapAfterSave();
@@ -3324,11 +3375,15 @@ export class StudioEditor {
             if (arg === "shows" && !this.saved.shows) this.showQuery = this.categoryFilter = this.scheduleFilter = "";
             this.go(arg === "shows" ? "Shows" : "Schedules");
           }
+          if (result.restart_error) {
+            this.message("Show saved. Restart failed. " + result.restart_error, true);
+            break;
+          }
           this.message(
             {
               maps: "Map saved.",
               drafts: "Private draft saved.",
-              shows: "Shared show saved.",
+              shows: choice.restart_id ? "Show saved and restarted." : "Shared show saved.",
               schedules: "Schedule saved.",
             }[arg],
           );

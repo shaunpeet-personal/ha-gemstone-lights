@@ -503,6 +503,8 @@ export const helpPage = `<h1>Help</h1>
     <p>Add shared categories in Setup → Show Categories. Choose one in Full show. Collapse categories or filter them in Shows. A category has no effect on playback or schedules.</p>
     <p>Search Shows by name, group, effect or schedule. Choose a schedule to see its shows, or Unscheduled to find shows outside every schedule. Tap a row to edit. Preview opens the on-screen 3D view without operating the lights.</p>
     <p>Save controls are at the top. A dot marks pending changes. Save draft keeps a private copy. Share show updates the library.</p>
+    <p>While a show plays, choose Share show and Save only to keep it running unchanged. Save &amp; restart applies your edits now. The rotation keeps its next change time. Another admin’s manual show and temporary overrides can only be saved.</p>
+    <p>When a draft matches one shared title, choose whether to update that show in its schedules or create a separate copy.</p>
     <p>Full show controls master brightness and Home Assistant overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
     <p>In Zones &amp; bulbs, choose Show Zones across controllers. Review the affected groups before moving a bulb. A larger zone can replace smaller selections in one step. An animated group needs matching controller zones for any bulbs left behind. Use Undo selection change before making another edit.</p>
     <p>Use the pencil to replace a selection with a track section, pattern or individual numbers. Each selection starts the palette from the beginning.</p>
