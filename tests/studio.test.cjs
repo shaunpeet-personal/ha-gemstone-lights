@@ -101,7 +101,9 @@ test("Home handles small screens, an outage, renamed lights and reconnects", asy
   await page.getByText(/No controllers found/).waitFor();
   assert.deepEqual(
     await page.evaluate(() => window.calls),
-    Array(4).fill({ type: "gemstone_lights/studio/workspace", op: "load" }),
+    [false, false, true, true].map(refresh => ({
+      type: "gemstone_lights/studio/workspace", op: "load", ...(refresh ? {refresh} : {}),
+    })),
   );
   assert.deepEqual(errors, []);
 });

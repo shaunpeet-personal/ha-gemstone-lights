@@ -1470,7 +1470,7 @@ async def test_ordinary_write_keeps_its_check_across_studio_play(
     await workspace("stop", token=result["session"]["token"])
 
 
-async def test_periodic_poll_reads_state_more_often_than_layout(
+async def test_periodic_poll_uses_cached_layout_until_requested(
     workspace, vendor, loaded_entry, hass, freezer
 ):
     # Given a valid layout, an ordinary status poll can skip the settings GET.
@@ -1480,19 +1480,118 @@ async def test_periodic_poll_reads_state_more_often_than_layout(
         calls.append(path.rsplit("/", 1)[-1])
 
     vendor.on_lan_request = observe
-    # When a normal poll runs, then the settings interval expires.
-    await elapse(hass, freezer, 32)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert calls == ["currently-playing"]
-    await elapse(hass, freezer, 301)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert calls[-2:] == ["currently-playing", "hub-settings"]
-    # Then explicit refresh still reads the new layout immediately.
+    # When the panel loads and the controller remains idle across several intervals.
+    await workspace()
+    for seconds in (32, 301, 1800):
+        await elapse(hass, freezer, seconds)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    # Then only state is polled. Studio Refresh and HA Update Entity read settings.
+    assert len(calls) >= 3 and set(calls) == {"currently-playing"}
     vendor.settings["hub"]["pixelCount"] = [10, 10]
+    calls.clear()
+    updated = await workspace(refresh=True)
+    assert calls == ["currently-playing", "hub-settings"]
+    poll = (await workspace("timings"))["polls"]["C1"]["recent"][0]
+    assert poll["reason"] == "refresh"
+    assert next(iter(updated["controllers"].values()))["counts"] == [10, 10]
+    vendor.settings["hub"]["pixelCount"] = [18, 2]
     calls.clear()
     await loaded_entry.async_refresh()
     assert calls == ["currently-playing", "hub-settings"]
-    assert next(iter((await workspace())["controllers"].values()))["counts"] == [10, 10]
+    assert next(iter((await workspace())["controllers"].values()))["counts"] == [18, 2]
+
+
+async def test_failed_manual_refresh_keeps_last_good_settings(
+    workspace, vendor, hass, freezer
+):
+    # Given a complete layout and a missed on-demand read.
+    vendor.settings_failures["hub"] = 1
+    await workspace(refresh=True)
+    # When ordinary playback polls continue.
+    before = (await workspace("timings"))["polls"]["C1"]["counts"]
+    await elapse(hass, freezer, 32)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await elapse(hass, freezer, 901)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # Then the original settings survive without a retry loop.
+    after = (await workspace("timings"))["polls"]["C1"]["counts"]
+    assert before["http_5xx"] == 1
+    assert after["settings"] == before["settings"]
+    assert after["state"] >= before["state"] + 2
+    assert next(iter((await workspace())["controllers"].values()))["counts"] == [12, 8]
+
+
+async def test_missing_layout_retries_with_bounded_backoff(
+    loaded_entry, vendor, hass, freezer
+):
+    # Given an incomplete startup response and a hub missing subsequent reads.
+    vendor.settings_failures["hub"] = 5
+    vendor.settings["hub"] = {"firmware": "1.1.5", "pixelCount": [12, 8]}
+    calls = []
+
+    async def observe(device, path):
+        calls.append(path.rsplit("/", 1)[-1])
+
+    vendor.on_lan_request = observe
+    # When each retry window elapses, state is still read between attempts.
+    for delay in (60, 120, 240, 480, 900, 900):
+        calls.clear()
+        await elapse(hass, freezer, 31)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert calls and set(calls) == {"currently-playing"}
+        await elapse(hass, freezer, max(31, delay - 29))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert calls.count("hub-settings") == 1
+    # Then a complete layout ends retries, including after the maximum delay.
+    assert loaded_entry.settings("hub")["pixelCount"] == [12, 8]
+    calls.clear()
+    await elapse(hass, freezer, 901)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert calls and set(calls) == {"currently-playing"}
+
+
+@pytest.fixture
+def missing_initial_settings(vendor):
+    vendor.settings_failures["hub"] = 1
+    vendor.settings["hub"] = {"firmware": "1.1.5", "pixelCount": [12, 8]}
+
+
+async def test_first_settings_failure_recovers_on_demand(
+    hass, missing_initial_settings, loaded_entry, freezer
+):
+    # Given a controller that answers the startup state request but misses settings.
+    assert loaded_entry.is_local("hub") and not loaded_entry.settings("hub")
+    # When HA explicitly requests the layout before its automatic retry.
+    await loaded_entry.async_refresh()
+    await elapse(hass, freezer, 301)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # Then no further settings requests are scheduled.
+    assert loaded_entry.settings("hub")["pixelCount"] == [12, 8]
+    assert loaded_entry.poll_diagnostics("hub")["counts"]["settings"] == 2
+
+
+@pytest.mark.parametrize("change", ["address", "firmware", "outputs"])
+async def test_changed_discovery_invalidates_settings_once(
+    workspace, vendor, hass, freezer, change
+):
+    # Given a cached layout and changed discovery information.
+    device = vendor.devices[0]
+    if change == "address":
+        device["hub"]["localIp"] = "192.0.2.15"
+    elif change == "firmware":
+        device["firmware"] = "1.1.6"
+    else:
+        device["hub"]["pixelCount"] = [19, 1]
+    vendor.settings["hub"]["pixelCount"] = [18, 2]
+    before = (await workspace("timings"))["polls"]["C1"]["counts"]
+    # When discovery repeats, including a possible lagging cloud layout.
+    for _ in range(2):
+        await elapse(hass, freezer, 310)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    # Then the controller is checked once and the local layout wins.
+    after = (await workspace("timings"))["polls"]["C1"]["counts"]
+    assert after["settings"] == before["settings"] + 1
+    assert next(iter((await workspace())["controllers"].values()))["counts"] == [18, 2]
 
 
 async def test_background_diagnostics_separate_server_errors_from_timeouts(
