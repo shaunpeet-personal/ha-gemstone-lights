@@ -279,14 +279,14 @@ export function lamp(group, i, master, seconds) {
   return "#" + channels.map(c => Math.round(255 * Math.min(1,c)).toString(16).padStart(2,"0")).join("");
 }
 
-// The same staged membership editor serves a Show Zone or one static target.
+// Setup edits one Show Zone at a time. The group editor shares projection and gestures.
 // Keep the original order (also for reverse runs) and add new lamps at the end.
-export function selectElevation(root, {runs, selected, occupied = new Map(), zones, save}) {
+export function selectElevation(root, {runs, selected, save}) {
   const all = runs.flatMap((r, index) => !r.side ? [] : track(r).map(p => ({...p, index, side: r.side})));
   const sides = ["Front","Right","Rear","Left"].filter(side => all.some(p => p.side === side));
   if (!sides.length) return;
   const order = new Set(selected), history = [];
-  let chosen = new Set(selected), anchor, current;
+  let chosen = new Set(selected), current;
   const dialog = document.createElement("dialog");
   dialog.className = "bulb-dialog visual-select";
   dialog.setAttribute("aria-label", "Select by elevation");
@@ -294,13 +294,13 @@ export function selectElevation(root, {runs, selected, occupied = new Map(), zon
     <button aria-label="Zoom out">−</button><button aria-label="Zoom in">+</button><button>Fit</button></div>
     <canvas aria-label="Elevation selection"></canvas>
     <div class="inline"><output></output><b></b></div>
-    <div class="actions" data-mode></div><div class="zone-runs"></div>
+    <div class="zone-runs"></div>
     <div class="actions"><button>Undo</button><button>Clear side</button><button>Cancel</button><button class="primary">Done</button></div>`;
   const [minus, plus, fit, undo, clear, cancel, done] = dialog.querySelectorAll("button");
   const picker = dialog.querySelector("select"), canvas = dialog.querySelector("canvas");
-  const mode = dialog.querySelector("[data-mode]"), labels = dialog.querySelector(".zone-runs");
+  const labels = dialog.querySelector(".zone-runs");
   const camera = {angle:0, zoom:1, wall:true};
-  let view, tool = zones ? "Sections" : "Bulbs";
+  let view;
   sides.forEach(side => picker.add(new Option(side, side)));
   picker.value = all.find(p => chosen.has(p.n))?.side ?? sides[0];
   const wall = () => all.filter(p => p.side === picker.value);
@@ -316,11 +316,11 @@ export function selectElevation(root, {runs, selected, occupied = new Map(), zon
       row.count += Number(chosen.has(n));
       row.total++;
       counts.set(index, row);
-      ctx.fillStyle = chosen.has(n) ? "#ffd05d" : occupied.has(n) ? "#a394bb" : "#5de5dc";
+      ctx.fillStyle = chosen.has(n) ? "#ffd05d" : "#5de5dc";
       ctx.beginPath();
       ctx.arc(u, v, r, 0, 2 * Math.PI);
       ctx.fill();
-      if (n === anchor || n === current) {
+      if (n === current) {
         ctx.lineWidth = 3;
         ctx.strokeStyle = "white";
         ctx.stroke();
@@ -336,11 +336,10 @@ export function selectElevation(root, {runs, selected, occupied = new Map(), zon
     }
     dialog.querySelector("b").textContent = `${chosen.size} bulb${chosen.size === 1 ? "" : "s"}`;
     const label = all.find(p => p.n === current);
-    dialog.querySelector("output").textContent = anchor ? `From bulb ${anchor}…` :
-      label ? `${runs[label.index].name} · ${current}${occupied.has(current) ? " · " + occupied.get(current) : ""}` : "";
+    dialog.querySelector("output").textContent = label ? (runs[label.index].name || "Section " + (label.index + 1)) + " · " + current : "";
     undo.disabled = !history.length;
     clear.disabled = !view.some(p => chosen.has(p.n));
-    done.disabled = zones && !chosen.size;
+    done.disabled = !chosen.size;
   };
   function change(points, remove) {
     const ids = points.map(p => p.n);
@@ -353,40 +352,23 @@ export function selectElevation(root, {runs, selected, occupied = new Map(), zon
         else { order.add(n); chosen.add(n); }
       }
     }
-    anchor = null;
     draw();
   }
   const tap = (x, y) => {
     const p = nearest(view, canvas, x, y);
     if (!p) return;
     current = p.n;
-    if (tool === "Sections") change(view.filter(q => q.index === p.index));
-    else if (tool === "Range") {
-      if (!anchor) { anchor = p.n; draw(); }
-      else change(view.filter(q => q.n >= Math.min(anchor, p.n) && q.n <= Math.max(anchor, p.n)));
-    } else change([p]);
+    change(view.filter(q => q.index === p.index));
   };
-  if (!zones) for (const name of ["Bulbs", "Range", "Sections"]) {
-    const button = document.createElement("button");
-    button.textContent = name;
-    button.setAttribute("aria-pressed", name === tool);
-    button.onclick = () => {
-      tool = name;
-      anchor = null;
-      for (const el of mode.children) el.setAttribute("aria-pressed", el === button);
-      draw();
-    };
-    mode.append(button);
-  }
   minus.onclick = () => { camera.zoom = Math.max(.5, camera.zoom / 1.4); draw(); };
   plus.onclick = () => { camera.zoom = Math.min(20, camera.zoom * 1.4); draw(); };
   fit.onclick = picker.onchange = () => {
-    anchor = current = null;
+    current = null;
     Object.assign(camera, {zoom:1, panX:0, panY:0});
     draw();
   };
   clear.onclick = () => change(view, true);
-  undo.onclick = () => { chosen = history.pop(); anchor = null; draw(); };
+  undo.onclick = () => { chosen = history.pop(); draw(); };
   cancel.onclick = () => dialog.close();
   done.onclick = () => {
     dialog.close();

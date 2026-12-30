@@ -1,4 +1,4 @@
-import { hiddenBulbs } from "./geometry.js";
+import { bulbs, hiddenBulbs } from "./geometry.js";
 import { bulbRanges, zoneLink } from "./show_zones.js";
 
 // Positive angles rotate clockwise. Original maps face the viewer (south).
@@ -63,20 +63,6 @@ export function colourWord(word, level) {
 
 export const groupTitle = (g, i) => g.name.trim() ? `${g.name} (Group ${i + 1})` : `Group ${i + 1}`;
 const countsMatch = (a,b) => JSON.stringify(a) === JSON.stringify(b);
-const owners = (sets, key) => {
-  if (!sets.has(key)) sets.set(key, new Set());
-  return sets.get(key);
-};
-
-export function overlaps(groups, part, replace) {
-  const ids = new Set(part.bulbs);
-  return groups.flatMap((group,index) => group.targets.flatMap(target => {
-    if (target === replace || target.controller !== part.controller) return [];
-    const taken = target.bulbs.filter(n => ids.has(n));
-    return taken.length ? [{group, index, target, taken}] : [];
-  }));
-}
-
 function trimmed(target, bulbs) {
   const result = {...target, bulbs};
   if (result.bulb_levels) {
@@ -87,116 +73,211 @@ function trimmed(target, bulbs) {
   return result;
 }
 
-// Cover exactly the remaining addresses with the fewest native zones. The
-// first uncovered lamp constrains each step. Never invent a firmware zone.
-function cover(device, target, remaining) {
-  const allowed = new Set(remaining);
-  const choices = Object.entries(device.native ?? {}).filter(([, zone]) =>
-    zone.bulbs.length && zone.bulbs.every(n => allowed.has(n))).sort((a,b) => b[1].bulbs.length - a[1].bulbs.length);
-  let attempts = 0;
-  function search(left, slots) {
-    if (!left.size) return [];
-    if (!slots || ++attempts > 5000) return null;
-    const first = left.values().next().value;
-    for (const [key, {bulbs}] of choices) {
-      if (!bulbs.includes(first) || !bulbs.every(n => left.has(n))) continue;
-      const rest = new Set(left);
-      for (const n of bulbs) rest.delete(n);
-      const result = search(rest, slots - 1);
-      if (result) return [{controller:target.controller, counts:target.counts, zone:key, bulbs:[...bulbs]}, ...result];
-    }
-    return null;
-  }
-  for (let slots=1; slots<=4; slots++) {
-    const match = search(allowed, slots);
-    if (match) return match;
-  }
-  return null;
+export function effectIssue(device) {
+  if (!device || (!device.firmware && (device.available === false || device.lan === false)))
+    return "Controller unavailable locally. Check Wi-Fi and Allow Local Commands.";
+  if (!device.firmware) return "Could not read firmware locally. Check the LAN connection and refresh.";
+  return device.firmware === "1.1.5" ? "" :
+    `Hub2 firmware ${device.firmware} is unsupported for LAN effects. Use Static or firmware 1.1.5.`;
 }
 
-function validate(groups, data) {
-  const seen = new Map(), effects = new Map();
-  if (groups.flatMap(g => g.targets).length > 128) throw Error("Selection limit reached.");
-  for (const group of groups) for (const part of group.targets) {
-    const key = part.controller, device = data.controllers[key];
-    if (!device || !countsMatch(device.counts,part.counts)) throw Error("Refresh the controller layout first.");
-    const map = data.maps[key];
-    const hidden = hiddenBulbs(countsMatch(map?.counts, part.counts) ? map.runs : []);
-    const used = owners(seen, key);
-    const count = part.counts.reduce((a,b) => a+b,0);
-    for (const n of part.bulbs) {
-      if (!Number.isInteger(n) || n < 1 || n > count || hidden.has(n)) throw Error(`Bulb ${n} is unavailable.`);
-      if (used.has(n)) throw Error(`Bulb ${n} appears twice. Choose non-overlapping zones.`);
-      used.add(n);
-    }
-    if (!group.animation || !part.bulbs.length) continue;
-    if (!countsMatch(device.native?.[part.zone]?.bulbs, part.bulbs))
-      throw Error(`Check the native zone on ${device.name}.`);
-    const countEffects = (effects.get(key) ?? 0) + 1;
-    if (countEffects > 4) throw Error(`${device.name} needs ${countEffects} animated zones. Combine zones or use Static to stay within four.`);
-    effects.set(key, countEffects);
+const sameMembers = (a,b) => {
+  const ids = new Set(a);
+  return a.length === b.length && b.every(n => ids.has(n));
+};
+const on = (group, key) => group.targets.filter(t => t.controller === key && t.bulbs.length);
+const controllerKeys = group => [...new Set(group.targets.filter(t => t.bulbs.length).map(t => t.controller))];
+
+export function choicesFor(data, key) {
+  const device = data.controllers[key], map = data.maps[key];
+  const runs = map && countsMatch(map.counts,device?.counts) ? map.runs : [];
+  const hidden = hiddenBulbs(runs);
+  const native = Object.fromEntries(Object.entries(device?.native ?? {}).filter(([,z]) => !z.bulbs.some(n => hidden.has(n))));
+  const zones = (runs === map?.runs ? map.show_zones ?? [] : [])
+    .filter(z => z.bulbs.length && !z.bulbs.some(n => hidden.has(n)))
+    .map(z => ({...z,kind:"zone",link:zoneLink(z,native)}))
+    .sort((a,b) => Number(!!b.favourite)-Number(!!a.favourite) || a.name.localeCompare(b.name,undefined,{numeric:true}));
+  // Keep native-only installations editable, even without a map.
+  for (const [id,zone] of Object.entries(native)) {
+    if (zone.bulbs.length && !zones.some(z => !z.app && sameMembers(z.bulbs,zone.bulbs)))
+      zones.push({...zone,kind:"zone",app:true,link:{key:id,native:zone,status:"Linked"}});
   }
+  const sections = runs.flatMap((run,index) => run.hidden ? [] : [{
+    kind:"section", name:run.name || "Section " + (index+1), index, bulbs:bulbs(run),
+  }]);
+  return {device, runs, hidden, native, zones, sections};
 }
 
-// Plan on copies. Nothing in the editor changes until the user accepts the
-// complete impact, including splits, emptied groups and palette restarts.
-export function planSelection(groups, destination, additions, replace, data) {
-  const requested = new Map(), changes = [], empty = [];
-  const incoming = additions.map(t => ({...t, bulbs:[...t.bulbs], ...(t.bulb_levels && {bulb_levels:{...t.bulb_levels}})}));
-  for (const part of incoming) {
-    const ids = owners(requested, part.controller);
-    for (const n of part.bulbs) ids.add(n);
+// Origins describe how to edit the selection. Never use a changed map to
+// expand, contract or reorder the actual addresses in a saved show.
+export function members(group,key,choices) {
+  const ids = on(group,key).flatMap(t => t.bulbs);
+  const free = new Set(ids), selected = [];
+  for (const source of group.sources ?? []) {
+    if (source.controller !== key || !source.bulbs.every(n => free.has(n))) continue;
+    const list = source.kind === "zone" ? choices.zones : choices.sections;
+    const matches = list.filter(c => sameMembers(c.bulbs,source.bulbs));
+    const match = matches.find(c => c.name === source.name) ?? (matches.length === 1 && matches[0]);
+    if (!match) continue;
+    selected.push(match);
+    for (const n of match.bulbs) free.delete(n);
   }
-  const next = [];
-  let selected, index;
-  for (const [i, group] of groups.entries()) {
-    const targets = [];
-    let insert;
-    for (const source of group.targets) {
-      if (source === replace) { insert = targets.length; continue; }
-      const ids = requested.get(source.controller);
-      if (!ids || !source.bulbs.some(n => ids.has(n))) { targets.push(source); continue; }
-      const left = source.bulbs.filter(n => !ids.has(n));
-      const taken = source.bulbs.filter(n => ids.has(n));
-      const device = data.controllers[source.controller];
-      const retained = !left.length ? [] : group.animation ? cover(device,source,left) : [trimmed(source,left)];
-      if (!retained) throw Error(`${groupTitle(group,i)} · ${device.name} · ${device.native?.[source.zone]?.name ?? "Missing zone"} needs a matching native zone for bulbs ${bulbRanges(left)}. Move the whole zone, create the remainder in Gemstone or switch that group to Static.`);
-      if (group === destination && !group.animation && source.bulb_levels) {
-        for (const part of incoming.filter(p => p.controller === source.controller)) {
-          for (const n of part.bulbs) if (source.bulb_levels[n] !== undefined)
-            (part.bulb_levels ??= {})[n] = source.bulb_levels[n];
-        }
+  // Older shows may have only a native ID, without a private map.
+  if (group.animation && !group.sources) for (const part of on(group,key)) {
+    const matches = choices.zones.filter(z=>z.link.key===part.zone && sameMembers(z.bulbs,part.bulbs));
+    if (matches.length!==1 || !part.bulbs.every(n=>free.has(n))) continue;
+    selected.push(matches[0]);
+    for (const n of part.bulbs) free.delete(n);
+  }
+  if (free.size) selected.push({kind:"bulbs",name:"Individual bulbs",bulbs:[...free]});
+  return selected;
+}
+
+function resolve(group,key,choices,keep) {
+  const targets = on(group,key), ids = targets.flatMap(t=>t.bulbs);
+  const {device,native,hidden} = choices;
+  if (!device || targets.some(t=>!countsMatch(t.counts,device.counts))) return {issue:"Controller or output layout changed."};
+  if (ids.some(n=>hidden.has(n))) return {issue:"Remove hidden bulbs first."};
+  const problem = effectIssue(device);
+  if (problem) return {issue:problem};
+  if (keep && group.animation && targets.every(t=>t.zone)) {
+    if (targets.some(t=>!t.zone || !countsMatch(native[t.zone]?.bulbs,t.bulbs)))
+      return {issue:"Native zone changed. Review its bulbs in Setup → Show Zones."};
+    return {targets};
+  }
+  // One sequence across every selected bulb on this controller. Using two
+  // smaller native zones would restart the animation at their boundary.
+  const exact = choices.zones.filter(z=>sameMembers(z.bulbs,ids));
+  const explicit = members(group,key,choices).find(s=>exact.includes(s));
+  const zone = explicit ?? (exact.length===1 ? exact[0] : null);
+  if (zone?.link.status==="Needs attention")
+    return {issue:`Review ${zone.name} in Setup → Show Zones before using effects.`};
+  const matches = Object.entries(native).filter(([,z])=>sameMembers(z.bulbs,ids));
+  const id = zone?.link.key ?? (matches.length===1 ? matches[0][0] : null);
+  if (!id) {
+    if (matches.length) return {issue:"Several native zones match. Choose a linked Show Zone for the intended order."};
+    return {issue:`No single native zone covers ${bulbRanges([...ids].sort((a,b)=>a-b))}. ${zone ?
+      "Link "+zone.name+" to a matching zone in Gemstone." :
+      "Create a matching zone in Setup → Show Zones and Gemstone, or use separate groups."}`};
+  }
+  return {targets:[{controller:key,counts:targets[0].counts,zone:id,bulbs:[...native[id].bulbs]}]};
+}
+
+// Collapse complete sections only at a commit boundary. This keeps all the
+// checkboxes independently editable until Done, including a two-slope gable.
+export function combineSections(group,data) {
+  let sources=group.sources ?? [];
+  for (const key of controllerKeys(group)) {
+    const options=choicesFor(data,key);
+    const items=members({...group,sources},key,options);
+    if (items.length<2 || items.some(s=>s.kind!=="section")) continue;
+    const ids=items.flatMap(s=>s.bulbs);
+    const exact=options.zones.filter(z=>!z.app && sameMembers(z.bulbs,ids));
+    if (exact.length!==1) continue;
+    sources=sources.filter(s=>s.controller!==key);
+    sources.push({controller:key,kind:"zone",name:exact[0].name,bulbs:ids});
+  }
+  return {...group,sources};
+}
+
+export function assessment(groups, index, data) {
+  const group = groups[index];
+  const rows = controllerKeys(group).map(key=>{
+    const choices = choicesFor(data,key);
+    const other = groups.reduce((n,g,i)=>n+(index!==i && g.animation ? on(g,key).length : 0),0);
+    const {targets,issue} = resolve(group,key,choices,true);
+    const total = other + (targets?.length ?? 0);
+    return {key, choices, other, targets, total, members:members(group,key,choices),
+      issue:issue || (total>4 ? `Needs ${total} animation slots. Only four are available.` : "")};
+  });
+  const issue = rows.find(r=>r.issue);
+  return {rows, problem: !rows.length ? "Select bulbs under Zones & bulbs first." :
+    issue ? `${issue.choices.device?.name ?? "Controller"} · ${issue.issue}` : ""};
+}
+
+function rezone(group,key,choices) {
+  const {targets,issue} = resolve(group,key,choices,false);
+  if (issue) throw Error(issue);
+  return {...group,targets:group.targets.filter(t=>t.controller!==key).concat(targets)};
+}
+
+export function editMembers(groups,index,key,choice,data,remove=false,staging=false) {
+  const {kind,name,bulbs:ids} = choice;
+  const choices = choicesFor(data,key);
+  const device = choices.device;
+  if (!device?.counts?.length) throw Error("Refresh the controller layout first.");
+  const requested = new Set(ids);
+  const count = device.counts.reduce((a,b)=>a+b,0);
+  if (requested.size !== ids.length) throw Error("Choose each bulb once.");
+  for (const n of ids) {
+    if (choices.hidden.has(n)) throw Error(`Bulb ${n} is hidden.`);
+    if (!Number.isInteger(n) || n<1 || n>count) throw Error(`Bulb ${n} is unavailable.`);
+  }
+  const destination = groups[index];
+  const current = members(destination,key,choices);
+  const loose = new Set(current.find(s=>s.kind==="bulbs")?.bulbs);
+  const locked = current.find(s=>s.kind!=="bulbs" && s.bulbs.some(n=>requested.has(n)));
+  if (kind==="bulbs" && locked)
+    throw Error(`Bulb ${locked.bulbs.find(n=>requested.has(n))} belongs to ${locked.kind==="zone"?"Show Zone":"Track Section"} “${locked.name}”.`);
+  if (remove && !current.some(s=>s.kind===kind && sameMembers(s.bulbs,ids)))
+    throw Error("Only the original selection can be cleared here.");
+
+  const result=[], changes=[], empty=[], levels={};
+  let selected;
+  for (const [i,group] of groups.entries()) {
+    const here = index===i;
+    const local = on(group,key);
+    if (!here && (remove || !local.some(t=>t.bulbs.some(n=>requested.has(n))))) {
+      result.push(group);
+      continue;
+    }
+    const sources = (group.sources ?? []).filter(s=>s.controller!==key);
+    for (const source of members(group,key,choices)) {
+      if (here && kind==="bulbs" && source.kind==="bulbs") continue;
+      const taken = source.bulbs.filter(n=>requested.has(n));
+      if (!taken.length) {
+        if (source.kind!=="bulbs") sources.push({controller:key,kind:source.kind,name:source.name,bulbs:source.bulbs});
+      } else if (!remove) {
+        changes.push({index:i,source,taken,left:source.bulbs.filter(n=>!requested.has(n))});
       }
-      changes.push({group,index:i,source,taken,retained});
-      targets.push(...retained);
     }
-    if (group === destination) {
-      selected = next.length;
-      index = insert ?? targets.length;
-      targets.splice(index,0,...incoming);
+    const targets=[];
+    for (const part of group.targets) {
+      if (!part.bulbs.length) continue;
+      if (part.controller!==key) { targets.push(part); continue; }
+      for (const [n,value] of Object.entries(part.bulb_levels ?? {}))
+        if (requested.has(+n)) levels[n]=value;
+      const left = part.bulbs.filter(n=>!requested.has(n) && !(here && kind==="bulbs" && loose.has(n)));
+      if (left.length) targets.push(left.length===part.bulbs.length ? part : trimmed(part,left));
     }
-    if (!targets.length) empty.push(groupTitle(group,i));
-    else next.push({...group, targets});
+    if (here) {
+      selected=result.length;
+      if (!remove && ids.length) {
+        if (kind!=="bulbs") sources.push({controller:key,kind,name,bulbs:[...ids]});
+        targets.push({controller:key,counts:device.counts,bulbs:[...ids]});
+      }
+      if (!targets.length) targets.push({controller:key,counts:device.counts,bulbs:[]});
+    } else if (!targets.length) {
+      empty.push(groupTitle(group,i));
+      continue;
+    }
+    let next={...group,targets,sources};
+    if (group.animation && on(next,key).length) {
+      try { next=rezone(next,key,choices); }
+      catch (err) {
+        if (!here) throw Error(`${groupTitle(group,i)} · ${device.name} needs a matching native zone for bulbs ${bulbRanges(on(next,key).flatMap(t=>t.bulbs))}. Move the whole zone or switch that group to Static.`);
+        if (!staging) throw Error(`${err.message} Switch to Static to edit individual bulbs.`);
+        next.targets=next.targets.map(t=>t.controller===key ? {controller:key,counts:t.counts,bulbs:t.bulbs} : t);
+      }
+    }
+    result.push(next);
   }
-  validate(next, data);
-  return {groups:next, selected, index, changes, empty};
-}
-
-export function combinations(group, data) {
-  const choices = [];
-  for (const key of new Set(group.targets.map(p => p.controller))) {
-    const targets = group.targets.filter(p => p.controller === key && p.bulbs.length);
-    if (targets.length < 2) continue;
-    for (const zone of data.maps[key]?.show_zones ?? []) {
-      const ids = new Set(zone.bulbs);
-      const parts = targets.filter(t => t.bulbs.every(n => ids.has(n)));
-      if (parts.length < 2 || parts.reduce((n,t) => n+t.bulbs.length,0) !== ids.size) continue;
-      const link = zoneLink(zone, data.controllers[key]?.native ?? {});
-      if (group.animation && !link.key) continue;
-      const target = {controller:key, counts:targets[0].counts, bulbs:[...zone.bulbs]};
-      if (group.animation) Object.assign(target, {zone:link.key,bulbs:[...link.native.bulbs]});
-      choices.push({zone, count:parts.length, target});
-    }
-  }
-  return choices;
+  if (destination.animation && !remove && Object.keys(levels).length)
+    throw Error("These bulbs have individual brightness levels. Switch the destination to Static before moving them.");
+  if (!destination.animation && !remove && ids.length && Object.keys(levels).length)
+    result[selected].targets.at(-1).bulb_levels=levels;
+  if (result.flatMap(g=>g.targets).length>128) throw Error("Selection limit reached.");
+  const used = result.reduce((n,g)=>n+(g.animation ? on(g,key).length : 0),0);
+  if (used>4 && !staging) throw Error(`${device.name} needs ${used} animated zones. Combine zones or use Static to stay within four.`);
+  return {groups:result,selected,changes,empty};
 }
