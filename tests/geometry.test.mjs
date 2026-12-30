@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  changePalette, colourWord, compass, facing, fingerprint, planSelection, turn,
+  changePalette, colourWord, compass, facing, fingerprint, editMembers, combineSections, choicesFor, members, assessment, turn,
 } from "../custom_components/gemstone_lights/designer.js";
 import { hasMotion, installation, lamp, sample } from "../custom_components/gemstone_lights/scene.js";
 import { draw, pack, reflectedRun, rgb, track } from "../custom_components/gemstone_lights/geometry.js";
@@ -365,8 +365,8 @@ test("an animated transfer preserves native order and rejects unmatched remainde
   const groups = [outline, next];
   const before = structuredClone(groups);
   const native = {all:{name:"All",bulbs:part.bulbs}};
-  const data = {controllers:{a:{counts:[10],name:"First",native}}, maps:{}};
-  const move = bulbs => planSelection(groups,next,[{controller:"a", counts:[10], bulbs}],next.targets[0],data);
+  const data = {controllers:{a:{counts:[10],name:"First",firmware:"1.1.5",native}}, maps:{}};
+  const move = bulbs => editMembers(groups,1,"a",{kind:"bulbs",name:"Individual bulbs",bulbs},data);
   // When a partial move lacks an exact native remainder, it is blocked.
   assert.throws(()=>move([1,2]),/Outline .*matching native zone.*3–4/);
   native.end = {name:"End",bulbs:[4,3]};
@@ -392,4 +392,75 @@ test("RGBW levels survive palette reordering and preview without changing origin
   assert.equal(sample(group,1,0),0x80004080);
   assert.equal(group.colors[1],0xff0080ff);
   assert.notEqual(fingerprint({properties:{favourite:false}}),fingerprint({properties:{}}));
+});
+
+function gable() {
+  const runs = [
+    {name:"Up", start:1,end:3,skip:[]},
+    {name:"Down", start:4,end:6,skip:[]},
+    {name:"Gap", start:7,end:7,hidden:true},
+  ];
+  const native = {left:{name:"High",bulbs:[1,2,3]},right:{name:"Low",bulbs:[4,5,6]}};
+  return {
+    maps:{a:{counts:[12],runs,show_zones:[
+      {name:"Both",bulbs:[1,2,3,4,5,6]}, {name:"Middle",bulbs:[2,3,4,5]}
+    ]}},
+    controllers:{a:{name:"First",counts:[12],firmware:"1.1.5",native}},
+  };
+}
+
+test("Replace retains both partial sections, levels and the original document", () => {
+  // Given two track sections and a new zone across their join.
+  const data=gable(), options=choicesFor(data,"a");
+  const original={name:"Sample",sources:options.sections.map(({name,kind,bulbs})=>({controller:"a",kind,name,bulbs})),
+    targets:[{controller:"a",counts:[12],bulbs:[1,2,3,4,5,6],bulb_levels:{1:0,2:90,5:85,6:45}}]};
+  const before=structuredClone(original);
+  const middle=options.zones.find(z=>z.name==="Middle");
+  // When the zone replaces two partial selections.
+  const plan=editMembers([original],0,"a",middle,data);
+  const [next]=plan.groups;
+  // Then every bulb keeps its level. Only the remainders are individually editable.
+  assert.deepEqual(plan.changes.map(c=>c.left),[[1],[6]]);
+  assert.deepEqual(members(next,"a",options).map(s=>[s.kind,s.bulbs]),[["zone",[2,3,4,5]],["bulbs",[1,6]]]);
+  assert.deepEqual(next.targets.map(t=>t.bulb_levels),[{1:0,6:45},{2:90,5:85}]);
+  assert.throws(()=>editMembers(plan.groups,0,"a",{kind:"bulbs",bulbs:[1,3]},data),/Show Zone.*Middle/);
+  assert.throws(()=>editMembers(plan.groups,0,"a",{kind:"bulbs",bulbs:[7]},data),/hidden/);
+  assert.deepEqual(original,before);
+});
+
+test("two slopes use a single native sequence or explain why the effect is unavailable", () => {
+  // Given adjacent slopes, each with a separate native zone.
+  const data=gable(), options=choicesFor(data,"a");
+  let groups=[{name:"Roof",targets:[]}];
+  for (const section of options.sections) groups=editMembers(groups,0,"a",section,data).groups;
+  // When Done recognises their combined Show Zone.
+  const group=combineSections(groups[0],data);
+  assert.deepEqual(group.sources.map(s=>s.name),["Both"]);
+  assert.equal(group.targets.length,2);
+  assert.match(assessment([group],0,data).problem,/No single native zone/);
+  // Then the two smaller zones never stand in for one sequence, even with spare slots.
+  const native=data.controllers.a.native;
+  native.combined={name:"Whole",bulbs:[6,5,4,3,2,1]};
+  const others=Array.from({length:4},(_,i)=>({animation:"wave",targets:[{controller:"a",bulbs:[8+i]}]}));
+  const report=assessment([group,...others.slice(1)],0,data);
+  assert.equal(report.problem,"");
+  assert.equal(report.rows[0].total,4);
+  assert.deepEqual(report.rows[0].targets,[{controller:"a",counts:[12],zone:"combined",bulbs:[6,5,4,3,2,1]}]);
+  assert.match(assessment([group,...others],0,data).problem,/Needs 5/);
+  native.alias={name:"Other order",bulbs:[1,2,3,4,5,6]};
+  assert.match(assessment([group],0,data).problem,/Review Both/);
+  data.maps.a.show_zones[0].zone="combined";
+  assert.equal(assessment([group],0,data).rows[0].targets[0].zone,"combined");
+});
+
+test("map changes never retarget saved addresses or guess between duplicate zones", () => {
+  // Given a named selection referencing an older map.
+  const data=gable(), group={name:"Static",targets:[{controller:"a",counts:[12],bulbs:[4,3,2,1]}],
+    sources:[{kind:"zone",controller:"a",name:"Middle",bulbs:[4,3,2,1]}]};
+  // When the same name refers to different addresses.
+  const items=members(group,"a",choicesFor(data,"a"));
+  // Then the old order remains available as individual bulbs, even after a partial match.
+  assert.deepEqual(items.map(s=>[s.kind,s.bulbs]),[["bulbs",[4,3,2,1]]]);
+  data.maps.a.show_zones.push({name:"One",bulbs:[1,2,3,4]},{name:"Two",bulbs:[1,2,3,4]});
+  assert.deepEqual(members(group,"a",choicesFor(data,"a")),items);
 });

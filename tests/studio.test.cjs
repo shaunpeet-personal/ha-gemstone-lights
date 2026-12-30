@@ -114,7 +114,7 @@ async function installPanel(page) {
     if (url.origin !== "https://studio.invalid") return route.abort();
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
-    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/scene.js", "/designer.js", "/show_zones.js"].includes(url.pathname))
+    if (!["/studio.js", "/setup.js", "/editor.js", "/geometry.js", "/preview.js", "/scene.js", "/designer.js", "/selection.js", "/show_zones.js"].includes(url.pathname))
       return route.abort();
     return route.fulfill({
       path: path.join(__dirname, "../custom_components/gemstone_lights", url.pathname),
@@ -123,6 +123,23 @@ async function installPanel(page) {
   });
   await page.goto("https://studio.invalid/");
   await page.addScriptTag({ url: "/studio.js", type: "module" });
+}
+
+// Helpers drive the staged dialog through the same controls used on a phone.
+async function editMembers(page, method="zone", controller) {
+  const fold = page.locator('[data-fold="bulbs"]');
+  if (!await fold.evaluate(el=>el.open)) await fold.locator("summary").click();
+  await fold.getByRole("button",{name:"Edit",exact:true}).click();
+  const dialog = page.locator(".selection-editor");
+  if (controller) await dialog.getByLabel("Controller").selectOption({label:controller});
+  await dialog.locator('[data-method="'+method+'"]').click();
+  return dialog;
+}
+
+async function setRanges(page, value, controller) {
+  const dialog = await editMembers(page,"bulbs",controller);
+  await dialog.getByLabel("Bulb ranges").fill(value);
+  await dialog.getByText("Done",{exact:true}).click();
 }
 
 test("map from zero zones, preview, draft, share and build a rotation", async (t) => {
@@ -234,10 +251,14 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("New show");
   await fill("Show name", "Sample");
   await click("+ Group");
-  await page.getByRole("combobox", { name: "Track section", exact: true }).selectOption({ label: "Gable" });
+  const dialog = await editMembers(page,"section");
+  await dialog.getByLabel(/Gable/).check();
+  await click("Done");
   await click("Next group");
   await click("+ Group");
-  await page.getByRole("combobox", { name: "Controller" }).selectOption({ label: "Secondary" });
+  await editMembers(page,"zone","Secondary");
+  await dialog.getByLabel(/Edge/).check();
+  await click("Done");
   await page.locator('[data-fold="animation"] > summary').click();
   await click("Moving");
   await click("Save draft");
@@ -366,24 +387,31 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   await click("New show");
   await page.getByLabel("Show name").fill("Example");
   await click("+ Group");
-  await page.getByRole("combobox", { name: "Track section", exact: true }).selectOption({ label: "Second" });
+  const dialog = await editMembers(page,"bulbs");
   const guide = page.getByText("Spacing and symmetry", { exact: true });
-  const selection = page.getByLabel(/Bulbs, for example/);
+  const selection = dialog.getByLabel("Bulb ranges");
+  const area = dialog.getByLabel("Pattern area");
+  const second = async () => area.selectOption({label:"Track Section Second"});
   await guide.click();
+  await second();
   await page.getByLabel("Spacing", { exact: true }).fill("3");
   await page.getByLabel("Group size").fill("2");
   await click("Use pattern");
-  assert.equal(await selection.inputValue(), "13, 12, 8, 7");
+  assert.equal(await selection.inputValue(), "13–12, 8–7");
   await guide.click();
+  await second();
   await page.getByLabel("Pattern origin").selectOption("centre");
   await page.getByLabel("Group size").fill("1");
   await click("Use pattern");
-  assert.equal(await selection.inputValue(), "10, 9");
+  assert.equal(await selection.inputValue(), "10–9");
   await selection.fill("12");
+  await click("Apply");
   await guide.click();
+  await second();
   await page.getByLabel("Pattern origin").selectOption("reflect");
   assert.equal(await page.evaluate(() => document.querySelector("gemstone-roofline-studio").scrollWidth <= 320), true);
   await click("Use pattern");
+  await click("Done");
   await page.locator('[data-fold="colours"] > summary').click();
   await page.getByLabel("Mirror colours from both ends").check();
   await click("Share show");
@@ -1357,17 +1385,18 @@ test("Show Zones guide setup, match a different name and preserve native order i
   await click("New show");
   await field("Show name").fill("Summer");
   await click("+ Group");
-  await page.getByText("Edit selection", { exact: true }).click();
-  await picker.selectOption("0");
-  const members = page.getByLabel(/Bulbs, for example/);
-  assert.equal(await members.inputValue(), "1, 2, 4, 5, 10, 9, 8");
+  const dialog = await editMembers(page);
+  await dialog.getByRole("checkbox",{name:/^Entrance 7 bulbs/}).check();
+  await click("Individual Bulbs");
   await page.getByText("Spacing and symmetry", { exact: true }).click();
-  assert.equal(await page.getByRole("combobox", { name: "Pattern area" }).inputValue(), "zone/0");
+  assert.match(await dialog.getByLabel("Pattern area").innerText(), /Entrance/);
+  await click("Done");
+  assert.match(await page.locator(".members").innerText(), /Entrance.*Would use Vendor label/s);
   await fold("animation").click();
   await click("Moving");
-  assert.equal(await page.getByRole("combobox", { name: "Native zone" }).inputValue(), "match");
+  assert.match(await page.locator(".members").innerText(), /Using Vendor label/);
   await click("Static");
-  assert.equal(await members.inputValue(), "1, 2, 4, 5, 10, 9, 8");
+  assert.match(await page.locator(".members").innerText(), /Entrance/);
   await click("Stationary");
   await click("Share show");
   // Then the group has the native ID, native ordering and no private map dependencies.
@@ -1378,7 +1407,9 @@ test("Show Zones guide setup, match a different name and preserve native order i
   const group = commands.at(-1).value.groups[0];
   assert.equal(group.zone, "match");
   assert.deepEqual(group.bulbs, [8, 9, 10, 1, 2, 4, 5]);
-  assert.ok(!JSON.stringify(group).includes("Entrance"));
+  const {sources,...playback}=group;
+  assert.equal(sources[0].name,"Entrance");
+  assert.ok(!JSON.stringify(playback).includes("Entrance"));
 });
 
 test("Show Zones flag drift, preserve edits on failure and require an explicit replacement", async (t) => {
@@ -1439,23 +1470,26 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   await click("New show");
   await field("Show name").fill("Evening");
   await click("+ Group");
-  await page.getByText("Edit selection", { exact: true }).click();
-  await picker.selectOption("1");
+  const dialog=await editMembers(page);
+  await dialog.getByRole("checkbox",{name:/^Steps/}).check();
+  await click("Done");
   // When switching to an effect or assigning a second group would change the selection.
   await fold("animation").click();
-  await click("Moving");
-  await page.getByText(/This Show Zone needs a matching/).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Moving"}).isDisabled(),true);
+  assert.match(await page.locator(".members").innerText(),/No single native zone/);
   assert.match(await fold("animation").innerText(), /Static/);
   assert.match(await fold("bulbs").innerText(), /Steps/);
   await click("Previous group");
   await click("+ Group");
-  await page.getByText("Edit selection", { exact: true }).click();
-  await picker.selectOption("0");
+  await editMembers(page);
+  await dialog.getByRole("button",{name:"Review Show Zone",exact:true}).click();
   const review = page.getByRole("dialog", { name: "Review selections" });
   assert.match(await review.innerText(), /Group 1/);
   await review.getByText("Cancel").click();
-  assert.equal(await picker.inputValue(), "");
-  await page.getByLabel(/Bulbs, for example/).fill("8");
+  assert.equal(await dialog.locator("input:checked").count(),0);
+  await click("Individual Bulbs");
+  await dialog.getByLabel("Bulb ranges").fill("8");
+  await click("Done");
   await click("Share show");
   // Then only the original static membership and the corrected group are shared.
   const commands = await page.evaluate(() => window.commands);
@@ -1567,7 +1601,7 @@ test("Full show separates master and HA settings from per-group controls", async
   assert.equal(await page.getByLabel("Show name").inputValue(), "Evening");
   await page.locator(".group-link").filter({ hasText: "Edge <west>" }).click();
   assert.equal(await page.getByLabel("Speed", { exact: true }).inputValue(), "90");
-  assert.equal(await page.getByRole("combobox", { name: "Native zone" }).inputValue(), "edge");
+  assert.match(await page.locator(".members").textContent(), /Using Edge/);
   await click("Next group");
   // Then switching scopes issued no writes and a preview still targets the complete show.
   assert.equal(await picker.inputValue(), "-1");
@@ -1599,20 +1633,23 @@ test("group creation opens membership, and blank names fall back to numbered lab
   // When the user adds a group, assigns bulbs and fixes a bad address before navigating.
   await page.getByLabel("Show name").fill("New");
   await click("+ Group");
-  const bulbs = page.getByLabel(/Bulbs, for example/);
+  const dialog=await editMembers(page,"bulbs");
+  const bulbs=dialog.getByLabel("Bulb ranges");
   assert.equal(await bulbs.isVisible(), true);
   await bulbs.fill("13");
-  await picker.selectOption({ label: "Full show" });
+  await click("Done");
+  assert.match(await dialog.getByRole("alert").innerText(),/1 to 12/);
   assert.equal(await picker.inputValue(), "0");
   assert.equal(await bulbs.inputValue(), "13");
   await bulbs.fill("2, 4");
+  await click("Done");
   const name = page.getByRole("textbox", { name: "Group name" });
   await name.fill("A very long group name ".repeat(3));
   assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
   await name.fill("");
   await click("Previous group");
   await click("+ Group");
-  await bulbs.fill("5");
+  await setRanges(page,"5");
   assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Group 1 · Static", "Group 2 · Static"]);
   await click("Remove group");
   assert.equal(await picker.inputValue(), "-1");
@@ -1632,12 +1669,16 @@ test("a static group can copy a zone and return to Full show for a missing name"
   await click("Shows");
   await click("New show");
   await click("+ Group");
-  await page.getByRole("combobox", { name: "Controller", exact: true }).selectOption({ label: "Second" });
-  // When the user copies a zone, adjusts the selection and tries to preview before naming the show.
-  await page.getByRole("combobox", { name: "Copy bulbs from zone" }).selectOption("end");
-  const bulbs = page.getByLabel(/Bulbs, for example/);
-  assert.equal(await bulbs.inputValue(), "6, 7, 8");
-  await bulbs.fill("6, 8");
+  const editor=await editMembers(page,"zone","Second");
+  // When the user copies a native range using the individual pattern tool.
+  await click("Individual Bulbs");
+  await editor.locator("summary").click();
+  await editor.getByLabel("Pattern area").selectOption({label:"Show Zone End"});
+  await editor.getByLabel("Spacing",{exact:true}).fill("1");
+  await click("Use pattern");
+  assert.equal(await editor.getByLabel("Bulb ranges").inputValue(),"6–8");
+  await editor.getByLabel("Bulb ranges").fill("6, 8");
+  await click("Done");
   await click("Preview live");
   // Then the designer requests the show name before sending only the edited static bulbs.
   assert.equal(await page.locator("#show-scope").inputValue(), "-1");
@@ -1721,8 +1762,10 @@ test("one Animation section filters effects and keeps the active native zone", a
   await click("Next group");
   await fold("animation").click();
   await fold("bulbs").click();
-  const zone = page.getByRole("combobox", { name: "Native zone", exact: true });
-  await zone.selectOption("end");
+  const dialog=await editMembers(page);
+  await dialog.getByLabel(/Edge/).uncheck();
+  await dialog.getByLabel(/End/).check();
+  await click("Done");
   await click("Stationary");
   assert.deepEqual(await effect.locator("option").allTextContents(), ["Pulse", "Fade", "Multi Pulse", "Accent"]);
   await effect.selectOption("multipulse");
@@ -1733,7 +1776,7 @@ test("one Animation section filters effects and keeps the active native zone", a
   await click("Stationary");
   await capture("stationary");
   // Then the category remembers its effect and the actual native zone remains selected.
-  assert.equal(await zone.inputValue(), "end");
+  assert.match(await page.locator(".members").innerText(),/Using End/);
   assert.match(await fold("animation").innerText(), /Animation · Multi Pulse/);
   assert.match(await fold("animation").innerText(), /Stationary · Speed 80/);
   assert.equal(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth), true);
@@ -1819,9 +1862,11 @@ test("individual static levels update both previews and survive selection edits"
   await fold("colours").click();
   assert.match(await fold("colours").innerText(), /2 bulb overrides/);
   await fold("bulbs").click();
-  const selection = page.getByLabel(/Bulbs, for example/);
+  const dialog=await editMembers(page,"bulbs");
+  const selection=dialog.getByLabel("Bulb ranges");
   await selection.fill("");
   await selection.pressSequentially("5-3, 1");
+  await click("Done");
   await fold("bulbs").click();
   await fold("colours").click();
   await bulb.selectOption("4");
@@ -1834,7 +1879,7 @@ test("individual static levels update both previews and survive selection edits"
   await bulb.selectOption("5");
   await level.fill("90");
   await fold("bulbs").click();
-  await selection.fill("5, 1");
+  await setRanges(page,"5, 1");
   await click("Preview live");
   // Then levels follow the retained physical labels and a removed bulb cannot leak into playback.
   const writes = await page.evaluate(() => window.commands.filter((m) => m.op !== "load"));
@@ -1852,8 +1897,7 @@ test("static levels stay local when trying native effects or changing controller
   await fold("animation").click();
   await click("Static");
   await fold("bulbs").click();
-  const selection = page.getByLabel(/Bulbs, for example/);
-  await selection.fill("5, 3");
+  await setRanges(page,"5-1");
   await fold("colours").click();
   await page.getByLabel("Mirror colours from both ends").check();
   const level = page.getByLabel("Bulb brightness", { exact: true });
@@ -1864,11 +1908,15 @@ test("static levels stay local when trying native effects or changing controller
   await click("Preview live");
   await click("Stop live preview");
   await click("Static");
-  assert.equal(await selection.inputValue(), "5, 3");
+  assert.match(await page.locator(".members").innerText(), /5–1/);
   assert.equal(await level.inputValue(), "45");
   assert.equal(await page.getByLabel("Mirror colours from both ends").isChecked(), true);
-  await page.getByRole("combobox", { name: "Controller", exact: true }).selectOption({ label: "First" });
-  await selection.fill("6");
+  const dialog=await editMembers(page,"bulbs");
+  await dialog.getByLabel("Bulb ranges").fill("");
+  await click("Apply");
+  await dialog.getByLabel("Controller").selectOption({label:"First"});
+  await dialog.getByLabel("Bulb ranges").fill("6");
+  await click("Done");
   assert.equal(await level.inputValue(), "100");
   await click("Preview live");
   // Then neither native playback nor the new controller receives the old bulb overrides.
@@ -2239,25 +2287,27 @@ test("Setup reserves hidden ranges across zones, static bulbs and output pattern
   await click("New show");
   await field("Show name").fill("Sample");
   await click("+ Group");
-  await page.getByText("Edit selection", { exact: true }).click();
-  assert.equal(await button("Behind trim").count(), 0);
-  const native = page.getByRole("combobox", { name: "Copy bulbs from zone" });
-  assert.deepEqual(await native.locator("option").allTextContents(), ["Select a zone…", "Visible"]);
-  const bulbs = page.getByLabel(/Bulbs, for example/);
+  await editMembers(page);
+  assert.doesNotMatch(await dialog.innerText(), /Behind trim|Excluded|Cable/);
+  await click("Individual Bulbs");
+  const bulbs = dialog.getByLabel("Bulb ranges");
   await bulbs.fill("1,3");
-  assert.match(await bulbs.evaluate((el) => el.validationMessage), /hidden/);
-  await bulbs.fill("1");
+  await click("Done");
+  assert.match(await dialog.getByRole("alert").innerText(), /hidden/);
+  await click("Undo");
   await page.getByText("Spacing and symmetry", { exact: true }).click();
   const area = page.getByRole("combobox", { name: "Pattern area" });
   assert.doesNotMatch(await area.innerText(), /Behind trim/);
-  await area.selectOption("1");
+  await area.selectOption({label:"Output 1"});
   await field("Spacing").fill("1");
   await click("Use pattern");
   // Then pattern picks and native effects also exclude hidden addresses.
-  assert.equal(await bulbs.inputValue(), "1, 2, 4, 5, 8, 9, 10, 11, 12");
+  assert.equal(await bulbs.inputValue(), "1–2, 4–5, 8–12");
+  await bulbs.fill("1,2");
+  await click("Done");
   await fold("animation").click();
   await click("Moving");
-  assert.deepEqual(await page.getByRole("combobox", { name: "Native zone" }).locator("option").allTextContents(), ["Visible"]);
+  assert.match(await page.locator(".members").innerText(), /Using Visible/);
   assert.deepEqual(await page.evaluate(() => window.commands.map((c) => c.op)), ["load", "load", "save"]);
 });
 
@@ -2368,17 +2418,16 @@ test("the Help tab preserves unsaved work and keeps Stop available", async (t) =
 test("one appearance spans controllers and round trips with legacy groups", async (t) => {
   // Given an existing two-group show and a second selection on another controller.
   const { page, click, fold } = await designer(t);
-  const choices = page.getByRole("combobox", { name: "Editing selection" });
-  const bulbs = page.getByLabel(/Bulbs, for example/);
-  await fold("bulbs").click();
-  await click("+ Selection");
+  const dialog=await editMembers(page,"bulbs","Second");
+  const bulbs=dialog.getByLabel("Bulb ranges");
   await bulbs.fill("1-5");
-  await choices.selectOption("0");
-  assert.equal(await choices.inputValue(), "1");
-  assert.match(await bulbs.evaluate((el) => el.validationMessage), /already in another group/);
+  await click("Apply");
+  const review=page.getByRole("dialog",{name:"Review selections"});
+  assert.match(await review.innerText(),/Motion.*will be empty/s);
+  await review.getByText("Cancel").click();
   await bulbs.fill("6-8");
-  await choices.selectOption("0");
-  assert.equal(await bulbs.inputValue(), "1, 2, 3, 4, 5");
+  await click("Done");
+  assert.match(await page.locator(".members").innerText(),/First.*1–5.*Second.*6–8/s);
   // When saved privately and reopened, the new group has a shared palette.
   await click("Save draft");
   const draft = await page.evaluate(() => Object.values(window.workspace.drafts)[0]);
@@ -2392,9 +2441,7 @@ test("one appearance spans controllers and round trips with legacy groups", asyn
   await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Demo" }).click();
   await click("Next group");
   // Then removing a selection restores the single-controller representation.
-  await fold("bulbs").click();
-  await choices.selectOption("1");
-  await click("Remove selection");
+  await setRanges(page,"","Second");
   await click("Save draft");
   const saved = await page.evaluate(() => window.commands.filter((m) => m.op === "save").at(-1).value);
   assert.equal(saved.groups[0].controller, "a".repeat(32));
@@ -2431,24 +2478,30 @@ test("pick Show Zones together, prevent overlap and use native order per selecti
   const { page, click, fold, capture } = await linkedDesigner(t);
   const dialog = page.getByRole("dialog");
   assert.equal(await page.getByLabel(/Bulbs, for example/).isVisible(), false);
-  await click("Choose Show Zones");
-  await dialog.getByLabel(/Trim/).check();
-  assert.equal(await dialog.getByLabel(/Corner/).isDisabled(), true);
+  await editMembers(page);
+  await dialog.getByRole("checkbox",{name:/^Trim/}).check();
+  assert.equal(await dialog.getByRole("checkbox",{name:/^Corner/}).isDisabled(), true);
+  await dialog.getByLabel("Controller").selectOption({label:"Second"});
   await dialog.getByLabel(/Edge/).check();
   await dialog.getByLabel(/End/).check();
   await capture("designer-zones");
-  await click("Add (3)");
+  await click("Done");
   // When the appearance changes to Moving, each selection uses its exact native zone.
   assert.match(await fold("bulbs").innerText(), /3 selections · 2 controllers · 10 bulbs/);
   await fold("animation").click();
+  assert.ok(await page.getByRole("button",{name:"Moving"}).isDisabled());
+  assert.match(await page.locator(".members").innerText(),/No single native zone.*separate groups/s);
+  await editMembers(page,"zone","Second");
+  await dialog.getByLabel(/End/).uncheck();
+  await click("Done");
   await click("Moving");
   await click("Share show");
-  // Then the group carries only hardware addresses, never the private map names.
+  // Then the editor records both origins and sends one ordered target per controller.
   const saved = await page.evaluate(() => window.commands.at(-1).value.groups[0]);
   assert.equal(saved.animation, "wave");
-  assert.deepEqual(saved.targets.map((t) => t.zone), ["strip", "edge", "end"]);
+  assert.deepEqual(saved.targets.map((t) => t.zone), ["strip", "edge"]);
   assert.deepEqual(saved.targets[0].bulbs, [2, 1]);
-  assert.equal(JSON.stringify(saved).includes("Trim"), false);
+  assert.deepEqual(saved.sources.map(t=>t.name),["Trim","Edge"]);
 });
 
 test("RGBW favourites persist separately and percentage displays preserve old raw levels", async (t) => {
@@ -2549,7 +2602,7 @@ test("the numbered picker pages through large controllers and guards reserved ad
   await click("Edit individual bulbs");
   assert.equal(await button("Bulb 6 · Hidden").isDisabled(), true);
   await click("Bulb 9 · In use");
-  assert.match(await page.getByRole("dialog").innerText(), /Move from/);
+  assert.match(await page.getByRole("dialog").innerText(), /In use/);
   // When a middle bulb is toggled back on and a distant bulb is added.
   const dialog = page.getByRole("dialog");
   const include = dialog.getByLabel("Include bulb");
@@ -2617,14 +2670,15 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   const { page, click, fold } = await designer(t, { overview: true });
   await click("Duplicate Motion");
   assert.equal(await page.getByLabel("Group name").inputValue(), "Motion (copy)");
-  const zone = page.getByRole("combobox", { name: "Native zone" });
-  assert.equal(await zone.inputValue(), "");
-  await zone.selectOption("edge");
+  const dialog = await editMembers(page);
+  assert.equal(await dialog.locator("input:checked").count(),0);
+  await click("Review Edge");
   const review = page.getByRole("dialog", { name: "Review selections" });
   assert.match(await review.innerText(), /Motion .*will be empty and removed/);
   await review.getByText("Cancel").click();
-  assert.equal(await zone.inputValue(), "");
-  await zone.selectOption("end");
+  assert.equal(await dialog.locator("input:checked").count(),0);
+  await dialog.getByLabel(/End/).check();
+  await click("Done");
   await fold("colours").click();
   await click("Edit colour 1");
   await page.getByRole("group", { name: "Colour 1 options" }).getByRole("button", { name: "Amber" }).click();
@@ -2633,11 +2687,15 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   await click("Next group");
   await fold("bulbs").click();
   await click("Duplicate group");
-  const bulbs = page.getByLabel(/Bulbs, for example/);
+  await editMembers(page,"bulbs");
+  const bulbs=dialog.getByLabel("Bulb ranges");
   assert.equal(await bulbs.inputValue(), "");
   await bulbs.fill("1");
-  assert.match(await bulbs.evaluate((el) => el.validationMessage), /already in another group/);
+  await click("Done");
+  assert.match(await review.innerText(), /Outline/);
+  await review.getByText("Cancel").click();
   await bulbs.fill("8, 9");
+  await click("Done");
   await click("Save draft");
   // Then each copy has its own selection and palette, with no mutation of the original.
   const groups = await page.evaluate(() => window.commands.at(-1).value.groups);
@@ -2665,13 +2723,13 @@ test("five static selections stay intact when the controller cannot animate all 
   await click("New show");
   await page.getByLabel("Show name").fill("Five strips");
   await click("+ Group");
-  await click("Choose Show Zones");
+  await editMembers(page);
   for (const box of await page.getByRole("dialog").getByRole("checkbox").all()) await box.check();
-  await click("Add (5)");
+  await click("Done");
   // When the user requests an effect that would exceed the per-controller limit.
   await fold("animation").click();
-  await click("Moving");
-  await page.getByText(/Use at most four animated zones/).waitFor();
+  assert.ok(await page.getByRole("button",{name:"Moving"}).isDisabled());
+  assert.match(await page.locator(".members").innerText(), /No single native zone/);
   await click("Save draft");
   // Then the switch is atomic and the draft remains static.
   const [group] = await page.evaluate(() => window.commands.at(-1).value.groups);
@@ -2892,15 +2950,16 @@ test("zone favourites and visual selection share visible wall membership", async
   await click("Open Demo");
   await click("Next group");
   await fold("bulbs").click();
-  await click("Select by elevation");
+  const dialog=await editMembers(page);
   await capture("visual");
-  await click("Run · 5/11");
-  await click("Undo");
-  await click("Clear side");
-  const selection = page.locator(".visual-select canvas");
+  assert.match(await dialog.locator(".walls").innerText(),/5\/11/);
+  await click("Individual Bulbs");
+  await dialog.getByLabel("Bulb ranges").fill("");
+  await click("Apply");
+  const selection = dialog.locator("canvas");
   const {width,height} = await selection.boundingBox();
   await selection.click({position:{x:13, y:height / 2 + (width - 26) * 5 / 22}});
-  await page.getByRole("dialog").getByText("1 bulb", {exact:true}).waitFor();
+  assert.equal(await dialog.getByLabel("Bulb ranges").inputValue(),"1");
   await click("Done");
   page.once("dialog", dialog => dialog.accept());
   await click("Share show");
@@ -2931,30 +2990,31 @@ test("a larger Show Zone moves mixed ownership as one selection with review and 
   await click("Next group");
   await fold("bulbs").click();
   const add = async () => {
-    await click("+ Show Zones");
-    await page.getByLabel(/Combined.*2 of 5 available/).check();
-    await click("Add (1)");
+    await editMembers(page);
+    await click("Review Combined");
   };
   await add();
   const review = page.getByRole("dialog",{name:"Review selections"});
   assert.match(await review.innerText(), /Band \(Group 3\)/);
   await review.getByText("Cancel").click();
-  await page.getByRole("dialog",{name:"Show Zones"}).getByText("Cancel").click();
+  await page.locator(".editor-footer").getByText("Cancel").click();
   assert.ok(await button("Save draft").isDisabled());
   // When accepted, there is one larger zone. Undo recovers the original document.
   await add();
   await click("Move & add");
-  assert.equal(await page.locator(".member-line").count(), 1);
-  assert.match(await page.locator(".members").innerText(), /Combined/);
-  await click("Undo selection change");
+  assert.equal(await page.locator(".candidate input:checked").count(),1);
+  await click("Undo");
+  await click("Done");
   assert.ok(await button("Save draft").isDisabled());
   await add();
   await click("Move & add");
+  await click("Done");
+  assert.match(await page.locator(".members").innerText(), /Combined/);
   await click("Save draft");
   // Then controller identity, the hidden originals and surviving overrides are intact.
   const groups = await page.evaluate(() => window.commands.at(-1).value.groups);
   assert.deepEqual(groups[0].bulbs, [1,2,3,4,5]);
-  assert.deepEqual(groups[0].bulb_levels, {1:0});
+  assert.deepEqual(groups[0].bulb_levels, {1:0,3:44});
   assert.equal(groups[1].zone, "edge");
   assert.deepEqual(groups[2].bulbs, [6,7]);
   assert.deepEqual(groups[2].bulb_levels, {6:77});
@@ -3092,18 +3152,18 @@ test("the controller picker keeps native effects and requires explicit reassignm
   await click("Open Demo");
   await click("Previous group");
   await fold("bulbs").click();
-  const picker = page.getByRole("combobox",{name:"Controller",exact:true});
-  const zone = page.getByRole("combobox",{name:"Native zone",exact:true});
-  // When the designer cancels, then confirms the controller change.
-  page.once("dialog", d => d.dismiss());
+  const dialog=await editMembers(page);
+  const picker=dialog.getByLabel("Controller");
+  // When a second controller is inspected, nothing is reassigned automatically.
   await picker.selectOption({label:"First"});
-  assert.equal(await zone.inputValue(),"edge");
-  page.once("dialog", d => d.accept());
+  assert.equal(await dialog.locator("input:checked").count(),0);
+  await picker.selectOption({label:"Second"});
+  await dialog.getByLabel(/Edge/).uncheck();
   await picker.selectOption({label:"First"});
-  // Then the effect remains, with no inherited zone and no lighting command.
-  assert.equal(await zone.inputValue(),"");
+  await dialog.getByLabel(/Other/).check();
+  await click("Done");
+  // Then the effect remains, with only the newly checked zone and no lighting command.
   assert.match(await page.locator("#show-scope option:checked").innerText(),/Motion · Wave/);
-  await zone.selectOption("other");
   await click("Preview live");
   const group = await page.evaluate(() => window.commands.at(-1).value.groups[1]);
   assert.deepEqual([group.animation,group.zone,group.speed],["wave","other",128]);
@@ -3158,4 +3218,91 @@ test("admin timings distinguish browser, HA and controller waits without exporti
   assert.equal(report.polls.C1.recent[0].status,500);
   assert.doesNotMatch(JSON.stringify(report), /First|Second|Demo|Motion|controller_id/);
   assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+});
+
+test("phone selection protects other tabs, previews Replace and recognises a complete gable", async t => {
+  // Given two matching slopes, a partial zone and an address occupied by a different group.
+  const {page,click,fold,capture}=await designer(t);
+  await click("Cancel");
+  await page.evaluate(()=>{
+    const [key]=Object.keys(window.workspace.maps);
+    const map=window.workspace.maps[key], [run]=map.runs;
+    map.runs=[
+      {...run,name:"Up",start:1,end:3,x:0,peak:0,side:"Front"},
+      {...run,name:"Down",start:4,end:6,x:3,peak:0,side:"Front"},
+      {...run,name:"Rear strip",start:7,end:12,side:"Rear"}
+    ];
+    map.show_zones=[
+      {name:"Middle",bulbs:[2,3,4,5]},
+      {name:"Peak",bulbs:[1,2,3,4,5,6],zone:"whole",favourite:true}
+    ];
+    window.workspace.controllers[key].native={whole:{name:"Gable",bulbs:[6,5,4,3,2,1]}};
+    const show=Object.values(window.workspace.shows)[0];
+    show.groups[0].bulbs=[8];
+    show.groups.push({...show.groups[0],name:"Taken",bulbs:[7,9]});
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Next group");
+  const dialog=await editMembers(page,"bulbs");
+  const input=dialog.getByLabel("Bulb ranges");
+  const counts=()=>dialog.locator(".walls small").allTextContents();
+  const tap=async()=>{
+    const canvas=dialog.locator("canvas");
+    const {height}=await canvas.boundingBox();
+    await canvas.tap({position:{x:13,y:height/2}});
+  };
+  assert.equal(await dialog.locator(".walls [aria-pressed=true]").innerText().then(s=>s.split("\n")[0]),"Front");
+  assert.deepEqual(await counts(),["0/0","0/6","0/0","1/4"]);
+  assert.equal(await dialog.getByText("Clear side").count(),0);
+  await input.fill("");
+  await click("Apply");
+  await click("Track Sections");
+  await tap();
+  assert.ok(await dialog.getByRole("checkbox",{name:/^Up/}).isChecked());
+  await dialog.getByRole("checkbox",{name:/^Down/}).check();
+  assert.deepEqual(await counts(),["0/0","6/6","0/0","0/4"]);
+  // When a Show Zone overlaps only part of each section, review shows both remainders.
+  await click("Show Zones");
+  await dialog.getByLabel("Favourites only").check();
+  assert.equal(await dialog.getByRole("checkbox",{name:/^Middle/}).count(),0);
+  await dialog.getByLabel("Favourites only").uncheck();
+  await tap();
+  assert.deepEqual(await counts(),["0/0","6/6","0/0","0/4"]);
+  assert.ok(await dialog.getByRole("checkbox",{name:/Middle/}).isDisabled());
+  for (const [width,height] of [[320,710],[780,360],[1100,850]]) {
+    await page.setViewportSize({width,height});
+    await capture("selection-"+width);
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1));
+    assert.ok(await dialog.locator(".pick-list").evaluate(el=>el.clientHeight>70));
+  }
+  await page.setViewportSize({width:360,height:780});
+  await click("Review Middle");
+  const review=page.getByRole("dialog",{name:"Review selections"});
+  assert.equal(await review.getByText(/Keep 1 bulb as individual/).count(),2);
+  await click("Replace");
+  await click("Individual Bulbs");
+  assert.equal(await input.inputValue(),"1, 6");
+  await input.fill("2");
+  await click("Done");
+  assert.match(await dialog.getByRole("alert").innerText(),/Show Zone.*Middle/);
+  await click("Undo");
+  await click("Undo");
+  await click("Done");
+  // Then Done recognises the complete gable without changing the static track order.
+  assert.match(await page.locator(".members").innerText(),/Peak.*Would use Gable.*1\/4/s);
+  await editMembers(page,"section");
+  await tap();
+  assert.match(await dialog.getByRole("alert").innerText(),/Show Zone.*Peak/);
+  await click("Individual Bulbs");
+  await tap();
+  assert.match(await dialog.getByRole("alert").innerText(),/Show Zone.*Peak/);
+  await dialog.locator(".editor-footer").getByText("Cancel").click();
+  await fold("animation").click();
+  await click("Moving");
+  await click("Save draft");
+  const saved=await page.evaluate(()=>window.commands.at(-1).value.groups[0]);
+  assert.deepEqual(saved.bulbs,[6,5,4,3,2,1]);
+  assert.equal(saved.zone,"whole");
+  assert.equal(saved.sources[0].name,"Peak");
 });
