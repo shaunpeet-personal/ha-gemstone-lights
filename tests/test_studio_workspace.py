@@ -1396,6 +1396,159 @@ async def test_everyday_rc8_storage(rc8_library, workspace, hass, vendor, freeze
     await studio_switch(hass, False)
 
 
+async def test_parallel_preview_and_restore_timings(
+    workspace, vendor, loaded_entry, hass
+):
+    # Given two controllers whose LAN requests must overlap to finish.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    value = design(one)
+    value["groups"] += design(two)["groups"]
+    barrier = asyncio.Barrier(2)
+
+    async def rendezvous(device, path):
+        if path.endswith(("hub-settings", "/play")):
+            await asyncio.wait_for(barrier.wait(), 1)
+
+    vendor.on_lan_request = rendezvous
+    # When both the initial preview and Stop perform safety checks and writes.
+    started = await workspace("preview", value=value, timing_id=42)
+    await workspace("stop", token=started["session"]["token"], timing_id=43)
+    history = (await workspace("timings"))["operations"]
+    # Then the snapshots, journal and fresh comparisons precede both writes.
+    assert [row["request"] for row in history] == [43, 42]
+    assert all(row["outcome"] == "ok" for row in history)
+    events = history[1]["events"]
+    steps = [e["step"] for e in events]
+    assert steps.index("journal") > max(
+        i for i, step in enumerate(steps) if step == "settings"
+    )
+    assert steps.index("journal") < steps.index("play")
+    for action in history:
+        assert (
+            len({e["controller"] for e in action["events"] if e["step"] == "confirmed"})
+            == 2
+        )
+        assert action["total_ms"] >= action["queue_ms"]
+    serialized = json.dumps(history)
+    assert all(
+        secret not in serialized
+        for secret in (
+            one,
+            two,
+            "Sample",
+            "192.0.2.",
+            "Trim",
+            started["session"]["token"],
+        )
+    )
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+    assert not vendor.states["aux"]["onState"]
+
+
+async def test_share_offline_still_checks_zones(workspace, vendor, loaded_entry):
+    # Given an already verified animation in a schedule and a transient WAN-only route.
+    (key,) = (await workspace())["controllers"]
+    value = design(key, animation="wave", zone="front", bulbs=[11, 12, 13])
+    await workspace("save", section="shows", key=SHOW, value=value, revision=0)
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        value={"name": "Cycle", "minutes": 1, "shows": [SHOW]},
+        revision=1,
+    )
+    vendor.failures["/device-state/currently-playing"] = 503
+    await loaded_entry.async_refresh()
+    # When a valid edit is followed by a mismatching zone and a preview.
+    value["name"] = "Edited"
+    result = await workspace("save", section="shows", key=SHOW, value=value, revision=2)
+    invalid = design(key, animation="wave", zone="front", bulbs=[1])
+    error = await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        value=invalid,
+        revision=3,
+        error="studio_error",
+    )
+    blocked = await workspace("preview", value=value, error="studio_error")
+    # Then only the valid save succeeds without contacting the hardware.
+    assert result["shows"][SHOW]["name"] == "Edited"
+    assert not result["controllers"][key]["lan"]
+    assert "native zone" in error and "unavailable locally" in blocked
+    assert not vendor.writes
+
+
+async def test_uncertain_rotation_retains_ownership(workspace, vendor, hass, freezer):
+    # Given an automatic schedule whose next write is applied but loses its reply.
+    (key,) = (await workspace())["controllers"]
+    for i, item in enumerate((SHOW, SECOND)):
+        await workspace(
+            "save",
+            section="shows",
+            key=item,
+            value=design(key, color=100 + i),
+            revision=i,
+        )
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        value={
+            "name": "Cycle",
+            "minutes": 1,
+            "order": "ordered",
+            "shows": [SHOW, SECOND],
+        },
+        revision=2,
+    )
+    await studio_switch(hass, True)
+    vendor.lost_replies.add("hub")
+    vendor.post_write_readbacks["hub"] = [
+        vendor.states["hub"],
+        vendor.states["hub"],
+        503,
+    ]
+    # When the scheduled advance also misses its first readback.
+    await elapse(hass, freezer, 61)
+    active = (await workspace())["session"]
+    record = (await workspace("timings"))["operations"][0]
+    # Then the next bounded read confirms the applied design without replay.
+    assert active["schedule_id"] == SCHEDULE and not active["manual"]
+    assert active["show_id"] == SECOND and not active["restoring"]
+    assert len(vendor.writes) == 2
+    assert any(e["step"] == "late_match" for e in record["events"])
+    await elapse(hass, freezer, 4)
+    await studio_switch(hass, False)
+
+
+async def test_shared_timings_restrict_and_record_failures(
+    workspace, vendor, hass_read_only_user
+):
+    # Given a single missed state snapshot followed by a rejected controller write.
+    (key,) = (await workspace())["controllers"]
+    first = True
+
+    async def miss_once(device, path):
+        nonlocal first
+        if first and path.endswith("currently-playing"):
+            first = False
+            raise TimeoutError
+
+    vendor.on_lan_request = miss_once
+    vendor.reject_local_writes.add("hub")
+    # When the write is rejected and the user subsequently opens timing diagnostics.
+    await workspace("preview", value=design(key), error="studio_error")
+    await workspace("timings", user=hass_read_only_user, error="unauthorized")
+    latest = (await workspace("timings"))["operations"][0]
+    # Then the original HTTP rejection and bounded read retry survive restoration.
+    assert latest["outcome"] == "failed"
+    assert any(e["step"] == "retry_state" for e in latest["events"])
+    assert any(e["step"] == "play" and e["status"] == 503 for e in latest["events"])
+    assert len(vendor.writes) == 1 and not (await workspace())["session"]
+
+
 async def test_everyday_profile_can_ignore_a_stage(workspace, hass, vendor, freezer):
     # Given two profiles, only the first ignores the middle signal.
     await everyday_settings(workspace, "ordered")

@@ -28,6 +28,8 @@ class Vendor:
         self.power_only_starts = set()
         self.post_write_readbacks = {}
         self.settings_failures = {}
+        self.on_lan_request = None
+        self.lost_replies = set()
         self.zones = {
             "hub": [
                 {"id": "front", "name": "Front", "lights": [10, 11, 12]},
@@ -104,7 +106,7 @@ class Vendor:
         }[path]
         return CallbackResult(payload={"data": deepcopy(data)})
 
-    def local(self, url, **kwargs):
+    async def local(self, url, **kwargs):
         if url.path in self.failures:
             return CallbackResult(status=self.failures[url.path])
         device = next(
@@ -115,6 +117,8 @@ class Vendor:
             ),
             "hub",
         )
+        if self.on_lan_request:
+            await self.on_lan_request(device, url.path)
         if "data" in kwargs:
             playing = json.loads(kwargs["data"])["state"]["desired"]["currentlyPlaying"]
             self.writes.append(("local", device, url.path, deepcopy(playing)))
@@ -135,6 +139,9 @@ class Vendor:
             # without identity fields (observed during 1.6.0 candidate testing).
             if self.echo_writes and not missing_identity:
                 self.states.setdefault(device, {}).update(playing)
+            if device in self.lost_replies:
+                self.lost_replies.remove(device)
+                raise TimeoutError
             return CallbackResult(status=200)
         key = (
             "currentlyPlaying"

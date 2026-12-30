@@ -444,6 +444,12 @@ async function designer(t, options = {}) {
     panel.hass = { states: {}, async callWS(msg) {
       const { op } = msg;
       window.commands.push(structuredClone(msg));
+      if (op === "timings") return {
+        controllers: {C1:"First"},
+        operations:[{action:"preview",started:new Date().toISOString(),outcome:"ok",
+          request:window.commands.find(c => c.op === "preview")?.timing_id,queue_ms:2,total_ms:932,loop_lag_ms:1,
+          events:[{controller:"C1",step:"play",at_ms:482,sent_ms:487,ms:202,status:200},{controller:"C1",step:"confirmed",at_ms:931}]}],
+      };
       if (op === "save" && msg.section === "attributes") {
         window.workspace.fields = structuredClone(msg.value.fields);
         window.workspace.revision++;
@@ -1374,7 +1380,7 @@ test("Full show separates master and HA settings from per-group controls", async
   const { page, click, fold, capture } = await designer(t, { overview: true });
   const picker = page.getByRole("combobox", { name: "Show or group" });
   const canvas = page.locator("#preview canvas");
-  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Outline", "Motion"]);
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Outline · Static", "Motion · Wave"]);
   assert.equal(await picker.inputValue(), "-1");
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
   assert.equal(await page.locator(".views, .fold").count(), 0);
@@ -1386,13 +1392,13 @@ test("Full show separates master and HA settings from per-group controls", async
   await page.getByLabel("Master brightness").fill("70");
   await page.getByLabel("Allow HA speed override").check();
   await page.getByLabel("Allow HA brightness override").check();
-  await picker.selectOption({ label: "Motion" });
+  await picker.selectOption({ label: "Motion · Wave" });
   assert.equal(await page.getByLabel("Show name").count(), 0);
   assert.equal(await page.getByLabel("Master brightness").count(), 0);
   assert.equal(await page.getByLabel(/Allow HA/).count(), 0);
   assert.equal(await page.locator(".fold").count(), 3);
   await page.getByLabel("Group name").fill("Edge <west>");
-  assert.equal(await picker.locator("option:checked").innerText(), "Edge <west>");
+  assert.equal(await picker.locator("option:checked").innerText(), "Edge <west> · Wave");
   await fold("animation").click();
   await page.getByLabel("Speed", { exact: true }).fill("90");
   await click("Previous group");
@@ -1448,7 +1454,7 @@ test("group creation opens membership, and blank names fall back to numbered lab
   await click("Previous group");
   await click("+ Group");
   await bulbs.fill("5");
-  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Group 1", "Group 2"]);
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Group 1 · Static", "Group 2 · Static"]);
   await click("Remove group");
   assert.equal(await picker.inputValue(), "-1");
   await click("Preview live");
@@ -2828,4 +2834,56 @@ test("saving during playback reports a failed restart separately from the saved 
   await click("Open Demo");
   assert.equal(await page.getByLabel("Master brightness").inputValue(),"40");
   assert.equal(await page.evaluate(()=>window.commands.filter(m=>m.op==="save").length),1);
+});
+
+test("the controller picker keeps native effects and requires explicit reassignment", async (t) => {
+  // Given an animated group and a second controller with its own native zone.
+  const {page, click, fold} = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    window.workspace.controllers["a".repeat(32)].native = {other:{name:"Other",bulbs:[7,8]}};
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Previous group");
+  await fold("bulbs").click();
+  const picker = page.getByRole("combobox",{name:"Controller",exact:true});
+  const zone = page.getByRole("combobox",{name:"Native zone",exact:true});
+  // When the designer cancels, then confirms the controller change.
+  page.once("dialog", d => d.dismiss());
+  await picker.selectOption({label:"First"});
+  assert.equal(await zone.inputValue(),"edge");
+  page.once("dialog", d => d.accept());
+  await picker.selectOption({label:"First"});
+  // Then the effect remains, with no inherited zone and no lighting command.
+  assert.equal(await zone.inputValue(),"");
+  assert.match(await page.locator("#show-scope option:checked").innerText(),/Motion · Wave/);
+  await zone.selectOption("other");
+  await click("Preview live");
+  const group = await page.evaluate(() => window.commands.at(-1).value.groups[1]);
+  assert.deepEqual([group.animation,group.zone,group.speed],["wave","other",128]);
+});
+
+test("admin timings distinguish browser, HA and controller waits without exporting names", async (t) => {
+  // Given a preview and a Stop from the current panel.
+  const {page,click,capture} = await designer(t);
+  await click("Preview live");
+  await click("Stop live preview");
+  await click("Cancel");
+  // When the operator opens and refreshes the timing report.
+  await click("Setup");
+  await click("Controllers");
+  await page.locator("#timings > summary").click();
+  await click("Refresh timings");
+  await page.locator("#timings .history summary").click();
+  await capture("timings");
+  // Then anonymous timing records carry the browser correlation and phases.
+  assert.match(await page.locator("#timings").innerText(), /Browser .*ms/);
+  assert.match(await page.locator("#timings").innerText(),/HTTP 200/);
+  const download = page.waitForEvent("download");
+  await click("Download JSON");
+  const report = JSON.parse(require("node:fs").readFileSync(await (await download).path(),"utf8"));
+  assert.equal(report.browser.find(r => r.action === "preview").request,report.operations[0].request);
+  assert.doesNotMatch(JSON.stringify(report), /First|Second|Demo|Motion|controller_id/);
+  assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
 });
