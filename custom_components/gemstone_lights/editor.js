@@ -175,6 +175,20 @@ export const styles = `
   }
   .member {border-top:1px solid var(--line);padding:10px 0}
   .member .actions {margin:6px 0 0}
+  .ha-settings {border-top:1px solid var(--line);margin-top:12px}
+  .ha-settings summary {display:flex;align-items:center;gap:10px;min-height:58px;list-style:none}
+  .ha-settings summary::-webkit-details-marker {display:none}
+  .ha-settings summary span {flex:1;min-width:0;font-weight:600}
+  .ha-settings small {display:block;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+  .ha-settings summary .glyph:first-child {color:var(--primary-color,#00697b)}
+  .ha-settings[open] summary .glyph:last-child {transform:rotate(180deg)}
+  .ha-settings .permissions {display:flex;gap:0 20px;flex-wrap:wrap}
+  .ha-attribute {display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,35%);
+    align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+  .ha-attribute label,.ha-attribute input,.ha-attribute select {margin:0}
+  .ha-attribute .check {min-height:24px;overflow-wrap:anywhere}
+  .ha-attribute small {margin-top:3px;white-space:pre-wrap}
+  .ha-attribute strong {overflow-wrap:anywhere}
   .inline {justify-content:space-between;margin-bottom:10px}
   .inline h1 {margin:0}
   .form {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:10px}
@@ -264,6 +278,8 @@ export const styles = `
   .power[aria-pressed=true] {background:#087166}
   .everyday-row {display:grid;grid-template-columns:minmax(0,1fr) 82px;gap:8px;align-items:center;margin:10px 0}
   .everyday-row .percentage {align-self:end}
+  .everyday-row:has(.edit-member) {grid-template-columns:minmax(0,1fr) 72px 44px}
+  .edit-member {align-self:end;padding:6px}
   .stage-speed {grid-column:1/3;display:flex;align-items:center;gap:8px;color:var(--muted)}
   .stage-speed label {width:82px}
   .stage-speed input {margin:0}
@@ -495,6 +511,25 @@ function editShow(show) {
   return copy;
 }
 
+function usesShow(schedule, key) {
+  if (!key) return false;
+  if (!schedule.lighting) return schedule.shows.includes(key);
+  return schedule.lighting.profiles.some(profile =>
+    Object.values(profile.stages).some(step => !step.hold && step.show === key));
+}
+
+function attributeValue(field, show, schedule) {
+  // Match effective_properties, including explicit false, zero and empty text.
+  const { key } = field;
+  const describe = (value, source) => {
+    const label = value === true ? "Yes" : value === false ? "No" : value === "" ? "Empty text" : value;
+    return `${label} · ${source}`;
+  };
+  if (Object.hasOwn(show?.properties ?? {}, key)) return describe(show.properties[key], "Show");
+  if (Object.hasOwn(schedule?.properties ?? {}, key)) return describe(schedule.properties[key], "Schedule");
+  return Object.hasOwn(field, "default") ? describe(field.default, "Setup") : "Unset";
+}
+
 const showDocument = (show) => ({
   ...show,
   groups: show.groups.map(({ targets, ...style }, index) => ({
@@ -604,6 +639,7 @@ export class StudioEditor {
     });
     this.main.addEventListener("toggle", (e) => {
       const menu = e.target;
+      if (menu.matches(".ha-settings") && menu.isConnected) this.integrationOpen = menu.open;
       if (!menu.matches(".show-options") || e.newState !== "open") return;
       const anchor = menu.previousElementSibling.getBoundingClientRect();
       const above = anchor.bottom + menu.offsetHeight + 12 > innerHeight && anchor.top > innerHeight / 2;
@@ -645,6 +681,7 @@ export class StudioEditor {
       try {
         this.bindings[input.dataset.field](input);
         input.setCustomValidity("");
+        if (input.closest(".ha-settings")) this.updateIntegration();
         if (input.validity.valid) this.paint();
       } catch (err) {
         input.setCustomValidity(err.message);
@@ -946,6 +983,7 @@ export class StudioEditor {
           : this.page === "Rotation"
             ? this.rotation()
             : this.library();
+    this.updateIntegration();
     this.updateSaves();
     if (this.page === "Shows") this.filterShows();
     if (this.page === "Home") this.homeDate = this.localDate();
@@ -1285,7 +1323,8 @@ export class StudioEditor {
           if (v === "") delete step.speed;
           else step.speed = v;
         }, "number", {optional:true, compact:true})}</div>` : "";
-      return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>${speed}</div>`;
+      return `<div class="everyday-row">${choice}<div class="percentage">${level}</div>
+        ${this.editMember(step.show)}${speed}</div>`;
     });
     return save + `<div class="everyday-head"><h1>Profiles</h1>${button("Edit stages", "editStages")}
       ${shows.length ? button("Add profile", "addProfile", "", "primary") : button("New show", "shows", "", "primary")}</div>
@@ -1302,28 +1341,72 @@ export class StudioEditor {
 
   propertyInput(field, values, key, setup = false) {
     const name = setup ? "Default value" : field.name;
-    const inherit = setup ? "Unset" : "Inherit";
     const own = Object.hasOwn(values, key);
-    if (field.type === "boolean")
-      return this.field(name, own ? String(values[key]) : "", v => {
+    let caption, control;
+    if (field.type === "boolean") {
+      caption = `<strong>${escape(name)}</strong>`;
+      control = this.field(name, own ? String(values[key]) : "", v => {
         if (v === "") delete values[key];
         else values[key] = v === "true";
-      }, "select", {items:[["",inherit],["true","Yes"],["false","No"]]});
-    const number = field.type === "number";
-    return this.field(name, own, v => {
-      if (v) values[key] = number ? 0 : "";
-      else delete values[key];
-      this.markEdited();
-      this.render();
-    }, "checkbox") + (own ? this.field(name+" value", values[key], v => { values[key] = v; },
-      number ? "number" : "text", {decimal:true,min:-Number.MAX_SAFE_INTEGER,max:Number.MAX_SAFE_INTEGER,length:160}) : "");
+      }, "select", {compact:!setup, items:[["", setup ? "Unset" : "Inherit"], ["true","Yes"], ["false","No"]]});
+      if (setup) return control;
+    } else {
+      caption = this.field(name, own, checked => {
+        if (checked) values[key] = field.type === "number" ? 0 : "";
+        else delete values[key];
+        this.render();
+      }, "checkbox");
+      control = own ? this.field(name+" value", values[key], v => values[key] = v, field.type,
+        {compact:!setup, decimal:true, min:-Number.MAX_SAFE_INTEGER, max:Number.MAX_SAFE_INTEGER, length:160}) : "";
+      if (setup) return caption + control;
+    }
+    return `<div class="ha-attribute"><div>${caption}<small></small></div>${control}</div>`;
   }
 
-  properties(item) {
-    if (!this.data.fields?.length) return "";
-    const values = item.properties ??= {};
-    return `<details class="ha-fields" ${this.main.querySelector(".ha-fields[open]") ? "open" : ""}><summary>Custom Attributes</summary>
-      ${this.data.fields.map(f => this.propertyInput(f,values,f.key)).join("")}</details>`;
+  editMember(key) {
+    const schedule = this.data.schedules[this.saved.schedules];
+    if (!schedule || !this.data.shows[key] || !usesShow(schedule, key)) return "";
+    const label = escape("Edit show · " + this.data.shows[key].name);
+    return `<button type="button" class="edit-member" data-action="editMember" data-arg="${escape(key)}"
+      title="${label}" aria-label="${label}">${icon("pencil")}</button>`;
+  }
+
+  updateIntegration() {
+    const panel = this.main.querySelector(".ha-settings");
+    if (!panel) return;
+    const show = this.page === "Editor" ? this.item : null;
+    const schedule = show ? this.data.schedules[this.previewSchedule] : this.item;
+    const summary = show ? [show.allow_direct !== false ? "Direct activation" : "Schedules only",
+      show.allow_brightness && "Brightness", show.allow_speed && show.groups.some(g => g.animation) && "Speed"]
+      : [schedule.enabled ? "Automatic & manual" : "Manual only"];
+    const count = Object.keys(this.item.properties ?? {}).length;
+    if (count) summary.push(`${count} attribute${count === 1 ? "" : "s"}`);
+    panel.querySelector("summary small").textContent = summary.filter(Boolean).join(" · ");
+    panel.querySelectorAll(".ha-attribute small").forEach((node, i) => {
+      node.textContent = attributeValue(this.data.fields[i], show, schedule);
+    });
+  }
+
+  integration(item) {
+    const show = this.page === "Editor";
+    const permissions = show
+      ? this.field("Direct activation", item.allow_direct !== false, v => item.allow_direct = v, "checkbox") +
+        this.bind(item, "allow_brightness", "Brightness override", "checkbox") +
+        (item.groups.some(g => g.animation) ? this.bind(item, "allow_speed", "Speed override", "checkbox") : "")
+      : this.bind(item, "enabled", "Automatic selection and activation", "checkbox");
+    const fields = this.data.fields ?? [];
+    const choices = show ? Object.entries(this.data.schedules)
+      .filter(([, schedule]) => usesShow(schedule, this.saved.shows))
+      .map(([id, schedule]) => [id, schedule.name])
+      .sort((a, b) => byName.compare(a[1], b[1])) : [];
+    if (!choices.some(([id]) => id === this.previewSchedule)) this.previewSchedule = "";
+    const context = show && choices.length ? this.field("Preview as", this.previewSchedule,
+      v => this.previewSchedule = v, "select", {view:true, items:[["", "Standalone"], ...choices]}) : "";
+    const attributes = fields.map(field => this.propertyInput(field, item.properties ??= {}, field.key)).join("");
+    return `<details class="ha-settings" ${this.integrationOpen ? "open" : ""}>
+      <summary>${icon("everyday")}<span><strong>Home Assistant Integration</strong><small></small></span>${icon("chevron")}</summary>
+      <div class="permissions">${permissions}</div>
+      ${fields.length ? `<h3>Custom Attributes</h3>${context}${attributes}` : ""}</details>`;
   }
 
   setupList() {
@@ -1428,7 +1511,6 @@ export class StudioEditor {
       ${this.saveButton("Save schedule","schedules")}</div><div class="paper">
       ${this.bind(item, "name", "Schedule name")}
       ${this.bind(item, "default", "Default schedule", "checkbox")}
-      ${this.properties(item)}
       ${this.field("Playback",item.lighting ? "stages" : "rotation",v=>{
         if (v==="stages") {
           item.lighting=this.pendingProfiles ?? {mode:"fixed",selected:0,profiles:[],stages:[{id:"default",name:"Default"}]};
@@ -1446,9 +1528,9 @@ export class StudioEditor {
       })}
       ${this.bind(item, "minutes", "Minutes per show", "number", { min: 1, max: 1440 })}</div>
       ${hint("One duration applies to all shows. Dates never turn the lights on or off.")}`}
-      ${this.bind(item, "enabled", "Include in current schedules and allow HA starts", "checkbox")}
       <div class="form">${this.bind(item, "start", "Start date", "date")}${this.bind(item, "end", "End date", "date")}</div>
       ${this.bind(item, "annual", "Repeat date range annually", "checkbox")}
+      ${this.integration(item)}
       ${item.lighting ? "" : `<h2>Shows in this preset</h2>
       ${hint(random ? "Play every show once before shuffling again." : "Play from top to bottom and repeat until stopped.")}
       ${item.shows
@@ -1458,6 +1540,7 @@ export class StudioEditor {
             i,
           ) => `<div class="member"><b>${random ? "" : `${i + 1}. `}${escape(this.data.shows[key]?.name ?? "Missing show")}</b>
         ${actions(
+          this.editMember(key),
           !random && i ? button("Move up", "up", i) : "",
           !random && i < item.shows.length - 1 ? button("Move down", "down", i) : "",
           button("Remove", "removeMember", i, "remove"),
@@ -2907,10 +2990,7 @@ export class StudioEditor {
         if (value) show.category = value;
         else delete show.category;
       }, "select", {items: [["", "Uncategorised"], ...this.data.categories.map(c => [c.id,c.name])]}) : ""}
-      ${this.bind(show, "allow_brightness", "Allow HA brightness override", "checkbox")}
-      ${this.field("Allow direct HA activation", show.allow_direct !== false, (v) => { show.allow_direct = v; }, "checkbox")}
-      ${this.properties(show)}
-      ${show.groups.some((g) => g.animation) ? this.bind(show, "allow_speed", "Allow HA speed override", "checkbox") : ""}
+      ${this.integration(show)}
       </div>
       <div class="groups-heading"><h2>Groups</h2>${button("+ Group", "addGroup", "", "primary")}</div>
       ${groups ? `<div class="group-list">${groups}</div>` : hint("Add a group to choose a controller and bulbs or a native zone.")}`;
@@ -2926,7 +3006,8 @@ export class StudioEditor {
       ? this.bind(group, "name", "Group name", "text", { placeholder: `Group ${this.selected + 1}` }) +
         this.groupControls(group)
       : this.showControls(show);
-    return `<div class="editor-actions">${button("Cancel","nav","Shows")}
+    return `<div class="editor-actions">${this.data.schedules[this.originSchedule]
+      ? button("Cancel","schedules",this.originSchedule) : button("Cancel","nav","Shows")}
       ${this.saveButton("Save draft","drafts")}${this.saveButton("Share show","shows")}</div>
       <div class="designer-head">
       ${this.scopePicker()}
@@ -2939,6 +3020,8 @@ export class StudioEditor {
   }
 
   go(page) {
+    this.previewSchedule = this.originSchedule = "";
+    this.integrationOpen = false;
     this.memberCategory = "";
     this.previewOnly = null;
     this.profileSchedule = this.pendingProfiles = null;
@@ -3333,6 +3416,15 @@ export class StudioEditor {
           this.markEdited();
           break;
         }
+        case "editMember": {
+          if (!this.leave()) return;
+          const origin = this.saved.schedules;
+          this.go("Editor");
+          this.previewSchedule = this.originSchedule = origin;
+          this.saved.shows = arg;
+          this.item = editShow(this.data.shows[arg]);
+          break;
+        }
         case "shows":
         case "drafts":
         case "schedules": {
@@ -3374,7 +3466,12 @@ export class StudioEditor {
           else {
             // A new show has no schedule and its name can differ from the search.
             if (arg === "shows" && !this.saved.shows) this.showQuery = this.categoryFilter = this.scheduleFilter = "";
-            this.go(arg === "shows" ? "Shows" : "Schedules");
+            const origin = this.originSchedule;
+            if (arg === "shows" && this.data.schedules[origin]) {
+              this.go("Rotation");
+              this.saved.schedules = origin;
+              this.item = structuredClone(this.data.schedules[origin]);
+            } else this.go(arg === "shows" ? "Shows" : "Schedules");
           }
           if (result.restart_error) {
             this.message("Show saved. Restart failed. " + result.restart_error, true);
