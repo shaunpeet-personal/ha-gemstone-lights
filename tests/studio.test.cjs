@@ -648,7 +648,7 @@ test("Setup fields are shared by profiles, schedules and shows", async (t) => {
   await click("New schedule");
   await page.getByLabel("Schedule name").fill("Sample");
   await page.getByLabel("Default schedule").check();
-  await page.getByText("Custom Attributes",{exact:true}).click();
+  await page.locator(".ha-settings summary").click();
   await page.getByLabel("Sample setting").selectOption("true");
   await page.getByRole("combobox",{name:"Playback",exact:true}).selectOption("stages");
   await click("Edit profiles and stages");
@@ -663,10 +663,102 @@ test("Setup fields are shared by profiles, schedules and shows", async (t) => {
   // Then the show can inherit or explicitly override a true value.
   await click("Shows");
   await click("Open Demo");
-  await page.getByText("Custom Attributes",{exact:true}).click();
+  await page.locator(".ha-settings summary").click();
   assert.equal(await page.getByLabel("Sample setting").inputValue(),"");
   await page.getByLabel("Sample setting").selectOption("false");
   assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+});
+
+test("Preview as resolves saved memberships and local overrides without changing the show", async (t) => {
+  // Given a repeated rotation and a disabled profile schedule with contrasting values.
+  const {page, click, button, capture} = await designer(t, {overview:true});
+  const panel = page.locator(".ha-settings");
+  const open = () => panel.locator("summary").click();
+  const values = () => panel.locator(".ha-attribute small").allTextContents();
+  const context = page.getByLabel("Preview as");
+  assert.equal(await panel.evaluate(el => el.open), false);
+  assert.equal(await panel.getByText("Custom Attributes").count(), 0);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const data = window.workspace;
+    const [key] = Object.keys(data.shows);
+    data.fields = [
+      {key:"flag", name:"Sample flag", type:"boolean", default:true},
+      {key:"amount", name:"Amount", type:"number", default:3},
+      {key:"note", name:"Note", type:"text", default:"<plain>"},
+      {key:"extra", name:"Extra", type:"text"},
+    ];
+    data.schedules = {
+      rotation: {name:"Rotation", shows:[key,key], properties:{flag:false, amount:8, note:"Day"}, minutes:1},
+      staged: {name:"Staged", enabled:false, shows:[], properties:{flag:true, amount:0, note:""},
+        lighting:{mode:"fixed", selected:0, stages:[{id:"start",name:"Start"},{id:"end",name:"End"}],
+          profiles:[{name:"Profile", stages:{start:{show:key}, end:{show:key}}}]}},
+      unused: {name:"Other", shows:[], minutes:1},
+    };
+    data.selection = {current:"rotation", eligible:["rotation"]};
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await open();
+  const count = () => page.evaluate(() => window.commands.length);
+  const before = await count();
+  assert.deepEqual(await context.locator("option").allTextContents(), ["Standalone","Rotation","Staged"]);
+  assert.deepEqual(await values(), ["Yes · Setup","3 · Setup","<plain> · Setup","Unset"]);
+  // When changing context, even repeated membership only contributes one set of values.
+  await context.selectOption("staged");
+  assert.deepEqual(await values(), ["Yes · Schedule","0 · Schedule","Empty text · Schedule","Unset"]);
+  await context.selectOption("rotation");
+  assert.deepEqual(await values(), ["No · Schedule","8 · Schedule","Day · Schedule","Unset"]);
+  assert.equal(await button("Share show").isDisabled(), true);
+  assert.equal(await button("Save draft").isDisabled(), true);
+  assert.equal(await count(), before);
+  // Then explicit unsaved values survive a switch and still belong to the show.
+  await page.getByLabel("Sample flag").selectOption("false");
+  await page.getByLabel("Amount",{exact:true}).check();
+  await page.getByLabel("Note",{exact:true}).check();
+  await context.selectOption("staged");
+  assert.deepEqual(await values(), ["No · Show","0 · Show","Empty text · Show","Unset"]);
+  await page.getByLabel("Note value").fill("Unshared");
+  await context.selectOption("");
+  assert.deepEqual(await values(), ["No · Show","0 · Show","Unshared · Show","Unset"]);
+  assert.equal(await button("Share show").isEnabled(), true);
+  assert.equal(await count(), before);
+  await panel.scrollIntoViewIfNeeded();
+  await capture("integration-show");
+  await context.selectOption("staged");
+  await click("Save draft");
+  const draft = await page.evaluate(() => Object.values(window.workspace.drafts)[0]);
+  assert.deepEqual(draft.properties, {flag:false, amount:0, note:"Unshared"});
+  assert.doesNotMatch(JSON.stringify(draft), /staged|previewSchedule/);
+  await click("Cancel");
+  await click("Schedules");
+  const schedule = name => page.locator(".tile").filter({hasText:name}).getByRole("button",{name:"Open",exact:true});
+  await schedule("Rotation").click();
+  await open();
+  assert.equal(await context.count(), 0);
+  assert.deepEqual(await values(), ["No · Schedule","8 · Schedule","Day · Schedule","Unset"]);
+  await page.getByLabel("Sample flag").selectOption("");
+  assert.equal((await values())[0], "Yes · Setup");
+  await page.getByLabel("Sample flag").selectOption("false");
+  await button("Edit show · Demo").first().click();
+  await open();
+  assert.equal(await context.inputValue(), "rotation");
+  await click("Cancel");
+  assert.equal(await page.getByLabel("Schedule name").inputValue(), "Rotation");
+  await click("Cancel");
+  await schedule("Staged").click();
+  await click("Edit profiles and stages");
+  await button("Edit show · Demo").first().click();
+  await open();
+  assert.equal(await context.inputValue(), "staged");
+  // A removed schedule cannot contribute stale values on reconnect.
+  await page.evaluate(() => {
+    delete window.workspace.schedules.staged;
+    document.querySelector("gemstone-roofline-studio").editor.accept(structuredClone(window.workspace));
+  });
+  assert.equal(await context.inputValue(), "");
+  assert.deepEqual(await values(), ["Yes · Setup","3 · Setup","<plain> · Setup","Unset"]);
+  assert.equal(await button("Share show").isDisabled(), true);
 });
 
 test("Everyday manages stages across profiles without changing existing assignments", async (t) => {
@@ -1397,12 +1489,13 @@ test("Full show separates master and HA settings from per-group controls", async
   // When the user changes the master settings, jumps to a named group and edits its name.
   await page.getByLabel("Show name").fill("Evening");
   await page.getByLabel("Master brightness").fill("70");
-  await page.getByLabel("Allow HA speed override").check();
-  await page.getByLabel("Allow HA brightness override").check();
+  await page.locator(".ha-settings summary").click();
+  await page.getByLabel("Speed override").check();
+  await page.getByLabel("Brightness override").check();
   await picker.selectOption({ label: "Motion · Wave" });
   assert.equal(await page.getByLabel("Show name").count(), 0);
   assert.equal(await page.getByLabel("Master brightness").count(), 0);
-  assert.equal(await page.getByLabel(/Allow HA/).count(), 0);
+  assert.equal(await page.locator(".ha-settings").count(), 0);
   assert.equal(await page.locator(".fold").count(), 3);
   await page.getByLabel("Group name").fill("Edge <west>");
   assert.equal(await picker.locator("option:checked").innerText(), "Edge <west> · Wave");
