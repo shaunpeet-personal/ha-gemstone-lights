@@ -1213,6 +1213,101 @@ async def test_shuffle_uses_one_interval_and_no_repeat_at_boundary(
     await workspace("stop", token=started["session"]["token"])
 
 
+async def save_calendar(workspace, *presets):
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    for revision, item in enumerate(presets, 1):
+        await workspace(
+            "save",
+            section="schedules",
+            key=str(revision) * 32,
+            revision=revision,
+            value={"name": "Season", "shows": [SHOW], **item},
+        )
+
+
+async def test_home_calendar_uses_local_date_and_default_gap(
+    workspace, vendor, freezer, hass
+):
+    # Given a recurring season across New Year and an undated default.
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    freezer.move_to("2027-01-04 07:59:00")
+    await save_calendar(
+        workspace,
+        {"start": "2023-12-28", "end": "2024-01-03", "annual": True},
+        {"default": True, "name": "Regular"},
+        {"start": "2027-01-04", "end": "2027-01-10", "enabled": False},
+    )
+    # When UTC is already a day ahead, the last local day remains inclusive.
+    before = await workspace()
+    season = {"key": SHOW, "start": "2026-12-28", "end": "2027-01-03"}
+    regular = {"key": SECOND, "start": "2027-01-04", "end": "2027-12-27"}
+    assert before["calendar"] == {"current": season, "upcoming": regular}
+    assert before["selection"]["date"] == "2027-01-03"
+    # Then the same default range moves into Current at HA midnight.
+    freezer.move_to("2027-01-04 08:00:00")
+    assert (await workspace("status"))["selection"]["date"] == "2027-01-04"
+    assert (await workspace())["calendar"] == {
+        "current": regular,
+        "upcoming": {"key": SHOW, "start": "2027-12-28", "end": "2028-01-03"},
+    }
+    assert not vendor.writes
+
+
+async def test_home_calendar_distinguishes_equal_names_and_skips_empty_days(
+    workspace, vendor, freezer
+):
+    # Given adjacent schedules with identical names and a later one-day season.
+    freezer.move_to("2027-05-05 12:00:00")
+    await save_calendar(
+        workspace,
+        {"start": "2027-05-01", "end": "2027-05-08"},
+        {"start": "2027-05-09", "end": "2027-05-12"},
+        {"start": "2024-02-29", "end": "2024-02-29", "annual": True},
+    )
+    # When the next preset starts the day after the first one ends.
+    next_range = {"key": SECOND, "start": "2027-05-09", "end": "2027-05-12"}
+    assert (await workspace())["calendar"] == {
+        "current": {"key": SHOW, "start": "2027-05-01", "end": "2027-05-08"},
+        "upcoming": next_range,
+    }
+    # Then a gap leads to the next real leap day, never another copy of itself.
+    leap = {"key": SCHEDULE, "start": "2028-02-29", "end": "2028-02-29"}
+    freezer.move_to("2027-05-10 12:00:00")
+    assert (await workspace())["calendar"] == {"current": next_range, "upcoming": leap}
+    freezer.move_to("2027-05-13 12:00:00")
+    assert (await workspace())["calendar"] == {"current": None, "upcoming": leap}
+    freezer.move_to("2028-02-29 12:00:00")
+    assert (await workspace())["calendar"] == {"current": leap, "upcoming": None}
+    assert not vendor.writes
+
+
+async def test_home_calendar_follows_overlap_selection(workspace, vendor, freezer):
+    # Given a default and overlapping seasons, including one already underway.
+    freezer.move_to("2027-06-08 12:00:00")
+    await save_calendar(
+        workspace,
+        {"default": True},
+        {"start": "2027-06-01", "end": "2027-06-12"},
+        {"start": "2027-06-07", "end": "2027-06-30"},
+    )
+    # When two dated schedules tie, the default fills only the overlap.
+    data = await workspace()
+    assert data["selection"]["candidates"] == [SECOND, SCHEDULE]
+    assert data["calendar"]["current"] == {
+        "key": SHOW,
+        "start": "2027-06-07",
+        "end": "2027-06-12",
+    }
+    # Then the other schedule takes over for its remaining dates.
+    assert data["calendar"]["upcoming"] == {
+        "key": SCHEDULE,
+        "start": "2027-06-13",
+        "end": "2027-06-30",
+    }
+    assert not vendor.writes
+
+
 async def test_current_preset_resolves_dates_without_starting(
     workspace, vendor, freezer, hass
 ):

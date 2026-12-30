@@ -1134,9 +1134,13 @@ test("Home separates manual playback, schedule priority and safe show previews",
     const data = window.workspace;
     const key = "e".repeat(32), first = "1".repeat(32), second = "2".repeat(32);
     const preset = { shows: [key], minutes: 10, order: "random" };
-    data.schedules[first] = { ...preset, name: "Annual", annual: true, start: "2024-01-01", end: "2024-12-30" };
+    data.schedules[first] = { ...preset, name: "Annual", annual: true, start: "2023-12-28", end: "2024-01-03" };
     data.schedules[second] = { ...preset, name: "Regular", default: true };
     data.selection = { current: first, default: second, eligible: [first, second] };
+    data.calendar = {
+      current: { key:first, start:"2026-12-28", end:"2027-01-03" },
+      upcoming: { key:second, start:"2027-01-04", end:"2027-12-27" },
+    };
     data.session = { kind:"schedule", schedule_id:first, name:"Annual", show_name:"Demo", token:"a".repeat(32) };
   });
   await reloadWorkspace(page);
@@ -1155,7 +1159,10 @@ test("Home separates manual playback, schedule priority and safe show previews",
   // Then only Home offers playback, and small screens fit without horizontal scrolling.
   await click("Home");
   assert.equal(await page.locator("[data-now] h2").innerText(), "Demo");
-  assert.equal(await page.locator(".calendar strong").first().innerText(), "Annual");
+  assert.deepEqual(await page.locator(".calendar strong").allTextContents(), ["Annual", "Regular"]);
+  const ranges = await page.locator(".calendar .dates").allTextContents();
+  assert.deepEqual(ranges.map(text => text.replace(/\s*–\s*/g, "–")),
+    ["Dec 28, 2026–Jan 3, 2027", "Jan 4–Dec 27, 2027"]);
   assert.equal(await page.locator("#play-choice").inputValue(), "current/" + "1".repeat(32));
   assert.equal(await page.locator(".home [data-action=stop]").count(), 0);
   assert.equal(await button("Turn off lighting").isEnabled(), true);
@@ -1239,29 +1246,35 @@ test("touch navigation leaves the native dropdown closed on all three pickers", 
   assert.deepEqual(await page.evaluate(() => window.commands.map(m => m.op)), ["load","load","save"]);
 });
 
-test("Home calculates upcoming annual dates in the HA time zone and ignores disabled starts", async (t) => {
-  // Given a regular year before a leap day, in a time zone one day behind UTC.
+test("Home shows the HA calendar during manual playback and refreshes on a date change", async (t) => {
+  // Given a manual show, no current schedule and an upcoming single day.
   const { page, click } = await designer(t, {clock:true});
-  await page.clock.setFixedTime(new Date("2027-01-01T01:00:00Z"));
   await click("Cancel");
   await page.evaluate(() => {
-    const panel = document.querySelector("gemstone-roofline-studio");
-    panel.hass = {...panel._hass, config:{time_zone:"America/Los_Angeles"}};
     const data = window.workspace;
-    const preset = {shows:[], annual:true, start:"2024-02-29", end:"2024-03-01"};
-    data.schedules = {
-      a:{...preset, name:"Leap day"}, b:{...preset, name:"Today",start:"2024-01-01"},
-      c:{...preset, name:"Disabled",enabled:false,start:"2024-01-02"},
-    };
+    data.session = { kind:"show", manual:true, show_name:"Manual show", token:"e".repeat(32) };
+    data.schedules = { a:{name:"Leap day", shows:[], annual:true, start:"2024-02-29", end:"2024-02-29"} };
+    data.selection = {date:"2028-02-28", current:null, eligible:[]};
+    data.calendar = {current:null, upcoming:{key:"a", start:"2028-02-29", end:"2028-02-29"}};
   });
-  // When Home opens it uses the next local date, even if UTC is already a day ahead.
   await reloadWorkspace(page);
   await click("Home");
-  assert.match(await page.locator(".calendar").innerText(), /2027-01-01/);
-  // Then the next leap day is selected once the other annual schedule is disabled.
-  await page.evaluate(() => {window.workspace.schedules.b.enabled=false});
-  await reloadWorkspace(page);
-  assert.match(await page.locator(".calendar").innerText(), /2028-02-29/);
+  const names = page.locator(".calendar strong");
+  assert.deepEqual(await names.allTextContents(), ["None", "Leap day"]);
+  assert.equal(await page.locator(".calendar .dates").innerText(), "Feb 29, 2028");
+  // When HA rolls the calendar forward without a new revision or playback.
+  await page.evaluate(async () => {
+    const data = window.workspace;
+    data.selection = {date:"2028-02-29", current:"a", eligible:["a"]};
+    data.calendar = {current:data.calendar.upcoming, upcoming:null};
+    await document.querySelector("gemstone-roofline-studio").editor.act("sync");
+  });
+  // Then the same occurrence moves to Current without a duplicate Upcoming card.
+  assert.deepEqual(await names.allTextContents(), ["Leap day"]);
+  assert.equal(await page.locator(".calendar .dates").innerText(), "Feb 29, 2028");
+  assert.equal(await page.locator(".calendar").getByText("Upcoming").count(), 0);
+  assert.equal(await page.locator("[data-now] h2").innerText(), "Manual show");
+  assert.deepEqual(await page.evaluate(() => window.commands.map(m => m.op)), ["load","load","status","load"]);
 });
 
 test("Show Zones suggest whole and partial runs without importing or writing automatically", async (t) => {
