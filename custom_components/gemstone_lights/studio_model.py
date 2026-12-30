@@ -17,7 +17,9 @@ from .studio_timings import controller, mark
 
 KEY = vol.All(str, vol.Match(r"^[0-9a-f]{32}\Z"))
 NAME = vol.All(str, str.strip, vol.Length(min=1, max=80))
-EFFECTS = [effect for effect in ANIMATIONS if effect != "motionless"]
+# Motionless is a native zone palette. Studio Static has no animation key
+# and compiles to individual static pixels instead.
+EFFECTS = list(ANIMATIONS)
 # Conservative Hub2 limit based on pattern readback. Keep Studio names intact.
 CONTROLLER_NAME_BYTES = 31
 

@@ -1,6 +1,6 @@
 import { colourWord, colourLevel } from "./designer.js";
 import { rgb, track } from "./geometry.js";
-import { gestures, installation, lamp, nearest, project } from "./scene.js";
+import { gestures, hasMotion, installation, lamp, nearest, project } from "./scene.js";
 
 export const designerStyles = `
   .designer-head {padding:4px 0 8px;margin:0 0 4px}
@@ -191,7 +191,7 @@ export function icon(key) {
 export function showThumbnail(groups) {
   const colors = groups.flatMap(g => g.colors.map((word,i) => colourWord(word,colourLevel(g,i))));
   if (!colors.length) colors.push(0);
-  const points = groups.some((g) => g.animation)
+  const points = groups.some(hasMotion)
     ? [31, 26, 21, 16, 11, 16, 21, 26, 21, 16, 21, 26, 31]
     : Array(13).fill(22);
   const lamps = points.map((y, i) => {
@@ -360,7 +360,7 @@ export function paintPreview(dock, data, show, group, camera, name, edit) {
   const tune = dock.querySelector("[data-action=tuneBulb]");
   if (tune) tune.hidden = !interactive;
   const styles = full ? show.groups : [group];
-  const animated = styles.some(g => g.animation && !["accent","gradient"].includes(g.animation));
+  const animated = styles.some(hasMotion);
   const parts = new Map();
   let missing = 0;
   for (const style of styles) for (const target of style.targets) {

@@ -3,7 +3,7 @@ import {
   changePalette, colourLevel, colourWord, combinations, compass, facing, fingerprint,
   groupTitle, overlaps, planSelection, setColourLevel, turn,
 } from "./designer.js";
-import { selectElevation } from "./scene.js";
+import { hasMotion, selectElevation } from "./scene.js";
 import { cameraControls, designerStyles, drawSite, icon, paintPreview, showThumbnail, stopPainting } from "./preview.js";
 import { bulbRanges, suggestedZones, uniqueZoneName, zoneForGroup, zoneLink, zoneSections } from "./show_zones.js";
 
@@ -415,7 +415,7 @@ export function nextSeason(schedules, today) {
 // Categories are for browsing only. Saved groups retain the original native effect ID.
 const stationary = new Set([
   "accent", "eyeball", "fade", "flicker", "glitch", "glitter", "isofade",
-  "multipulse", "pulse", "starry", "sway", "tremor",
+  "motionless", "multipulse", "pulse", "starry", "sway", "tremor",
 ]);
 const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Stationary" : "Moving";
 const effectDefaults = {
@@ -1272,7 +1272,7 @@ export class StudioEditor {
     const choices = profiles.map((p, i) => [String(i), p.name]);
     const shows = Object.entries(this.data.shows).map(([id, show]) => [id, show.name])
       .sort((a, b) => byName.compare(a[1], b[1]));
-    const canSetSpeed = show => show?.allow_speed && show.groups.some(g => g.animation);
+    const canSetSpeed = show => show?.allow_speed && show.groups.some(hasMotion);
     const profile = profiles[this.selected];
     const start = settings.mode === "fixed" ? String(settings.selected) : settings.mode;
     const on = this.field("On activation", start, (v) => {
@@ -1377,7 +1377,7 @@ export class StudioEditor {
     const show = this.page === "Editor" ? this.item : null;
     const schedule = show ? this.data.schedules[this.previewSchedule] : this.item;
     const summary = show ? [show.allow_direct !== false ? "Direct activation" : "Schedules only",
-      show.allow_brightness && "Brightness", show.allow_speed && show.groups.some(g => g.animation) && "Speed"]
+      show.allow_brightness && "Brightness", show.allow_speed && show.groups.some(hasMotion) && "Speed"]
       : [schedule.enabled ? "Automatic & manual" : "Manual only"];
     const count = Object.keys(this.item.properties ?? {}).length;
     if (count) summary.push(`${count} attribute${count === 1 ? "" : "s"}`);
@@ -1392,7 +1392,7 @@ export class StudioEditor {
     const permissions = show
       ? this.field("Direct activation", item.allow_direct !== false, v => item.allow_direct = v, "checkbox") +
         this.bind(item, "allow_brightness", "Brightness override", "checkbox") +
-        (item.groups.some(g => g.animation) ? this.bind(item, "allow_speed", "Speed override", "checkbox") : "")
+        (item.groups.some(hasMotion) ? this.bind(item, "allow_speed", "Speed override", "checkbox") : "")
       : this.bind(item, "enabled", "Automatic selection and activation", "checkbox");
     const fields = this.data.fields ?? [];
     const choices = show ? Object.entries(this.data.schedules)
@@ -2239,7 +2239,7 @@ export class StudioEditor {
     const title = this.main.querySelector('[data-fold="animation"] [data-title]');
     if (title) title.textContent = `Animation · ${g.animation ? effectName(g.animation) : "Static"}`;
     summary("animation", g.animation
-      ? `${modeOf(g.animation)} · Speed ${g.speed} · ${g.reverse ? "Reverse" : "Forward"} ${dot(g.background ?? 0, "Background ")}`
+      ? `${modeOf(g.animation)}${hasMotion(g) ? ` · Speed ${g.speed}` : ""} · ${g.reverse ? "Reverse" : "Forward"} ${dot(g.background ?? 0, "Background ")}`
       : g.colors.length === 1 ? "Fixed colour" : g.mirror_colors ? "Mirrored palette" : "Repeating palette");
     for (const row of this.main.querySelectorAll(".palette-row")) {
       const key = row.dataset.word, word = colourValue(g, key);
@@ -2731,11 +2731,12 @@ export class StudioEditor {
         actionPicker: true, view: true,
         items: this.effectsFor(mode).map((e) => [e, effectName(e)]),
       })}
-      ${this.bind(group, "speed", "Speed", "number")}
+      ${hasMotion(group) ? this.bind(group, "speed", "Speed", "number") : ""}
       ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
-      ${this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
+      ${group.animation === "motionless" ? hint("Fixed palette in native zone order.") :
+        this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
       ${this.nativeSettings(group)}
-      ${hint("Background behaviour depends on the effect.")}
+      ${group.animation === "motionless" ? "" : hint("Background behaviour depends on the effect.")}
       ${hint("Choose a native zone under Zones & bulbs. Up to four zones per controller can play effects.")}`
       : hint("Use Zones & bulbs for fixed colours, spacing and symmetry.");
     return this.fold("animation", "Animation", modes + help + settings);

@@ -123,6 +123,8 @@ const wave = n => .5 + .5 * Math.sin(n * 2 * Math.PI);
 const mix = (a, b, t) => [0,8,16,24].reduce((color, shift) =>
   color + Math.round(((a >>> shift) & 255) * (1 - t) + ((b >>> shift) & 255) * t) * 2 ** shift, 0);
 
+export const hasMotion = group => !!group.animation && !["accent", "motionless"].includes(group.animation);
+
 // Native firmware timing isn't available. Sample smooth, repeatable effects
 // from a common time, including when only one wall of a pattern is visible.
 export function sample(group, index, seconds) {
@@ -136,53 +138,129 @@ export function sample(group, index, seconds) {
   if (!animation) return color(group.mirror_colors ? Math.min(index, length - 1 - index) : index);
   const i = group.reverse ? length - 1 - index : index;
   const t = seconds * (.14 + (group.speed ?? 128) / 135);
-  const x = i / Math.max(1, length - 1), phase = x - t / 4;
-  const seed = noise(i), base = color(i);
-  const light = gain => mix(background, base, gain);
+  const x = i / Math.max(1, length - 1);
+  const base = color(i);
+  const light = (gain, hue = base) => mix(background, hue, gain);
   const gradient = n => mix(color(n), color(n + 1), fract(n));
+  // Use a position in zone bulbs for travelling repeats. A longer zone sees
+  // more repeats, while a single pass such as Around takes longer to finish.
+  const step = t * 2.5;
+  const width = Math.min(12, Math.max(3, length / colors.length));
   switch (animation) {
-    case "accent": return base;
-    case "tremor": return light(1 - (settings.intensity ?? 65) / 100 * wave(t * 2 + seed));
-    case "glitter": case "starry": case "flicker": {
-      const rate = animation === "starry" ? .48 : animation === "glitter" ? 1.25 : 2;
-      const sparkle = wave(t * rate * (.7 + seed) + seed * 9);
-      return light(animation === "flicker" ? .42 + sparkle * .58 : sparkle ** 6);
+    case "motionless": return base;
+    case "accent": return i % 3 === 0 ? color(i / 3) : background;
+    case "chase": return color(i - Math.floor(step));
+    case "around": return color((step - i) / length);
+    case "marquee": {
+      const repeat = Math.max(3, colors.length);
+      const slot = (Math.floor(step * repeat) + repeat - i % repeat) % repeat;
+      return slot < colors.length ? color(slot) : background;
     }
-    case "glitch": return light(noise(i + Math.floor(t * 5) * 147) > .72 ? .95 : .12);
+    case "sway": return light(.77 + .23 * wave(t * .48 + noise(i)));
+    case "eyeball": {
+      const size = Math.min(10, length);
+      const position = i % size;
+      if (position >= size - 1 && size > 3) return background;
+      const center = size > 3 ? (size - 2) / 2 : (size - 1) / 2;
+      const pupil = center + (wave(t / 3) - .5) * center;
+      if (size >= 3 && Math.abs(position - pupil) <= .5) return background;
+      const iris = color(Math.floor(i / size) + t / 3);
+      return Math.abs(position - pupil) < Math.max(1.5, center * .65) ? iris : mix(iris, 0xffffff, .76);
+    }
+    case "tremor": {
+      const patch = Math.floor(i / 2);
+      const dip = noise(patch + 79 * Math.floor(t * 8));
+      return light(1 - (settings.intensity ?? 65) / 100 * dip);
+    }
+    case "glitter": {
+      const seed = noise(i);
+      const age = fract(t * (.7 + seed) + seed * 9);
+      return light((1 - age) ** 5);
+    }
+    case "starry": return light(wave(t * .4 + noise(i)) ** 3);
+    case "flicker": {
+      const tick = Math.floor(t * 8);
+      const flash = noise(tick);
+      return light(flash < .25 ? flash : .8 + flash * .2, color(t / 2));
+    }
+    case "glitch": {
+      const tick = Math.floor(t * 5);
+      const patch = Math.floor((i + tick % 3) / 3);
+      return noise(patch + tick * 147) > .72 ? color(tick + patch) : background;
+    }
     case "fireworks": {
       const count = Math.min(length, settings.count ?? 3);
-      const sector = Math.min(count - 1, Math.floor(x * count));
+      const sector = Math.floor(i * count / length);
+      const start = Math.ceil(sector * length / count);
+      const span = Math.ceil((sector + 1) * length / count) - start - 1;
       const time = fract(t * .5 + sector / count);
-      const pos = x * count - sector, end = (settings.travel ?? 70) / 100;
-      if (time < .45) return mix(background, settings.rocket_color == null ? base : colourWord(settings.rocket_color, colourLevel(group, "rocket")),
-        Math.max(0, 1 - Math.abs(pos - end * time / .45) * 6));
+      const end = span * (settings.travel ?? 70) / 100;
+      const pos = i - start;
+      if (time < .45) {
+        const rocket = settings.rocket_color == null ? base : colourWord(settings.rocket_color, colourLevel(group, "rocket"));
+        return light(Math.max(0, 1 - Math.abs(pos - end * time / .45)), rocket);
+      }
       const burst = (time - .45) / .55;
-      const shine = Math.max(0, 1 - Math.abs(Math.abs(pos - end) - burst * .78) * 4);
+      const distance = Math.abs(Math.abs(pos - end) - burst * span * .78);
+      const shine = Math.max(0, 1 - distance / Math.max(1, span * .2));
       return light(shine * (1 - burst) ** .5);
     }
-    case "fade": case "smooth": return gradient(t * .65);
-    case "isofade": return gradient(t + seed * colors.length);
-    case "pulse": return light(wave(t));
-    case "multipulse": return light(wave(t + i / 6));
-    case "gradient": return gradient(x * (colors.length - 1));
-    case "gradient_wave": return gradient(phase * colors.length);
-    case "spectrum": {
-      const hue = fract(phase) * 6;
-      const hues = [255,65535,65280,16776960,16711680,16711935,255];
-      return mix(hues[Math.floor(hue)], hues[Math.ceil(hue)], fract(hue));
+    case "fade": return gradient(t * .65);
+    case "isofade": return i % 3 ? background : gradient(t * .65);
+    case "pulse": return light(wave(t * .325 - .25), color(t * .325));
+    case "multipulse": return light(wave(t * .325 - .25));
+    case "gradient": return gradient((i - step) / width);
+    case "gradient_wave": {
+      const band = (i - step) / width;
+      return light(.28 + .72 * wave(band), gradient(band));
     }
-    case "spotlight": case "eyeball": case "sway":
-      return light(Math.max(0, 1 - Math.abs(x - wave(t / 3)) * (animation === "spotlight" ? 5 : 9)));
-    case "wave": return light(wave(phase * 3));
-    case "ghost": return light(wave(phase) ** 4);
-    case "stretch": return color(i / (1 + wave(t / 3) * 5));
-    case "stack": return x < fract(t / 3) ? base : background;
-    case "flow": return gradient(i / 5 - t);
-    case "around": return color(phase * Math.max(2, colors.length));
-    case "pyramid_chase": return light(wave(Math.abs(x - .5) * 4 - t));
-    case "pacman": return fract(phase) < .5 ? base : background;
-    case "marquee": return light(fract(i / 3 - t) < .4 ? 1 : .08);
-    default: return light(fract(i / 9 - t) ** 3);
+    case "spectrum": {
+      const band = (i - step) / width;
+      return gradient(Math.floor(band) + Math.max(0, 2 * fract(band) - 1));
+    }
+    case "smooth": {
+      const band = (i - step) / width;
+      const edge = Math.min(1, fract(band) * 5, (1 - fract(band)) * 5);
+      return light(edge, color(band));
+    }
+    case "spotlight": {
+      const location = Math.floor(noise(Math.floor(t)) * length);
+      return light(Math.max(0, 1 - Math.abs(i - location) / 3), color(t));
+    }
+    case "wave": {
+      const band = (step - i) / width;
+      return light((1 - fract(band)) ** 1.4, color(band));
+    }
+    case "ghost": {
+      const glow = Math.max(0, 1 - 7 * Math.abs(x - fract(t / 4)));
+      return mix(color(t / 4), 0xffffff, glow);
+    }
+    case "stretch": {
+      const size = 1 + wave(t / 4) * width;
+      return color(i / size + t / 4);
+    }
+    case "stack": {
+      const pieces = Math.min(12, length);
+      const position = Math.floor(i * pieces / length);
+      const settled = Math.floor(step) % (pieces + 1);
+      const remaining = pieces - settled;
+      if (position >= remaining) return color(pieces - position - 1);
+      return position === Math.floor(fract(step) * remaining) ? color(settled) : background;
+    }
+    case "flow": {
+      const head = Math.floor(step * 3) % (length * 2);
+      return i <= head && i > head - length ? color(head - i) : background;
+    }
+    case "pyramid_chase": {
+      const band = (i - step) / width;
+      return light(1 - Math.abs(fract(band) - .5) * 1.6, color(band));
+    }
+    case "pacman": {
+      const pass = t / 3;
+      const cleared = (i + .5) / length < fract(pass);
+      return cleared === (Math.floor(pass) % 2 === 0) ? background : color(i + pass / 2);
+    }
+    default: return base;
   }
 }
 
