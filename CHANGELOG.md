@@ -1,12 +1,20 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.20
+
+- Remove the five-second account refresh after Studio verifies playback or restoration directly. Ordinary optimistic HA commands keep their follow-up check.
+- Keep regular playback checks. Read stable LAN settings every five minutes during routine polling, on demand and after reconnecting. Studio still checks the live layout and owner before writing.
+- Allow a pending background read up to 450 ms to finish when Studio needs the controller. Skip the rest of that poll on the busy controller.
+- Inspect **Background reads** under Setup → Controllers → Playback timings. The export distinguishes HTTP errors, timeouts and reads interrupted for playback. No extra probes are required.
+- [Upgrade to RC20](ROOFLINE_STUDIO.md#upgrade-to-rc20). Back up first and restart Home Assistant after installation. RC19 libraries need no conversion.
+
 ## Roofline Studio 1.9.0-rc.19
 
 - Speed up show switches on the same controllers. Studio checks the layout and current owner on every hub. A recent check under the same lock can now serve as the final comparison after the recovery record is saved.
 - Send compact LAN commands. Give mixed static and animated designs a short settling interval after acknowledgement. A matching read after a lost reply no longer needs a second verification.
 - Show **Accepted** while Studio verifies playback. Setup → Controllers → Playback timings separates dispatch, acknowledgement and total time. Only a direct read confirms the controller state.
 - Give a previously healthy controller one early retry after a server error on a state poll. Interactive playback can recheck a configured LAN connection during backoff.
-- [Upgrade to RC19](ROOFLINE_STUDIO.md#upgrade-to-rc19). Back up first and restart Home Assistant after installation. RC18 libraries need no conversion.
+- [Upgrade to RC19](https://github.com/shaunpeet-personal/ha-gemstone-lights/blob/1.9.0-rc.19/ROOFLINE_STUDIO.md#upgrade-to-rc19). Back up first and restart Home Assistant after installation. RC18 libraries need no conversion.
 
 ## Roofline Studio 1.9.0-rc.18
 
