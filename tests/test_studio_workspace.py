@@ -2257,6 +2257,85 @@ async def test_share_offline_still_checks_zones(workspace, vendor, loaded_entry)
     assert not vendor.writes
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "outage",
+        "transient",
+        "disabled",
+        "old_failures",
+        "cloud_down",
+        "cooldown",
+        "active",
+    ],
+)
+async def test_fast_preview_recovery(workspace, vendor, hass, entry, freezer, case):
+    # Given a controller with optional accelerated preview recovery.
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {
+            "auto_recovery": case != "disabled",
+            "fast_preview_recovery": True,
+            "recovery_delay_minutes": 5,
+            "recovery_cooldown_minutes": 15,
+        },
+    )
+    await hass.async_block_till_done()
+    device = entry.runtime_data
+    (key,) = (await workspace())["controllers"]
+    if case == "cooldown":
+        await device.async_soft_reboot("hub")
+        freezer.tick(timedelta(seconds=100))
+        await device.async_refresh()
+    if case == "active":
+        started = await workspace("preview", value=design(key))
+    vendor.writes.clear()
+    vendor.failures["/device-state/currently-playing"] = 503
+    if case == "old_failures":
+        for _ in range(3):
+            await device.async_refresh()
+            freezer.tick(timedelta(seconds=61))
+    if case == "cloud_down":
+        vendor.cloud_offline = True
+    # When a live preview fails to start, or a running preview loses LAN.
+    if case == "active":
+        await device.async_refresh()
+    else:
+        await workspace("preview", value=design(key), error="studio_error")
+    await elapse(hass, freezer, 1)
+    if case == "transient":
+        vendor.failures.clear()
+    for _ in range(2):
+        await elapse(hass, freezer, 11)
+    assert not vendor.writes
+    await elapse(hass, freezer, 11)
+    # Then a new 30-second window is required even with old failures.
+    history = device.poll_diagnostics("hub")
+    expected = case in ("outage", "active", "old_failures")
+    assert [w[2] for w in vendor.writes] == (
+        ["/deviceControl/softReboot"] if expected else []
+    )
+    if expected:
+        assert history["counts"]["preview_probe"] >= 3
+        assert any(
+            e.get("preview") and e["event"] == "reboot_check"
+            for e in history["recovery"]
+        )
+    if case == "disabled":
+        assert not history["policy"]["fast_preview"]
+    if case == "transient":
+        assert any(e["event"] == "preview_probe_ok" for e in history["recovery"])
+    vendor.cloud_offline = False
+    vendor.failures.clear()
+    await elapse(hass, freezer, 100)
+    if case == "active":
+        await workspace("stop", token=started["session"]["token"])
+    # A failed start must never replay itself once the hub comes back.
+    assert (await workspace())["session"] is None
+    assert not any(w[2].endswith("/play") and case != "active" for w in vendor.writes)
+
+
 async def two_controller_rotation(workspace, vendor, hass, loaded_entry):
     await add_controller(vendor, loaded_entry, hass)
     one, two = (await workspace())["controllers"]
