@@ -1457,6 +1457,14 @@ export class StudioEditor {
 
   rotation() {
     const item = this.item;
+    const members = (item.lighting ? [] : item.shows).map(key =>
+      new Set(this.data.shows[key]?.groups.flatMap(parts).map(part => part.controller)));
+    const controllers = [...new Set(members.flatMap(set => [...set]))];
+    const offNotice = i => {
+      const off = controllers.filter(key => !members[i].has(key))
+        .map(key => this.data.controllers[key]?.name ?? "Missing controller");
+      return off.length ? hint("Off during this show · " + off.join(", ")) : "";
+    };
     item.order ??= "ordered";
     const random = item.order === "random";
     item.enabled ??= true;
@@ -1495,6 +1503,7 @@ export class StudioEditor {
             key,
             i,
           ) => `<div class="member"><b>${random ? "" : `${i + 1}. `}${escape(this.data.shows[key]?.name ?? "Missing show")}</b>
+        ${offNotice(i)}
         ${actions(
           this.editMember(key),
           !random && i ? button("Move up", "up", i) : "",
@@ -1503,7 +1512,7 @@ export class StudioEditor {
         )}</div>`,
         )
         .join("")}
-      <h2>Add a show</h2>${hint("Choose shows that use the same controllers.")}
+      <h2>Add a show</h2>
       ${this.data.categories?.length ? this.field("Filter by category", this.memberCategory ?? "", value => {
         this.memberCategory = value;
         this.render();

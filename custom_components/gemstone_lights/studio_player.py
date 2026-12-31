@@ -25,6 +25,7 @@ from .studio_library import (
     plan,
     preflight,
     preflight_frames,
+    schedule_controllers,
     targets,
 )
 from .studio_model import (
@@ -93,10 +94,28 @@ def next_member(schedule, previous):
     return remaining.pop(), remaining
 
 
+def schedule_frame(commands, controllers):
+    """Explicitly darken omitted peers so an earlier effect cannot keep running."""
+    return {
+        **commands,
+        **{key: {"onState": False} for key in sorted(controllers - commands.keys())},
+    }
+
+
+def expected_frame(actual, command):
+    """Power-only Off retains the previous design. Keep its identity for ownership checks."""
+    if command["onState"]:
+        return command
+    return {**snapshot(actual), "onState": False}
+
+
 def intended_frames(session):
     """Include absent peers when preparing the next stage or a temporary overlay."""
     return {
-        **{key: claim["sent"] for key, claim in session["claims"].items()},
+        **{
+            key: claim["sent"] if claim["sent"]["onState"] else {"onState": False}
+            for key, claim in session["claims"].items()
+        },
         **{key: item["command"] for key, item in session.get("deferred", {}).items()},
     }
 
@@ -115,12 +134,14 @@ def overlay_static(base, commands):
         raise HomeAssistantError("Use the same controllers for temporary lighting.")
     result = deepcopy(commands)
     for key, out in result.items():
-        old = base[key]["architectural"]
+        old = base[key].get("architectural")
         new = out["architectural"]
-        if old.get("zonePatterns") or new.get("zonePatterns"):
+        if (old and old.get("zonePatterns")) or new.get("zonePatterns"):
             raise HomeAssistantError(
                 "Preserving unselected bulbs requires two static shows."
             )
+        if not old:
+            continue
         colors = {}
         for frame in (old, new):
             for group in frame["staticColors"]:
@@ -275,6 +296,8 @@ class StudioPlayer:
         commands = plan(
             self.library.data, "show", s["show_id"], descriptions(resolved), **options
         )[0]
+        if s.get("source"):
+            commands = schedule_frame(commands, s["claims"].keys())
         await self.replace_frame(commands, resolved, restart=True)
 
     async def write_journal(self, session):
@@ -368,7 +391,7 @@ class StudioPlayer:
             mark("layout_changed")
             return
         actual = await target.read_for_playback(
-            animated=bool(command["architectural"]["zonePatterns"])
+            animated=bool(command.get("architectural", {}).get("zonePatterns"))
         )
         if session.get("due") and session["due"] <= timestamp():
             return
@@ -406,8 +429,9 @@ class StudioPlayer:
             )
             self.changed()
             return
-        if owned != command:
-            updated = {**claim, "sent": command}
+        expected = expected_frame(actual, command)
+        if owned != expected:
+            updated = {**claim, "sent": expected}
             if owned:
                 updated["previous"] = owned
             session["claims"][key] = updated
@@ -417,6 +441,8 @@ class StudioPlayer:
             await target.write(actual, command)
         session = deepcopy(self.session)
         del session["deferred"][key]
+        if not command["onState"]:
+            session["claims"][key].pop("previous", None)
         await self.persist(session)
         mark("rejoined")
         self.changed()
@@ -529,6 +555,12 @@ class StudioPlayer:
         ):
             return {"state": "waiting" if device in waiting(session) else "idle"}
         if not session or (device is not None and device not in session["claims"]):
+            return {"state": "idle"}
+        if (
+            device is not None
+            and not session["restoring"]
+            and not session["claims"][device]["sent"]["onState"]
+        ):
             return {"state": "idle"}
         schedule = session["kind"] == "schedule"
         source = session.get("source")
@@ -798,6 +830,12 @@ class StudioPlayer:
             require_online=user is not None,
             **levels,
         )[0]
+        frame = schedule_frame(
+            frame,
+            schedule_controllers(
+                self.library.data, source, index, descriptions(resolved)
+            ),
+        )
         temporary = None
         if continuing and self.session.get("temporary"):
             previous = self.session["temporary"]
@@ -1016,6 +1054,9 @@ class StudioPlayer:
             schedule = data["schedules"][key]
             index, remaining = next_member(schedule, self.session if advance else None)
             seconds = schedule["minutes"] * 60
+            frames[index] = schedule_frame(
+                frames[index], {device for frame in frames for device in frame}
+            )
         await self.apply(
             kind,
             frames[index],
@@ -1190,14 +1231,16 @@ class StudioPlayer:
                     session["claims"][k] = {
                         **claim,
                         "previous": claim["sent"],
-                        "sent": commands[k],
+                        "sent": expected_frame(claim["sent"], commands[k]),
                     }
                 await self.write_journal(session)
 
             async def prepare(key, target):
                 mark("snapshot")
                 actual = await target.read_for_playback(
-                    animated=bool(commands[key]["architectural"]["zonePatterns"])
+                    animated=bool(
+                        commands[key].get("architectural", {}).get("zonePatterns")
+                    )
                 )
                 if handoff:
                     checked[key] = monotonic()
@@ -1255,14 +1298,14 @@ class StudioPlayer:
                     session["claims"][k] = {
                         **claim,
                         "previous": claim["sent"],
-                        "sent": command,
+                        "sent": expected_frame(observed[k], command),
                     }
                 else:
                     original = snapshot(observed[k])
                     preflight(original)
                     session["claims"][k] = {
                         "original": original,
-                        "sent": command,
+                        "sent": expected_frame(observed[k], command),
                         "counts": resolved[k].details["counts"].copy(),
                     }
             if restart and due is not None and due <= timestamp():
@@ -1284,9 +1327,7 @@ class StudioPlayer:
                             await target.coordinator.async_check_studio_layout(
                                 target.device, claim["counts"], animated=False
                             )
-                            await target.write(
-                                actual, {"onState": False}, power_only=True
-                            )
+                            await target.write(actual, {"onState": False})
             if handoff and not deferred:
                 self.session = session
                 self.arm()
@@ -1305,6 +1346,11 @@ class StudioPlayer:
             except asyncio.CancelledError:
                 await self.finish(resolved, rollback=not continuing)
                 raise
+            # Once Off was verified, switching the prior design back on is a
+            # new external action, including when its identity is unchanged.
+            for k, result in results.items():
+                if result is None and not commands[k]["onState"]:
+                    session["claims"][k].pop("previous", None)
             failures = [key for key in results if results[key] is not None]
             if (
                 independent

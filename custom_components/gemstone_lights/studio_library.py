@@ -20,6 +20,7 @@ from .studio_model import (
     MAP,
     SCHEDULE,
     SHOW,
+    check_counts,
     check_map,
     check_properties,
     compile_show,
@@ -29,6 +30,7 @@ from .studio_model import (
     show_selections,
     staged_shows,
 )
+from .studio_timings import mark
 
 DOCUMENTS = {
     "buildings": BUILDINGS,
@@ -110,7 +112,11 @@ class Target:
         except HomeAssistantError as err:
             raise HomeAssistantError(f"{self.details['name']} — {err}") from err
 
-    async def write(self, expected, state, *, power_only=False, checked_at=None):
+    async def write(self, expected, state, *, checked_at=None):
+        power_only = state == {"onState": False}
+        if power_only and not expected["onState"]:
+            mark("already_off")
+            return
         await self.coordinator.async_studio_write(
             self.device, expected, state, power_only=power_only, checked_at=checked_at
         )
@@ -230,15 +236,27 @@ def plan(library, kind, key, devices, **overrides):
         raise HomeAssistantError(
             "Show or schedule missing. Refresh the library."
         ) from err
-    if any(frame.keys() != frames[0].keys() for frame in frames):
-        raise HomeAssistantError(
-            "Every show in a rotation must use the same controllers."
-        )
     return frames
 
 
+def schedule_controllers(data, source, profile, devices):
+    """Own the union of a rotation or the selected profile, never unrelated devices."""
+    schedule = data["schedules"][source]
+    ids = schedule["shows"]
+    if profile is not None:
+        stages = schedule["lighting"]["profiles"][profile]["stages"]
+        ids = [step["show"] for step in stages.values() if "show" in step]
+    controllers = set()
+    for key in dict.fromkeys(ids):
+        for part in show_selections(data["shows"][key]):
+            device = part["controller"]
+            check_counts(part["counts"], devices.get(device))
+            controllers.add(device)
+    return controllers
+
+
 def check_everyday(data, settings, devices, changed_show=None):
-    """Check references, permissions and controller sets for every stage."""
+    """Check references, permissions and targets for every stage."""
     profiles = settings["profiles"]
     if profiles and settings["selected"] >= len(profiles):
         raise HomeAssistantError("Select an everyday profile.")
@@ -248,7 +266,6 @@ def check_everyday(data, settings, devices, changed_show=None):
         stages = [s for s in profile["stages"].values() if "show" in s]
         if changed_show and not any(s["show"] == changed_show for s in stages):
             continue
-        controllers = None
         checked = set()
         for step in stages:
             show = data["shows"].get(step["show"])
@@ -265,12 +282,7 @@ def check_everyday(data, settings, devices, changed_show=None):
             if step["show"] in checked:
                 continue
             checked.add(step["show"])
-            frame = plan(data, "show", step["show"], devices, require_online=False)[0]
-            if controllers is not None and frame.keys() != controllers:
-                raise HomeAssistantError(
-                    "Use the same controllers across all stages of a profile."
-                )
-            controllers = frame.keys()
+            plan(data, "show", step["show"], devices, require_online=False)
 
 
 def default_key(data):
@@ -624,24 +636,13 @@ class StudioLibrary:
             if section == "shows":
                 commands = compile_show(value, devices, require_online=False)
                 preflight_frames([commands])
-                # Even a one-show rotation or a single-stage profile must keep
-                # the same controllers until it releases its original claims.
-                if (
-                    active
-                    and active.get("source")
-                    and active.get("show_id") == key
-                    and commands.keys() != active["claims"].keys()
-                ):
-                    raise HomeAssistantError(
-                        "Stop this schedule before changing its controllers."
-                    )
                 for schedule_id, schedule in next_data["schedules"].items():
+                    running = active and active.get("source") == schedule_id
                     if "lighting" in schedule:
                         check_everyday(next_data, schedule["lighting"], devices, key)
                     elif key in schedule["shows"]:
                         # The timer preflights every member on each advance.
                         # Avoid interrupting it with an oversized edit.
-                        running = active and active.get("source") == schedule_id
                         options = active.get("options") if running else None
                         frames = plan(
                             next_data,
@@ -653,6 +654,18 @@ class StudioLibrary:
                         )
                         if running:
                             preflight_frames(frames)
+                    if running and key in schedule["shows"]:
+                        profile = (active.get("everyday") or {}).get("index")
+                        before = schedule_controllers(
+                            self.data, schedule_id, profile, devices
+                        )
+                        after = schedule_controllers(
+                            next_data, schedule_id, profile, devices
+                        )
+                        if before != after:
+                            raise HomeAssistantError(
+                                "Stop this schedule before changing its controllers."
+                            )
             elif section == "schedules":
                 if value.get("default"):
                     for other, schedule in collection.items():

@@ -927,6 +927,8 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._studio_client(device_id)
             await self._cloud_shutdown(device_id, claim)
             return None
+        if not actual["onState"] and (power_off or actual == claim["original"]):
+            return actual
         partial = actual == claim.get("partial")
         if not partial and not any(
             matches_playback(actual, claim[field])
