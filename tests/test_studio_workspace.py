@@ -2459,8 +2459,9 @@ async def test_mixed_profile_and_override(
     await studio_switch(hass, False)
 
 
+@pytest.mark.parametrize("reload_journal", [False, True])
 async def test_mixed_rotation_preserves_external_playback(
-    workspace, vendor, loaded_entry, hass, freezer
+    workspace, vendor, loaded_entry, hass, freezer, reload_journal
 ):
     # Given a two-controller rotation with a single-controller second member.
     await two_controller_rotation(workspace, vendor, hass, loaded_entry)
@@ -2480,6 +2481,10 @@ async def test_mixed_rotation_preserves_external_playback(
     # When another writer turns the previous design back on while that peer is dark.
     vendor.states["aux"]["onState"] = True
     vendor.writes.clear()
+    if reload_journal:
+        # Simulate an interrupted session by recovering only the durable journal.
+        await hass.data[PLAYER].initialize()
+        hass.data[PLAYER].arm()
     await elapse(hass, freezer, 121)
     # Then Studio releases it without overwriting that newer choice.
     assert vendor.states["aux"]["onState"] and not vendor.states["hub"]["onState"]
