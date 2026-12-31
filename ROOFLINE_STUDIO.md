@@ -841,6 +841,7 @@ the text from the prompt. The following actions require admin access.
 | `gemstone_lights.stop_current_schedule` | None | Turn off the automatic session's lights, even after midnight |
 | `gemstone_lights.start_everyday` | None | Start the eligible default schedule |
 | `gemstone_lights.stop_everyday` | None | Turn off the automated default schedule's lights |
+| `gemstone_lights.shutdown` | None | Power off Studio lighting, including manual playback, or retry a pending shutdown |
 | `gemstone_lights.set_stage` | `stage` | Change the active everyday stage |
 | `gemstone_lights.get_studio` | Response variable | Read the shared library, eligibility and playback |
 
@@ -852,6 +853,13 @@ current and everyday starts leave the active choice alone. Both automatic
 start actions accept an optional initial `stage` for Everyday. Targeted starts
 reject conflicting playback. Automation Stop actions affect only lights
 Studio still controls and cannot interrupt manual playback.
+
+For a direct handoff to the default schedule, pass the current
+`playback.show_id` as `replace_show_id` to `start_everyday`. The controller
+set must match. This can replace manual playback. Check `playback.manual`
+first if manual choices should take priority. A changed show ID, idle
+lights, a temporary start from idle, preview or pending recovery blocks
+the handoff. A show ID alone cannot distinguish two starts of the same show.
 
 To discover the library without a controller read, use this step in an HA
 script or automation.
@@ -901,12 +909,21 @@ references stay intact. The controller's own display may show the shorter label.
 Studio refuses starts when a controller
 reports an active timer, playlist or unsupported mode. Before writing, Studio
 checks all targets, the LAN payload size, current settings and restorable
-snapshots. It saves a private recovery journal first. Commands use LAN only
-and require readback. Studio retries a missed settings read once and
+snapshots. It saves a private recovery journal first. Playback uses LAN
+and requires readback. Studio retries a missed settings read once and
 allows up to three playback reads after an acknowledged write. These
 checks never resend the show.
 
-If the initial start fails partway through, Studio tries to undo its writes.
+During an automated schedule, stage or timed override, one controller
+losing LAN access can leave the others running. **Home** names missing
+controllers. The switch and `get_studio` expose `waiting_controllers`.
+Studio periodically checks for a recovered route. A returning controller
+can join the current frame without restarting the rotation if its layout
+and playback still match. A controller missed at startup can join from
+off. An unexpected design is left alone. Manual starts and previews
+still require all participating controllers.
+
+If a start fails partway through, Studio tries to undo its writes.
 When a controller starts from off, repeated reads must show the same
 previous design or pattern, including its ID and name, with only power
 changed. Studio checks again before sending a power-only Off. A power
@@ -918,7 +935,16 @@ A changed controller is left alone. Studio cannot prevent another HA automation,
 app or external scheduler from writing to the same controller. Avoid overlapping
 commands and pause competing triggers before testing.
 
-An unavailable controller stays pending. Retry after restoring connectivity,
+A pending power-off sets `shutdown_pending`. This distinguishes it from
+preview restoration. The switch and automatic recovery use LAN only.
+An administrator can explicitly call `gemstone_lights.shutdown` with
+`allow_cloud_off: true` to permit a cloud power-off if the LAN playback
+read fails. Studio requires a fresh cloud response matching the last
+sent design's ID, name and contents, then checks for an off response.
+Cloud reports may lag the hardware. This option never starts a design
+or restores a preview.
+
+An unavailable controller with outstanding cleanup stays pending. Retry after restoring connectivity,
 or wait for automatic retries with backoff. Reload or restart ends the
 session. Studio turns off regular playback, restores previews and
 identification, and retries any pending recovery. Starting

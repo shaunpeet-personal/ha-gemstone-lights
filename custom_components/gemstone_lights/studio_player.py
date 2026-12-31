@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
-from .coordinator import StudioPartialStart
+from .coordinator import StudioPartialStart, StudioUnavailable
 from .state import matches_playback, scale_color
 from .storage import GemstoneStore
 from .studio_library import (
@@ -93,6 +93,22 @@ def next_member(schedule, previous):
     return remaining.pop(), remaining
 
 
+def intended_frames(session):
+    """Include absent peers when preparing the next stage or a temporary overlay."""
+    return {
+        **{key: claim["sent"] for key, claim in session["claims"].items()},
+        **{key: item["command"] for key, item in session.get("deferred", {}).items()},
+    }
+
+
+def waiting(session):
+    return [
+        key
+        for key, item in session.get("deferred", {}).items()
+        if not item.get("released")
+    ]
+
+
 def overlay_static(base, commands):
     """Keep unselected static bulbs at their effective RGBW levels."""
     if base.keys() != commands.keys():
@@ -165,6 +181,8 @@ class StudioPlayer:
         self.entries = set()
         self.notice = None
         self.retry_delay = 30
+        self.rejoin_delay = 30
+        self.rejoin_at = None
 
     async def initialize(self):
         """A restart ends playback and retries only outstanding controller cleanup."""
@@ -215,6 +233,7 @@ class StudioPlayer:
             "mine": user == session["user"],
             "due": session.get("due"),
             "restoring": session["restoring"],
+            "waiting": waiting(session),
             "power_off": session["restoring"] and session["power_off"],
             "index": session["index"],
         }
@@ -228,6 +247,7 @@ class StudioPlayer:
             or s["user"] not in (None, user)
             or s["restoring"]
             or s.get("temporary")
+            or s.get("deferred")
             or (s["due"] is not None and s["due"] <= timestamp())
         ):
             return None
@@ -275,9 +295,20 @@ class StudioPlayer:
         if self.cancel:
             self.cancel()
             self.cancel = None
+        if not self.session or self.session["restoring"] or not waiting(self.session):
+            self.rejoin_at = None
+            self.rejoin_delay = 30
         if not self.session or not self.entries:
             return
         due = self.session.get("due")
+        if not self.session["restoring"] and waiting(self.session):
+            # If recovery and a rotation coincide, advance first and retry
+            # against the new member on the next tick.
+            if self.rejoin_at is None:
+                self.rejoin_at = timestamp() + self.rejoin_delay
+            elif self.rejoin_at <= timestamp():
+                self.rejoin_at = timestamp() + 1
+            due = min(due, self.rejoin_at) if due else self.rejoin_at
         if self.session["restoring"]:
             delay = self.retry_delay
         elif due:
@@ -314,6 +345,82 @@ class StudioPlayer:
             if self.session and not self.session["restoring"]:
                 await self.finish(resolved)
 
+    async def rejoin(self, resolved):
+        """Catch up only missing peers. Leave the rotation clock and other hubs alone."""
+        for key in waiting(self.session):
+            target = resolved.get(key)
+            # A cloud route already has its own background recovery probes.
+            if not target or not target.details["lan"]:
+                continue
+            with controller(key):
+                try:
+                    async with target.coordinator.studio_lock(target.device):
+                        await self.rejoin_one(key, target)
+                except HomeAssistantError:
+                    mark("rejoin_pending")
+
+    async def rejoin_one(self, key, target):
+        session = deepcopy(self.session)
+        item = session["deferred"][key]
+        command = item["command"]
+        claim = session["claims"].get(key)
+        if item["counts"] != target.details["counts"]:
+            mark("layout_changed")
+            return
+        actual = await target.read_for_playback(
+            animated=bool(command["architectural"]["zonePatterns"])
+        )
+        if session.get("due") and session["due"] <= timestamp():
+            return
+        if claim and matches_playback(actual, claim["sent"]):
+            owned = claim["sent"]
+        elif (
+            claim
+            and item.get("uncertain")
+            and "previous" in claim
+            and matches_playback(actual, claim["previous"])
+        ):
+            owned = claim["previous"]
+        elif not actual["onState"] and (
+            not claim
+            or (
+                item.get("uncertain")
+                and not claim["original"]["onState"]
+                and "previous" not in claim
+            )
+        ):
+            # A controller absent at start may join only from a safe idle state.
+            original = snapshot(actual)
+            preflight(original)
+            claim = {"original": original, "counts": item["counts"]}
+            owned = None
+        else:
+            # An external change permanently releases this peer for this run,
+            # even if it is subsequently turned off.
+            mark("owner_changed")
+            session["claims"].pop(key, None)
+            item["released"] = True
+            await self.persist(session)
+            self.notice = (
+                "Playback changed outside Studio. The controller was left alone."
+            )
+            self.changed()
+            return
+        if owned != command:
+            updated = {**claim, "sent": command}
+            if owned:
+                updated["previous"] = owned
+            session["claims"][key] = updated
+            item["uncertain"] = True
+            # Save both possible identities before attempting a delayed join.
+            await self.persist(session)
+            await target.write(actual, command)
+        session = deepcopy(self.session)
+        del session["deferred"][key]
+        await self.persist(session)
+        mark("rejoined")
+        self.changed()
+
     async def timer(self, now):
         async with self.timings.operation(self.lock, "timer"):
             if not (session := self.session):
@@ -322,6 +429,18 @@ class StudioPlayer:
                 mark("retry_restore")
                 self.retry_delay = min(900, self.retry_delay * 2)
                 await self.finish(targets(self.hass))
+                return
+            if (
+                self.rejoin_at
+                and self.rejoin_at <= now.timestamp()
+                and (not session.get("due") or session["due"] > now.timestamp())
+            ):
+                self.rejoin_delay = min(300, self.rejoin_delay * 2)
+                self.rejoin_at = None
+                try:
+                    await self.rejoin(targets(self.hass))
+                finally:
+                    self.arm()
                 return
             if self.blinking() and session["due"] > now.timestamp():
                 await self.alternate_endpoint()
@@ -403,6 +522,12 @@ class StudioPlayer:
     def playback(self, device=None):
         """Expose only shared IDs and playback progress, never claims or tokens."""
         session = self.session
+        if (
+            session
+            and device in session.get("deferred", {})
+            and not session["restoring"]
+        ):
+            return {"state": "waiting" if device in waiting(session) else "idle"}
         if not session or (device is not None and device not in session["claims"]):
             return {"state": "idle"}
         schedule = session["kind"] == "schedule"
@@ -411,6 +536,8 @@ class StudioPlayer:
         preset = self.library.data["schedules"].get(source, {})
         return {
             "state": "restoring" if session["restoring"] else session["kind"],
+            "waiting_controllers": waiting(session),
+            "shutdown_pending": session["restoring"] and session["power_off"],
             "manual": session["user"] is not None,
             "stage": (session.get("everyday") or {}).get("stage"),
             "profile": (session.get("everyday") or {}).get("name"),
@@ -501,6 +628,7 @@ class StudioPlayer:
         schedule_id=None,
         automatic=None,
         manual=False,
+        replace_show_id=None,
     ):
         """Select once per activation. A repeated automation cannot seize a manual session."""
         selection = self.selection()
@@ -530,7 +658,22 @@ class StudioPlayer:
                     raise HomeAssistantError("Choose a saved Everyday stage.")
                 _LOGGER.warning("Ignored Studio start with an invalid Everyday stage")
                 return
-        if self.session and not takeover:
+        if replace_show_id is not None:
+            # Compare under the player lock. A late schedule signal must not
+            # wake idle lights or supersede a different choice or a preview.
+            active = self.session
+            if (
+                not everyday
+                or not active
+                or active.get("show_id") != replace_show_id
+                or active["restoring"]
+                or active["kind"] in PREVIEW_SECONDS
+                or (active.get("temporary") or {}).get("idle")
+            ):
+                raise HomeAssistantError(
+                    "Playback changed. The default schedule was not started."
+                )
+        if self.session and not takeover and replace_show_id is None:
             if explicit:
                 raise HomeAssistantError(
                     "Studio is busy. Stop the active session first."
@@ -553,6 +696,7 @@ class StudioPlayer:
                 user=user,
                 takeover=takeover,
                 automatic=automatic,
+                replace_active=replace_show_id is not None,
             )
             if conflict:
                 self.notice = "Multiple schedules match. Playing the default."
@@ -585,6 +729,7 @@ class StudioPlayer:
             takeover=takeover,
             automatic=automatic,
             source=schedule_id,
+            replace_active=replace_show_id is not None,
         )
         if not started:
             return
@@ -636,6 +781,7 @@ class StudioPlayer:
         takeover=None,
         automatic=False,
         source,
+        replace_active=False,
     ):
         profile = self.library.data["schedules"][source]["lighting"]["profiles"][index]
         step = profile["stages"][stage]
@@ -645,7 +791,12 @@ class StudioPlayer:
             return False
         levels = stage_options(step, options)
         frame = plan(
-            self.library.data, "show", step["show"], descriptions(resolved), **levels
+            self.library.data,
+            "show",
+            step["show"],
+            descriptions(resolved),
+            require_online=user is not None,
+            **levels,
         )[0]
         temporary = None
         if continuing and self.session.get("temporary"):
@@ -677,6 +828,7 @@ class StudioPlayer:
             source=source,
             takeover=takeover,
             automatic=automatic,
+            replace_active=replace_active,
         )
         return True
 
@@ -723,7 +875,13 @@ class StudioPlayer:
             raise HomeAssistantError(
                 "Choose a shared show with direct HA activation enabled."
             )
-        commands = plan(self.library.data, "show", show_id, descriptions(resolved))[0]
+        commands = plan(
+            self.library.data,
+            "show",
+            show_id,
+            descriptions(resolved),
+            require_online=False,
+        )[0]
         active = {
             "show_id": show_id,
             "name": show["name"],
@@ -736,7 +894,7 @@ class StudioPlayer:
         if not session:
             await self.apply("show", commands, resolved, key=show_id, temporary=active)
             return
-        base = {key: claim["sent"] for key, claim in session["claims"].items()}
+        base = intended_frames(session)
         active.update(
             base=base,
             remaining_seconds=max(1, session["due"] - timestamp())
@@ -784,16 +942,18 @@ class StudioPlayer:
             active["base"], resolved, seconds=active.get("remaining_seconds")
         )
 
-    async def turn_off(self, resolved):
+    async def turn_off(self, resolved, *, allow_cloud_off=False):
         """Explicit switch Off may end manual lighting, never a preview or a foreign frame."""
         if not self.session:
             return
-        if self.session["kind"] in PREVIEW_SECONDS or self.session["restoring"]:
+        if self.session["kind"] in PREVIEW_SECONDS or (
+            self.session["restoring"] and not self.session["power_off"]
+        ):
             raise HomeAssistantError(
                 "Studio is busy. Finish preview or restoration first."
             )
         await self.persist({**self.session, "power_off": True, "restoring": True})
-        await self.finish(resolved)
+        await self.finish(resolved, allow_cloud_off=allow_cloud_off)
         if self.session:
             raise HomeAssistantError(
                 "Shutdown pending. Studio will retry when controllers respond."
@@ -811,6 +971,7 @@ class StudioPlayer:
         manual=False,
         takeover=None,
         automatic=False,
+        replace_active=False,
     ):
         data = await self.library.load()
         if kind == "schedule" and "lighting" in data["schedules"].get(key, {}):
@@ -824,14 +985,14 @@ class StudioPlayer:
                 manual=manual,
             )
         mark("compile")
-        # A cloud status from the last poll need not abort an owned rotation.
-        # Every advance still requires a fresh LAN snapshot, layout and match.
+        # Automated schedules may run on a subset. Each participating
+        # controller still needs a fresh LAN snapshot, layout and match.
         frames = plan(
             data,
             kind,
             key,
             descriptions(resolved),
-            require_online=not advance,
+            require_online=not advance and (kind != "schedule" or user is not None),
             **options,
         )
         if (
@@ -868,6 +1029,7 @@ class StudioPlayer:
             continuing=advance,
             takeover=takeover,
             automatic=self.session.get("automatic", False) if advance else automatic,
+            replace_active=replace_active,
         )
 
     async def apply(
@@ -892,6 +1054,7 @@ class StudioPlayer:
         source=None,
         takeover=None,
         automatic=False,
+        replace_active=False,
     ):
         """Acquire every snapshot and journal old and new identities before sending."""
         if token is not None:
@@ -906,14 +1069,18 @@ class StudioPlayer:
             ):
                 raise HomeAssistantError("Finish preview or restoration first.")
             continuing = True
+        if replace_active:
+            continuing = True
         if self.session and not continuing:
             raise HomeAssistantError(
                 "Studio is busy. Stop the active session before starting another."
             )
         if continuing and (
-            (self.session["kind"] != kind and not takeover)
+            (self.session["kind"] != kind and not takeover and not replace_active)
             or self.session["restoring"]
-            or (not takeover and commands.keys() != self.session["claims"].keys())
+            or (
+                not takeover and commands.keys() != intended_frames(self.session).keys()
+            )
         ):
             raise HomeAssistantError(
                 "Stop before changing the controllers or playback mode."
@@ -930,7 +1097,7 @@ class StudioPlayer:
             "temporary": temporary,
             "kind": kind,
             "token": self.session["token"]
-            if continuing and not takeover
+            if continuing and not takeover and not replace_active
             else uuid4().hex,
             "everyday": everyday,
             "source": key if kind == "schedule" else source,
@@ -967,6 +1134,22 @@ class StudioPlayer:
                     session[field] = self.session[field]
         self.notice = None
         self.retry_delay = 30
+        # Isolate transport failures only for unattended, multi-controller
+        # schedules, stages and timed overrides. Keep interactive edits atomic.
+        independent = (
+            len(commands) > 1
+            and user is None
+            and not restart
+            and (kind == "schedule" or everyday is not None or temporary is not None)
+        )
+        previous = self.session if continuing else None
+        deferred = session["deferred"] = {}
+        if previous and independent:
+            for k, item in previous.get("deferred", {}).items():
+                deferred[k] = {**item, "command": commands[k]}
+                if k in previous["claims"]:
+                    session["claims"][k] = previous["claims"][k]
+        active = commands.keys() - deferred.keys()
         mark("preflight", targets=len(commands))
         async with AsyncExitStack() as stack:
             routes = [t.coordinator.local_host(t.device) for t in resolved.values()]
@@ -978,6 +1161,8 @@ class StudioPlayer:
                         "More than one entry points to this controller. Resolve duplicate entries first."
                     )
                 preflight(commands[k])
+                if k not in active:
+                    continue
                 with controller(k):
                     await stack.enter_async_context(
                         target.coordinator.studio_lock(target.device)
@@ -988,6 +1173,7 @@ class StudioPlayer:
             # New targets, edits, overrides and previews keep the two-read path.
             handoff = (
                 continuing
+                and not deferred
                 and kind in ("show", "schedule")
                 and not restart
                 and not temporary
@@ -1018,8 +1204,25 @@ class StudioPlayer:
                 return actual
 
             try:
-                observed = await run_controllers(resolved, commands, prepare)
-                for actual in observed.values():
+                observed = await run_controllers(
+                    resolved, [k for k in commands if k in active], prepare
+                )
+                can_wait = independent and any(
+                    not isinstance(value, HomeAssistantError)
+                    for value in observed.values()
+                )
+                for k, actual in observed.items():
+                    if can_wait and isinstance(actual, StudioUnavailable):
+                        active.remove(k)
+                        deferred[k] = {
+                            "command": commands[k],
+                            "counts": resolved[k].details["counts"],
+                        }
+                        if previous and k in previous["claims"]:
+                            session["claims"][k] = previous["claims"][k]
+                        with controller(k):
+                            mark("deferred")
+                        continue
                     if isinstance(actual, HomeAssistantError):
                         raise actual
             except BaseException:
@@ -1027,6 +1230,8 @@ class StudioPlayer:
                     await self.write_journal(self.session)
                 raise
             for k, command in commands.items():
+                if k not in active:
+                    continue
                 if temporary and temporary["idle"] and observed[k]["onState"]:
                     raise HomeAssistantError(
                         "Another source is controlling these lights."
@@ -1074,7 +1279,7 @@ class StudioPlayer:
                             await target.write(
                                 actual, {"onState": False}, power_only=True
                             )
-            if handoff:
+            if handoff and not deferred:
                 self.session = session
                 self.arm()
             else:
@@ -1086,11 +1291,31 @@ class StudioPlayer:
                 )
 
             try:
-                results = await run_controllers(resolved, commands, send)
+                results = await run_controllers(
+                    resolved, [k for k in commands if k in active], send
+                )
             except asyncio.CancelledError:
                 await self.finish(resolved, rollback=not continuing)
                 raise
-            failures = [key for key in commands if results[key] is not None]
+            failures = [key for key in results if results[key] is not None]
+            if (
+                independent
+                and failures
+                and len(failures) < len(results)
+                and all(isinstance(results[k], StudioUnavailable) for k in failures)
+            ):
+                for k in failures:
+                    # Keep both possible identities until a new read resolves
+                    # the uncertain write. Never immediately replay the POST.
+                    deferred[k] = {
+                        "command": commands[k],
+                        "counts": resolved[k].details["counts"],
+                        "uncertain": True,
+                    }
+                    with controller(k):
+                        mark("deferred_write")
+                await self.persist(session)
+                failures = []
             if failures:
                 for key in failures:
                     if isinstance(results[key], StudioPartialStart):
@@ -1103,13 +1328,14 @@ class StudioPlayer:
                 raise HomeAssistantError(f"{name} — {err}") from err
             self.changed()
 
-    async def finish(self, resolved, *, rollback=False):
+    async def finish(self, resolved, *, rollback=False, allow_cloud_off=False):
         """End a session only on controllers that still match our last write."""
         session = deepcopy(self.session)
         if rollback:
             # A failed initial start must undo partial writes, even on retry.
             session["power_off"] = False
         session["restoring"] = True
+        session.pop("deferred", None)
         # Cleanup must still run if the disk fills after a successful Apply.
         # An older journal is always interpreted as recovery on startup.
         self.session = session
@@ -1121,7 +1347,10 @@ class StudioPlayer:
         async def finish_one(key, target):
             claim = claims[key]
             actual = await target.coordinator.async_studio_restore(
-                target.device, claim, power_off=power_off
+                target.device,
+                claim,
+                power_off=power_off,
+                allow_cloud_off=allow_cloud_off,
             )
             if actual is None:
                 mark("powered_off" if power_off else "restored")

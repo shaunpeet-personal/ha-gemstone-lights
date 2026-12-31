@@ -1063,6 +1063,7 @@ export class StudioEditor {
       session.override || session.show_name || session.name;
     const detail = !session || blocked ? "" : [session.override ? "Temporary" : session.manual ? "Manual" : "",
       schedule?.name ?? (session.kind === "schedule" ? session.name : ""), profile?.name, stage?.name].filter(Boolean).join(" · ");
+    const waiting = (session?.waiting || []).map(id => this.data.controllers[id]?.name).filter(Boolean);
     const timer = session?.due && session.kind !== "preview" && !session.restoring;
     const extra = !session?.mine || session.restoring ? "" : session.kind === "preview" ? idleWarning() :
       session.kind === "identify" ? button("Extend", "extend") : "";
@@ -1071,6 +1072,7 @@ export class StudioEditor {
       session?.kind === "identify" ? button("End identification", "stop") : "";
     this.main.querySelector("[data-now]").innerHTML = `<small>${session ? "Now playing" : "Studio"}</small>
       <h2>${escape(title)}</h2>${detail ? `<span>${escape(detail)}</span>` : ""}
+      ${waiting.length ? `<span>Waiting for ${escape(waiting.join(", "))}</span>` : ""}
       ${timer ? '<span role="timer"></span>' : ""}${extra}${recovery}`;
     this.updateHealth();
     this.countdown();

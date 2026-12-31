@@ -7,7 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
-from .coordinator import GemstoneCoordinator
+from .coordinator import GemstoneCoordinator, StudioUnavailable
 from .geometry import MAX_PIXELS
 from .local_api import GemstoneLocalApi, GemstoneLocalError
 from .storage import GemstoneStore
@@ -92,9 +92,9 @@ class Target:
             return await self.coordinator.async_read_local_playback(
                 self.device, retry=True
             )
-        except HomeAssistantError as err:
+        except StudioUnavailable as err:
             if self.details["can_retry"]:
-                raise HomeAssistantError(
+                raise StudioUnavailable(
                     "Controller is unavailable locally. Check Wi-Fi and Allow Local Commands."
                 ) from err
             raise
@@ -105,6 +105,8 @@ class Target:
                 self.device, self.details["counts"], animated=animated
             )
             return await self.read()
+        except StudioUnavailable as err:
+            raise StudioUnavailable(f"{self.details['name']} — {err}") from err
         except HomeAssistantError as err:
             raise HomeAssistantError(f"{self.details['name']} — {err}") from err
 

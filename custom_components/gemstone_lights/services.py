@@ -71,6 +71,19 @@ def register_services(hass):
         vol.Schema({vol.Required("show_id"): KEY}),
     )
 
+    async def shutdown(call):
+        player = hass.data[PLAYER]
+        async with player.timings.operation(player.lock, "shutdown"):
+            await player.turn_off(targets(hass), **call.data)
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        "shutdown",
+        shutdown,
+        vol.Schema({vol.Optional("allow_cloud_off"): bool}),
+    )
+
     async def run_studio(call):
         action, item = call.service.split("_", 1)
         kind = "show" if item == "show" else "schedule"
@@ -90,6 +103,7 @@ def register_services(hass):
                         everyday=item == "everyday",
                         stage=requested_stage(call.data, DEFAULT_STAGE),
                         options=options,
+                        replace_show_id=call.data.get("replace_show_id"),
                     )
                     return
                 await player.play_saved(
@@ -153,6 +167,11 @@ def register_services(hass):
                 {
                     **fields,
                     **(_STAGE_FIELDS if routed else {}),
+                    **(
+                        {vol.Optional("replace_show_id"): KEY}
+                        if kind == "everyday"
+                        else {}
+                    ),
                     vol.Optional("brightness_pct"): integer(0, 100),
                     vol.Optional("speed"): LEVEL,
                 }

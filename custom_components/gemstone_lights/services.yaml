@@ -48,6 +48,16 @@ set_stage:
       required: true
       selector: &stage_selector
         text:
+shutdown:
+  name: Shut down Studio lighting
+  description: Turn off Studio playback or retry a pending shutdown. Previews and restorations stay protected.
+  fields:
+    allow_cloud_off:
+      name: Allow verified cloud power off
+      description: If LAN is unavailable, allow a power-off request only when the cloud reports the same Studio design. Cloud reports can lag.
+      default: false
+      selector:
+        boolean:
 start_everyday:
   name: Start default schedule
   description: Start the eligible default schedule even if another schedule matches.
@@ -56,6 +66,11 @@ start_everyday:
       name: Starting stage
       description: Omit to use the first Everyday stage. An invalid name or ID cancels this start.
       selector: *stage_selector
+    replace_show_id:
+      name: Replace active show
+      description: Switch directly from this active show, including manual playback, using the same controllers. Leave idle lights alone.
+      selector:
+        text:
     brightness_pct:
       name: Brightness
       description: Used when a stage has no level and the show permits overrides.
