@@ -1223,6 +1223,14 @@ test("Home offers only contextual exits for temporary sessions and preserves ret
     await click(label);
     assert.equal(await page.locator("[data-now] h2").innerText(), "Off");
   }
+  // A partly running schedule still has a power control and names the missing controller.
+  const [waitingId, waitingName] = await page.evaluate(() => {
+    const [id, hub] = Object.entries(window.workspace.controllers)[0];
+    return [id, hub.name];
+  });
+  await session({kind:"schedule", token, name:"Demo", waiting:[waitingId]});
+  assert.ok((await page.locator("[data-now]").innerText()).includes("Waiting for " + waitingName));
+  assert.ok(await button("Turn off lighting").isEnabled());
   // When a power-off needs recovery, the user can retry without starting another show.
   await session({kind:"schedule", token, mine:true, restoring:true, power_off:true});
   assert.equal(await page.locator("[data-now] h2").innerText(), "Shutdown pending");

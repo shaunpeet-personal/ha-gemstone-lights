@@ -2257,6 +2257,212 @@ async def test_share_offline_still_checks_zones(workspace, vendor, loaded_entry)
     assert not vendor.writes
 
 
+async def two_controller_rotation(workspace, vendor, hass, loaded_entry):
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    for revision, item in enumerate((SHOW, SECOND)):
+        value = design(one, 101 + revision)
+        value["name"] = f"Member {revision}"
+        value["groups"] += design(two, 201 + revision)["groups"]
+        await workspace(
+            "save", section="shows", key=item, value=value, revision=revision
+        )
+    await workspace(
+        "save",
+        section="everyday",
+        revision=2,
+        value={"mode": "fixed", "selected": 0, "profiles": [everyday_profile(SHOW)]},
+    )
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        revision=3,
+        value={
+            "name": "Cycle",
+            "minutes": 2,
+            "order": "ordered",
+            "shows": [SHOW, SECOND],
+        },
+    )
+    return two
+
+
+async def lose_second(device, path):
+    if device == "aux":
+        raise TimeoutError
+
+
+@pytest.mark.parametrize("phase", ["start", "advance", "send"])
+async def test_partial_rotation_and_rejoin(
+    workspace, vendor, loaded_entry, hass, freezer, phase
+):
+    # Given two controllers on the same automated rotation.
+    two = await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    if phase == "start":
+        vendor.on_lan_request = lose_second
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    # When one controller is unreachable the other still plays the next member.
+    if phase == "send":
+        vendor.reject_local_writes.add("aux")
+    else:
+        vendor.on_lan_request = lose_second
+    await elapse(hass, freezer, 121)
+    before = (await studio_info(hass))["playback"]
+    assert before["state"] == "schedule" and before["show_id"] == SECOND
+    assert before["waiting_controllers"] == [two]
+    assert vendor.states["hub"]["architectural"]["name"] == "Member 1"
+    assert not any(w[0] == "cloud" for w in vendor.writes)
+    # Then the returning peer joins the current design without a global restart.
+    vendor.on_lan_request = None
+    vendor.reject_local_writes.clear()
+    freezer.tick(timedelta(seconds=8))
+    await loaded_entry.async_refresh()
+    vendor.writes.clear()
+    await elapse(hass, freezer, 31)
+    after = (await studio_info(hass))["playback"]
+    assert not after["waiting_controllers"] and before["due"] == after["due"]
+    assert [w[1] for w in vendor.writes] == ["aux"]
+    assert vendor.states["aux"]["architectural"]["name"] == "Member 1"
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_outage_rollover_and_foreign_owner(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given a peer still playing a previous member when the season ends.
+    two = await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    vendor.on_lan_request = lose_second
+    await elapse(hass, freezer, 121)
+    freezer.tick(timedelta(seconds=4))
+    # When HA hands off to the default stage, check the intended occurrence.
+    with pytest.raises(HomeAssistantError, match="Playback changed"):
+        await action(hass, "start_everyday", stage="overnight", replace_show_id=SHOW)
+    await action(hass, "start_everyday", stage="overnight", replace_show_id=SECOND)
+    active = (await studio_info(hass))["playback"]
+    assert active["default"] and active["stage"] == "overnight" and not active["manual"]
+    assert active["waiting_controllers"] == [two]
+    assert vendor.states["hub"]["architectural"]["brightness"] == 10
+    # Then recovery, stage changes and Off respect another writer.
+    vendor.on_lan_request = None
+    vendor.states["aux"] = {"onState": True, "color": 77}
+    freezer.tick(timedelta(seconds=8))
+    await loaded_entry.async_refresh()
+    vendor.writes.clear()
+    await elapse(hass, freezer, 31)
+    assert not (await studio_info(hass))["playback"]["waiting_controllers"]
+    await action(hass, "set_stage", stage="late")
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+    assert vendor.states["aux"] == {"onState": True, "color": 77}
+    assert all(w[1] == "hub" for w in vendor.writes)
+    with pytest.raises(HomeAssistantError, match="Playback changed"):
+        await action(hass, "start_everyday", stage="overnight", replace_show_id=SHOW)
+
+
+async def test_temporary_override_during_outage(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given an automated profile that can only reach one controller.
+    two = await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    vendor.on_lan_request = lose_second
+    await action(hass, "start_everyday", stage="overnight")
+    base = deepcopy(vendor.states["hub"])
+    freezer.tick(timedelta(seconds=4))
+    # When an override starts and expires during the outage.
+    await action(
+        hass, "start_override", show_id=SECOND, preserve_unselected=True, seconds=30
+    )
+    assert vendor.states["hub"]["architectural"]["brightness"] == 255
+    await elapse(hass, freezer, 31)
+    # Then the reachable controller returns to its exact stage, and the
+    # absent controller can only join that stage, never the expired override.
+    assert vendor.states["hub"] == base
+    assert (await studio_info(hass))["playback"]["waiting_controllers"] == [two]
+    vendor.on_lan_request = None
+    freezer.tick(timedelta(seconds=8))
+    await loaded_entry.async_refresh()
+    vendor.writes.clear()
+    await elapse(hass, freezer, 31)
+    assert [w[1] for w in vendor.writes] == ["aux"]
+    assert (
+        vendor.states["aux"]["architectural"]["brightness"]
+        == base["architectural"]["brightness"]
+    )
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+@pytest.mark.parametrize(
+    "fault", ["owned", "different", "cloud_down", "no_echo", "timer", "stale"]
+)
+async def test_explicit_shutdown_after_failed_stop(
+    workspace, vendor, loaded_entry, hass, freezer, fault
+):
+    # Given one pending power-off after the other controller has already stopped.
+    await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    if fault == "stale":
+        old_member = deepcopy(vendor.states["aux"])
+        await elapse(hass, freezer, 121)
+        vendor.states["aux"] = old_member
+    freezer.tick(timedelta(seconds=4))
+    vendor.on_lan_request = lose_second
+    with pytest.raises(HomeAssistantError, match="Shutdown pending"):
+        await studio_switch(hass, False)
+    assert (await studio_info(hass))["playback"]["shutdown_pending"]
+    assert not vendor.states["hub"]["onState"]
+    assert all(w[0] == "local" for w in vendor.writes)
+    if fault == "different":
+        vendor.states["aux"]["architectural"]["id"] = "changed"
+    elif fault == "timer":
+        vendor.states["aux"]["timerId"] = "external"
+    vendor.cloud_offline = fault == "cloud_down"
+    vendor.echo_writes = fault != "no_echo"
+    vendor.writes.clear()
+    # When an administrator explicitly permits a verified cloud power-off.
+    if fault == "owned":
+        await action(hass, "shutdown", allow_cloud_off=True)
+    else:
+        with pytest.raises(HomeAssistantError, match="Shutdown pending"):
+            await action(hass, "shutdown", allow_cloud_off=True)
+    # Then only confirmed shutdown clears the journal. A mismatched owner is never powered off.
+    assert vendor.writes == (
+        [("cloud", "aux", "/deviceControl/onState", {"onState": False})]
+        if fault in ("owned", "no_echo")
+        else []
+    )
+    assert vendor.states["aux"]["onState"] is (fault != "owned")
+    assert ((await studio_info(hass))["playback"]["state"] == "idle") is (
+        fault == "owned"
+    )
+    vendor.on_lan_request = None
+    vendor.cloud_offline = False
+    vendor.echo_writes = True
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_shutdown_cannot_replace_preview_restoration(
+    workspace, vendor, hass, freezer
+):
+    # Given a live preview that could not restore its original state.
+    (key,) = (await workspace())["controllers"]
+    started = await workspace("preview", value=design(key))
+    vendor.failures["/device-state/currently-playing"] = 503
+    await workspace("stop", token=started["session"]["token"])
+    # When HA requests shutdown with cloud access.
+    with pytest.raises(HomeAssistantError, match="restoration"):
+        await action(hass, "shutdown", allow_cloud_off=True)
+    # Then only the LAN preview was sent and normal retry restores the original state.
+    assert len(vendor.writes) == 1
+    vendor.failures.clear()
+    await elapse(hass, freezer, 31)
+    assert vendor.states["hub"]["colorB"]["value"] == 255
+
+
 async def test_uncertain_rotation_retains_ownership(workspace, vendor, hass, freezer):
     # Given an automatic schedule whose next write is applied but loses its reply.
     (key,) = (await workspace())["controllers"]
