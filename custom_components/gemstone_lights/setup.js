@@ -502,12 +502,12 @@ export const helpPage = `<h1>Help</h1>
     <p>Static colours follow your selection order. Effects require an exact match on the controller. Create any missing zone in the Gemstone app using the displayed numbers, then tap the refresh icon beside the link status. Names can differ.</p>
   </details>
   <details class="paper"><summary>Design and preview a show</summary>
-    <p>Add shared categories in Setup → Show Categories. Choose one in Full show. Collapse categories or filter them in Shows. A category has no effect on playback or schedules.</p>
+    <p>Add shared categories in Setup → Show Categories. Choose one on the Show tab. Collapse categories or filter them in Shows. A category has no effect on playback or schedules.</p>
     <p>Search Shows by name, group, effect or schedule. Choose a schedule to see its shows, or Unscheduled to find shows outside every schedule. Tap a row to edit. Preview opens the on-screen 3D view without operating the lights.</p>
-    <p>Save controls are at the top. A dot marks pending changes. Save draft keeps a private copy. Share show updates the library.</p>
-    <p>While a show plays, choose Share show and Save only to keep it running unchanged. Save &amp; restart applies your edits now. The rotation keeps its next change time. Another admin’s manual show and temporary overrides can only be saved.</p>
+    <p>Both tabs save the whole show. Save show adds it to Shows. Save private draft keeps it in your account. Use Save draft to continue working privately or Add to Shows to make a draft available for schedules.</p>
+    <p>For a shared show, Save changes updates the library. Save private copy leaves the shared version alone. During playback, Save only keeps the lights unchanged. Save &amp; restart applies your edits now and keeps the next change time.</p>
     <p>When a draft matches one shared title, choose whether to update that show in its schedules or create a separate copy.</p>
-    <p>Full show controls master brightness. Expand Home Assistant Integration to allow direct activation or overrides. Add a group for bulbs that share colours, relative brightness and animation.</p>
+    <p>Set master brightness and Home Assistant permissions on Show. Tap a group or open Groups to return to your last group. Use the arrows, group name or + to switch or add groups. Drag the grip to reorder colours. Tap the colour to edit it.</p>
     <p>Use Static to choose individual bulbs and their levels. Stationary → Motionless repeats a fixed palette across a complete native zone. Accent leaves gaps. Neither needs a speed.</p>
     <p>Use Review for overlaps. Replace keeps the uncovered bulbs as individual selections. Move &amp; add can also transfer bulbs from other groups. Check the remaining bulbs and any groups that will be removed. Undo reverses one step. Cancel discards the session. Done returns to the designer.</p>
     <p>One continuous chase across two slopes needs a single matching Gemstone zone. For separate starts, create separate groups. The summary shows the matching zones and animation slots.</p>
@@ -520,13 +520,14 @@ export const helpPage = `<h1>Help</h1>
   </details>
   <details class="paper"><summary>Schedules and custom attributes</summary>
     <p>Choose one Default schedule for dates with no unique match. Leave its dates blank for year-round use. A timed rotation changes shows after a set interval. Profiles and stages keep one profile until stopped. Each schedule has its own stages.</p>
-    <p>In Setup → Custom Attributes, add a name, a permanent lowercase key and a type. Set a default if needed. Expand Home Assistant Integration in Full show or a schedule. Choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults.</p>
+    <p>A rotation or profile controls the buildings used by any of its shows. If a show skips a controller, Studio turns it off for that show. Controllers outside the rotation or selected profile stay untouched.</p>
+    <p>In Setup → Custom Attributes, add a name, a permanent lowercase key and a type. Set a default if needed. Expand Home Assistant Integration on the Show tab or in a schedule. Choose Inherit or leave the value unchecked to use the next level. Show values take priority over schedule values, then Setup defaults.</p>
     <p>Preview as compares values for a shared show. Standalone uses no schedule. Choose a schedule or open the show with the pencil beside a saved rotation entry or profile stage. Changing this view leaves playback and saved values alone.</p>
     <p>Clear Automatic selection and activation in a schedule to keep it manual. Dates alone never start the lights.</p>
   </details>
   <details class="paper"><summary>Profiles and the Studio switch</summary>
     <p>In Schedules, open a schedule with Profiles and stages. Use Edit profiles and stages to name and order the signals shared by that schedule’s profiles. The first stage starts the lights. Adding a stage copies the last choice in each profile.</p>
-    <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides in Full show to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
+    <p>Add a profile and choose a show for each stage. To dim the same bulbs, keep the show and change brightness. To change bulbs or effects, choose another show. Enable overrides on the Show tab to set brightness or animation speed. Leave either blank to use the starting override or saved value. Choose No change to ignore a later signal.</p>
     <p>Choose one profile, pick randomly or advance in order on each start. Home Assistant controls timing with Set lighting stage. Send the stage name or its HA ID. The ID stays the same if you rename a stage. Unknown values leave the lights alone.</p>
     <p>Power starts the matching schedule. With no match or a tie it uses the eligible default. On Home, choose a show or schedule and tap Play for manual control. Select a staged schedule by name to choose a specific profile and stage.</p>
     <p>For a temporary override, enable direct HA activation on a shared show. Open its ⋮ menu and choose Copy automation ID. Start temporary show expires automatically. End temporary show resumes the previous lighting sooner. A new manual choice cancels the return.</p>

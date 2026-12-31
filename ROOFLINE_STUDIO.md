@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.24
+# Roofline Studio 1.9.0-rc.25
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -8,6 +8,24 @@ This prerelease uses the existing `gemstone_lights` domain. The custom
 integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github.com/shaunpeet-personal/ha-gemstone-lights).
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
+
+## Upgrade to RC25
+
+Finish playback and back up HA before upgrading. Install the prerelease
+through HACS, restart HA and refresh the panel. Existing shows, schedules
+and controller assignments need no conversion.
+
+Before starting a mixed rotation, review **Off during this show** in the
+schedule editor. The rotation controls every controller used by its members,
+including on the first turn. A profile controls only the controllers used
+by that profile's stages. A show that omits one of these controllers leaves
+it off until another show needs it. Unrelated controllers stay untouched.
+An unreachable controller may keep its previous lighting until it reconnects.
+Studio checks ownership before applying the current show or turning it off.
+
+RC24 and earlier require identical controller sets within a rotation or
+profile. Before rolling back, undo mixed assignments or restore the matching
+pre-upgrade backup.
 
 ## Upgrade to RC24
 
@@ -82,7 +100,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.24**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.25**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -93,7 +111,7 @@ restore the previous version and its matching storage and automations.
    these checks without saving or starting playback.
 4. To try the [show designer](#show-designer), use **⋮ → Duplicate show** on a show.
    Choose a group and open **Zones & bulbs**. Try **Edit** or tap a
-   static bulb in **Editing**. Cancel to discard the copy. **Save draft**
+   static bulb in **Editing**. Cancel to discard the copy. **Save private draft**
    keeps it private. Either approach leaves the original show and its
    schedules unchanged.
 
@@ -152,6 +170,12 @@ to distinguish the original change from a later restoration.
   Identical content cannot prove that an animation restarted. A failed
   changeover can trigger **restore**. A newer external frame is left alone.
 
+For a failed save, expand the action to see the section and any validation
+events. For example, **revision conflict** means the library changed in
+another session. **Native zone mismatch** means a group no longer matches
+its controller zone. A generic **invalid fields** entry may require the
+error shown in the editor. Save events omit item names and identifiers.
+
 **Background reads** records existing coordinator LAN traffic, including
 startup and requested refreshes. A verified Studio command no longer starts
 another scan five seconds later. Ordinary HA commands still receive their
@@ -193,7 +217,7 @@ Switching controllers in a group keeps the effect and asks for a new zone.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.24**, restart HA and confirm the installed version.
+download **1.9.0-rc.25**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -201,7 +225,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.24` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.25` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js`, `selection.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -301,7 +325,7 @@ before changing packages or restoring a backup.
    controller across all groups in the show. HA-only ranges
    work for static colours. Screen animations approximate controller effects. The master scales each group
    and each colour. HA overrides are optional and default to off for each show.
-7. **Save draft** keeps work private to your HA account. **Share show** saves a
+7. **Save private draft** keeps work private to your HA account. **Save show** saves a
    library item for all Studio admins. Saving alone leaves playback unchanged. Another
    tab's changes invalidate stale saves. Refresh before editing again.
 8. On **Home**, choose a shared show or schedule and press **Play**.
@@ -502,7 +526,7 @@ appear separately under **All shows**. Tap a row to edit or select **Preview**
 to see it in 3D without operating the controllers. **Preview live** is
 a separate action. Start regular playback from **Home**.
 
-New shows, drafts and saved shows open on **Full show**. This view shows
+New shows, drafts and saved shows open on **Show**. This tab displays
 the entire mapped layout in 3D. Set the show name, master brightness and
 permissions for Home Assistant to override brightness or speed here.
 A group shares a palette, relative brightness and animation across its
@@ -514,15 +538,15 @@ choose **+ Group** to start an empty group.
 To make a variation, open **⋮** and choose **Duplicate show** or **Duplicate draft**.
 This opens an independent copy with the same groups and settings. Saving
 creates a new item. The original and its schedules stay unchanged. To reuse
-a group's appearance, tap its copy icon on **Full show** or **Duplicate
+a group's appearance, tap its copy icon on **Show** or **Duplicate
 group** below **Zones & bulbs**. Assign fresh bulbs or zones to the new group.
 Individual bulb overrides belong to the original selection.
 
-The arrows above the preview cycle through **Full show** and each group.
-Tap the name between the arrows to jump directly to one. Groups use
-numbered labels such as **Group 1** until you name them. Switching keeps
-your edits and leaves playback alone. **Save draft**, **Share show** and
-**Preview live** always apply to the whole show.
+**Groups** returns to the last group you edited. The arrows cycle through
+groups only. Tap the name to choose a group or **+** to add one. Groups
+use numbered labels such as **Group 1** until you name them. Switching
+tabs or groups keeps your edits and leaves playback alone. The save bar
+and **Preview live** always apply to the whole show.
 
 The designer preview scrolls with the controls. **Editing** shows a side
 elevation of the group. Choose another side or controller from the menu.
@@ -556,7 +580,7 @@ in the designer to choose sections or individual lamps. Save the map or
 show to retain edits.
 
 Create categories in **Setup → Show Categories** and assign one per show
-in **Full show**. The category filter works alongside search and schedule
+on **Show**. The category filter works alongside search and schedule
 filters. Removing a category can move its shows and drafts to another
 category or leave them uncategorised. Existing schedule membership and
 playback stay unchanged. Manage automation fields separately in
@@ -568,7 +592,8 @@ Select a group, then expand the sections you need. Collapsed sections
 summarize the current settings.
 
 - **Colours & brightness** lists colours in playback order. Tap a row to
-  edit one colour. Drag the handle or use the up and down arrows. The
+  edit one colour. Drag the grip to reorder without opening the editor,
+  or use the up and down arrows while editing. The
   brightness moves with the colour. Duplicate a row to reuse a colour
   at a different level. Choose a preset or open **Advanced** to adjust
   red, green, blue and white (0–255). Tap the star to save up to
@@ -593,7 +618,10 @@ summarize the current settings.
 
 Save controls appear at the top. A grey button means there is nothing
 new to save, or a field needs correction. A dot marks pending changes.
-After saving a private draft, use **Share show** to publish it to the library.
+For a new show, choose **Save show** or **Save private draft**. A private
+draft offers **Save draft** and **Add to Shows**. For an existing shared show,
+choose **Save changes** or **Save private copy**. A private copy leaves the
+shared show and its schedules unchanged.
 
 Colour, group and master levels multiply. A colour at 50% in a group at
 60% with a master at 80% sends roughly 24% of its original intensity.
@@ -605,7 +633,7 @@ you reopen the show.
 
 ### Save during playback
 
-Use **Share show** to create or update a show while the lights run.
+Use **Save show** or **Save changes** while the lights run.
 Editing another show leaves playback alone. When you edit the playing show,
 choose how to apply your changes.
 
@@ -631,8 +659,10 @@ references, or **Create separate copy** for a new show ID. If the matched
 show is playing, **Save only** and **Save & restart** both update the
 existing ID. The draft stays private in either case.
 
-Stop playback before deleting shows or editing schedules. Keep the
-same controllers when restarting a show or editing a running rotation.
+Stop playback before deleting shows or editing schedules. While playing,
+you can change which controllers a member uses as long as the overall
+set for the running rotation or profile stays the same. Stop first to
+change that set or to change the controllers in a standalone restart.
 
 ### Individual brightness
 
@@ -698,12 +728,12 @@ The designated schedule appears first in **Schedules**, marked **Default**.
    Name the first stage and add as many
    others as you need. Use the arrows to change the order. The first stage
    is the default when Everyday starts. **Done** returns to the profiles.
-2. Share at least one show. Choose **Add profile** and name it. Select a show
+2. Save at least one shared show. Choose **Add profile** and name it. Select a show
    for the first stage. While the shows match, changing the first fills the
-   others. Use another show to change the bulbs, colours or effects. All shows
-   in one profile must use the same controllers.
+   others. Use another show to change the bulbs, colours or effects. A stage
+   turns off any controller used by other stages of the profile that it skips.
 3. Set optional brightness and animation speed per stage. Enable the corresponding
-   overrides in **Full show** first. A blank field uses the permitted start
+   overrides on **Show** first. A blank field uses the permitted start
    override, then the saved show value. A filled field takes priority.
 4. Choose **No change** on any later stage this profile should ignore. One
    profile can dim twice while another responds only to the last signal.
@@ -751,7 +781,10 @@ identification.
 
 ## Schedule presets
 
-Under **Schedules → New schedule → Timed rotation**, add shows using the same controllers.
+Under **Schedules → New schedule → Timed rotation**, add shows in any
+controller combination. If one show lights two buildings and another lights
+only one, the second building goes dark during the single-building show.
+The editor lists omitted controllers beneath each affected member.
 Set **Minutes per show** once for the preset. **Random** is the default.
 It plays every member once per shuffle and avoids repeating a show across
 the shuffle boundary when there is more than one member. **In order** uses
@@ -777,7 +810,7 @@ Use the panel or HA for daily decisions such as starting at sunset.
 In **Setup → Custom Attributes**, define a name, a stable lowercase key and a type
 (Yes / No, number or text). Use letters, digits and underscores, starting
 with a letter. Defaults are optional. Expand **Home Assistant Integration** in
-**Full show** or a schedule to edit **Custom Attributes**. Choose **Inherit**
+**Show** or a schedule to edit **Custom Attributes**. Choose **Inherit**
 for a Yes / No field or uncheck a number or text field to inherit its value.
 The order is show, active schedule, then Setup. A direct show has no schedule.
 An explicit No, zero or empty string wins over inherited values. Remove
@@ -811,7 +844,8 @@ the normal conditional recovery procedure and ends Studio playback.
   controllers are off. On expiry or clearance they return to off.
 - `preserve_unselected` keeps static bulbs outside the temporary selection
   at their effective RGBW levels. Both designs must be static. Overrides of
-  active playback require the same controllers.
+  active playback must cover the controllers of the rotation, selected
+  profile or standalone show, including any currently off for a member.
 - Check `override_id` and `override_from_idle` on the switch. Properties
   continue to describe the underlying show during an interruption.
 
@@ -839,7 +873,7 @@ The drawing returns once the session ends. Studio skips restoration when
 it detects that another writer has changed playback.
 
 New shows have **Direct activation** switched off under
-**Full show → Home Assistant Integration**.
+**Show → Home Assistant Integration**.
 Enable it for exceptional triggers. Older shows retain direct access until
 you disable it. This setting leaves stage and schedule playback available.
 Open **⋮ → Copy automation ID** on an opted-in show or a schedule. Paste

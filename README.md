@@ -1,14 +1,16 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.24 · Prerelease for supervised testing.** The Roofline Studio
+**1.9.0-rc.25 · Prerelease for supervised testing.** The Roofline Studio
 switch starts today's matching schedule or the eligible default. Choose a
 timed rotation or [profiles and stages](ROOFLINE_STUDIO.md#everyday-lighting).
 Define your stages in Studio. Home Assistant signals when to change stages.
 Each profile can change the show, brightness or speed, or keep playing.
 Manual Play takes control until you switch the lights off or resume automation.
 
-**Back up HA before [upgrading from an earlier prerelease](ROOFLINE_STUDIO.md#upgrade-to-rc24).**
-RC24 keeps reachable controllers running during a peer's LAN outage.
+**Back up HA before [upgrading from an earlier prerelease](ROOFLINE_STUDIO.md#upgrade-to-rc25).**
+RC25 lets each show use a different set of controllers. Studio turns off
+controllers in the rotation or selected profile that the current show skips.
+Automated playback can continue on reachable controllers during a peer's LAN outage.
 Check **Setup → Controllers → Playback timings** for recovery decisions.
 On first open, Studio identifies exact Show Zone matches in existing shows and
 drafts without changing their playback. Use **Zones & bulbs → Edit** to
@@ -48,9 +50,10 @@ Schedule presets shuffle shows by default or follow a chosen
 order, with one interval for the whole preset. Dates select a season.
 People or HA automations decide when to start and stop the lights.
 
-The designer opens on **Full show** with the 3D layout, master brightness,
-HA overrides and group list. Use the arrows above the preview or tap the
-name to switch groups. Within a group, choose **Editing** for its elevations or
+The designer opens on **Show** with the 3D layout, master brightness,
+HA overrides and group list. Tap a row to edit that group. **Groups** returns
+to your last group. Use the arrows, dropdown and **+** to switch or add groups.
+Both tabs save the whole show. Choose **Editing** for a group's elevations or
 **Full 3D** for the whole mapped show. Tap the info icon for preview details.
 Use **Setup → Buildings** to position separate structures. Star frequently
 used Show Zones and select sections or static bulbs by elevation. Organize
@@ -122,7 +125,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.24**. The default branch still contains
+prereleases and select **1.9.0-rc.25**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the

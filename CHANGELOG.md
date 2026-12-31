@@ -1,5 +1,12 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.25
+
+- Combine shows that use different controllers in a rotation or profile. Studio turns off omitted controllers for that show. The rotation editor identifies which controllers will be off.
+- Switch between **Show** and **Groups** without saving. Both tabs share one save bar. The group picker lists only groups and includes a **+** button.
+- Drag colours into playback order without opening the colour editor. Brightness travels with each colour.
+- Playback timings identify the library section and common reasons for rejected saves without including show names or item IDs. [Read the RC25 upgrade notes](ROOFLINE_STUDIO.md#upgrade-to-rc25).
+
 ## Roofline Studio 1.9.0-rc.24
 
 - Automated schedules, stages and temporary overrides can keep playing on reachable controllers. Missing controllers rejoin the current frame after a safe LAN check. Home identifies waiting controllers.
