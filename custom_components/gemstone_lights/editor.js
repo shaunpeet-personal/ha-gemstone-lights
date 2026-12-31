@@ -57,6 +57,23 @@ export const styles = `
   .site-north {position:relative}
   .site-north b {position:absolute;top:8px;left:12px;color:white;font-size:.85rem}
   @media(max-width:680px){.commit span {display:none}.editor-actions button {padding-inline:9px}}
+  .show-actions {container-type:inline-size}
+  .show-actions .commit span {display:inline}
+  .show-actions .commit:not(.primary):enabled {background:var(--card-background-color,#fff)}
+  @container (max-width:400px) {
+    .show-actions button {padding-inline:6px;font-size:.82rem}
+    .show-actions .commit .glyph {display:none}
+  }
+  .designer-tabs {display:flex;gap:5px;margin:0 0 6px}
+  .designer-tabs button {flex:1;gap:7px;border:1px solid var(--line)}
+  .designer-tabs small {font-weight:400}
+  .designer-head .section-choice {margin:0 0 8px}
+  @media (min-width:620px) and (max-height:540px) {
+    .designer-head:has(.section-choice) {display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px}
+    .designer-head .designer-tabs {margin-bottom:8px}
+    .designer-head .designer-tabs button {flex:auto}
+    .designer-head #preview {grid-column:1/-1}
+  }
   .setup-list > div {display:flex;align-items:center;gap:3px;padding:9px 0;border-bottom:1px solid var(--line)}
   .setup-list span {flex:1;min-width:0}
   .setup-list small {display:block;color:var(--muted)}
@@ -807,10 +824,23 @@ export class StudioEditor {
     this.countdown();
   }
 
-  saveButton(label, section, action = "save") {
-    const symbol = section === "shows" ? "share" : "save";
-    return `<button class="primary commit" type="button" data-action="${action}" data-arg="${section}"
+  saveButton(label, section, action = "save", primary = true) {
+    const symbol = section === "drafts" ? "private" : primary ? "save" : "in";
+    return `<button class="${primary ? "primary " : ""}commit" type="button" data-action="${action}" data-arg="${section}" data-symbol="${symbol}"
       aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`;
+  }
+
+  showActions() {
+    const back = this.data.schedules[this.originSchedule]
+      ? button("Cancel", "schedules", this.originSchedule) : button("Cancel", "nav", "Shows");
+    const existing = this.saved.shows;
+    const draft = !existing && this.saved.drafts;
+    const secondary = draft
+      ? this.saveButton("Add to Shows", "shows", "save", false)
+      : this.saveButton(existing ? "Save private copy" : "Save private draft", "drafts", "save", false);
+    const primary = draft ? this.saveButton("Save draft", "drafts")
+      : this.saveButton(existing ? "Save changes" : "Save show", "shows");
+    return `<div class="editor-actions show-actions">${back}${secondary}${primary}</div>`;
   }
 
   currentDocument() {
@@ -832,7 +862,7 @@ export class StudioEditor {
       if (section === "drafts") pending = state !== (this.draftVersion ?? this.original);
       if (section === "shows" && this.saved.drafts && !this.saved.shows) pending = true;
       control.disabled = !pending || invalid;
-      control.classList.toggle("pending", pending || invalid);
+      control.classList.toggle("pending", control.classList.contains("primary") && (pending || invalid));
       const label = control.getAttribute("aria-label");
       control.title = label + (invalid ? " · Check invalid fields" : pending ? " · Changes pending" : "");
     }
@@ -2066,7 +2096,7 @@ export class StudioEditor {
     const header = title + `<div class="preview-bar">
       <button type="button" class="info" data-action="info" aria-label="Preview information"
         aria-expanded="false" aria-controls="preview-info">${icon("info")}</button>
-      ${live || this.selected === -1 || this.camera.full || cinema ? "" : '<select class="wall-picker" aria-label="Group elevation" hidden></select>'}
+      ${live || !this.item.groups[this.selected] || this.camera.full || cinema ? "" : '<select class="wall-picker" aria-label="Group elevation" hidden></select>'}
       ${live ? "" : `<button data-action="pause" aria-label="Pause animation" hidden></button>
         ${!cinema ? `<button data-action="expand" aria-label="Expand preview">${icon("expand")}</button>` : ""}`}
       ${extra}${destination}</div>
@@ -2082,7 +2112,7 @@ export class StudioEditor {
           ${own ? `<button type="button" class="apply" data-action="preview">${icon("right")}Apply &amp; restart</button>` : ""}
         </div>`);
     } else {
-      const overview = this.selected === -1 || cinema;
+      const overview = !this.item.groups[this.selected] || cinema;
       const full = overview || this.camera.full;
       dock.innerHTML = header + `<div class="scene"><canvas role="img"></canvas><span></span></div>
         <div class="view-bar">${full ? cameraControls() +
@@ -2532,22 +2562,21 @@ export class StudioEditor {
     const selected = zones ? this.zoneIndex : this.selected;
     const order = zones?.map((_, i) => i).sort((a, b) => compareZones(zones[a], zones[b]));
     const labels = zones ? order.map(i => zoneTitle(zones[i]))
-      : mapping ? this.layout.runs.map(runName) : ["Full show", ...this.item.groups.map((g,i) => this.scopeName(g,i))];
-    const first = mapping ? 0 : -1; // Full show precedes group zero.
-    const indexAt = i => zones ? order[i] : i + first;
+      : mapping ? this.layout.runs.map(runName) : this.item.groups.map((g,i) => this.scopeName(g,i));
+    const indexAt = i => zones ? order[i] : i;
     const kind = zones ? "Show Zone" : mapping ? "section" : "group";
     const step = (direction, delta) => {
-      const position = ((zones ? order.indexOf(selected) : selected - first) + delta + labels.length) % labels.length;
+      const position = labels.length ? ((zones ? order.indexOf(selected) : selected) + delta + labels.length) % labels.length : 0;
       const label = direction === "previous" ? "Previous" : "Next";
       return `<button type="button" data-action="${zones ? "pickZone" : "scope"}" data-arg="${indexAt(position)}"
-        aria-label="${label} ${kind}" title="${escape(labels[position])}" ${labels.length > 1 ? "" : "disabled"}>
+        aria-label="${label} ${kind}" title="${escape(labels[position] ?? "")}" ${labels.length > 1 ? "" : "disabled"}>
         ${icon(direction)}</button>`;
     };
     return `<div class="scope-bar" role="group" aria-label="${zones ? "Show Zones" : mapping ? "Map runs" : "Show designer"}">
       ${step("previous", -1)}
       <div class="scope-menu">
-        <select id="${zones ? "zone" : mapping ? "run" : "show"}-scope" aria-label="${zones ? "Show Zone" : mapping ? "Mapped section" : "Show or group"}">
-          ${labels.map((label, i) => `<option value="${indexAt(i)}" ${indexAt(i) === selected ? "selected" : ""}>${escape(label)}</option>`).join("")}
+        <select id="${zones ? "zone" : mapping ? "run" : "show"}-scope" aria-label="${zones ? "Show Zone" : mapping ? "Mapped section" : "Group"}" ${labels.length ? "" : "disabled"}>
+          ${labels.map((label, i) => `<option value="${indexAt(i)}" ${indexAt(i) === selected ? "selected" : ""}>${escape(label)}</option>`).join("") || "<option>No groups</option>"}
         </select>${mapping ? '<span class="run-label" aria-hidden="true"></span>' : ""}${icon("chevron")}
       </div>
       ${step("next", 1)}
@@ -2581,17 +2610,22 @@ export class StudioEditor {
     if (this.previewOnly)
       return `<div class="designer-head"><div id="preview" role="region" aria-label="Show preview"></div></div>`;
     const show = this.item, group = show.groups[this.selected];
+    const editing = this.selected >= 0;
+    if (group) this.lastGroup = this.selected;
     this.renderedGroup = group;
     if (group) this.expanded = this.groupFolds.get(group) ?? new Set(bulbTotal(group) ? [] : ["bulbs"]);
     const settings = group
       ? this.bind(group, "name", "Group name", "text", { placeholder: `Group ${this.selected + 1}` }) +
         this.groupControls(group)
-      : this.showControls(show);
-    return `<div class="editor-actions">${this.data.schedules[this.originSchedule]
-      ? button("Cancel","schedules",this.originSchedule) : button("Cancel","nav","Shows")}
-      ${this.saveButton("Save draft","drafts")}${this.saveButton("Share show","shows")}</div>
+      : editing ? "" : this.showControls(show);
+    return `${this.showActions()}
       <div class="designer-head">
-      ${this.scopePicker()}
+      <div class="designer-tabs" role="group" aria-label="Show designer views">
+        <button type="button" data-action="scope" data-arg="-1" aria-pressed="${!editing}">${icon("show")}Show</button>
+        <button type="button" data-action="scope" data-arg="${this.lastGroup}" aria-label="Groups" aria-pressed="${editing}">${icon("groups")}Groups <small>${show.groups.length}</small></button>
+      </div>
+      ${editing ? `<div class="section-choice">${this.scopePicker()}
+        <button type="button" data-action="addGroup" class="primary" aria-label="New group" title="New group">${icon("in")}</button></div>` : ""}
       <div id="preview" role="region" aria-label="Show preview"></div>
       </div>${settings}`;
   }
@@ -2623,6 +2657,7 @@ export class StudioEditor {
     this.displayedBulbs = null;
     this.dirty = false;
     this.selected = page === "Editor" ? -1 : 0;
+    this.lastGroup = 0;
     this.item = null;
     this.saved = {};
     this.original = this.draftVersion = undefined;
@@ -2679,7 +2714,7 @@ export class StudioEditor {
     } finally {
       if (saving) {
         saving.removeAttribute("aria-busy");
-        saving.querySelector("svg").outerHTML = icon(saving.dataset.arg === "shows" ? "share" : "save");
+        saving.querySelector("svg").outerHTML = icon(saving.dataset.symbol);
         this.updateSaves();
       }
       dock?.removeAttribute("aria-busy");
@@ -3191,7 +3226,8 @@ export class StudioEditor {
           break;
         case "removeGroup":
           this.item.groups.splice(this.selected, 1);
-          this.selected = -1;
+          this.selected = Math.min(this.selected, this.item.groups.length - 1);
+          this.lastGroup = Math.max(0, this.selected);
           this.markEdited();
           break;
         case "order":
