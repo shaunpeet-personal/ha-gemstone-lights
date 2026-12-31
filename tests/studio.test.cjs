@@ -254,14 +254,14 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   const dialog = await editMembers(page,"section");
   await dialog.getByLabel(/Gable/).check();
   await click("Done");
-  await click("Next group");
+  await click("Show");
   await click("+ Group");
   await editMembers(page,"zone","Secondary");
   await dialog.getByLabel(/Edge/).check();
   await click("Done");
   await page.locator('[data-fold="animation"] > summary').click();
   await click("Moving");
-  await click("Save draft");
+  await click("Save private draft");
   await page.getByText("Private draft saved.").waitFor();
   await check("designer");
   await click("Preview live");
@@ -269,7 +269,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await page.getByText(/Preview ending soon/).waitFor();
   await click("Extend");
   await click("Stop live preview");
-  await click("Share show");
+  await click("Add to Shows");
   await page.getByText("Shared show saved.").waitFor();
   await click("Home");
   await page.locator("#play-choice").selectOption({ label: "Sample" });
@@ -284,7 +284,7 @@ test("map from zero zones, preview, draft, share and build a rotation", async (t
   await click("Shows");
   await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Sample" }).click();
   await fill("Show name", "Alternate");
-  await click("Share show");
+  await click("Add to Shows");
   await page.getByRole("button", { name: "Open Alternate" }).waitFor();
   await click("Schedules");
   await click("New schedule");
@@ -414,7 +414,7 @@ test("mirrored placement and spaced accents keep real bulb addresses", async (t)
   await click("Done");
   await page.locator('[data-fold="colours"] > summary').click();
   await page.getByLabel("Mirror colours from both ends").check();
-  await click("Share show");
+  await click("Save show");
   await page.getByText("Shared show saved.").waitFor();
   // Then symmetry uses visible positions, without any command to the controller.
   const group = await page.evaluate(() => Object.values(window.library.shows)[0].groups[0]);
@@ -541,7 +541,7 @@ async function designer(t, options = {}) {
   };
   await click("Shows");
   await click("Open Demo");
-  if (!options.overview) await click("Next group");
+  if (!options.overview) await click("Groups");
   return { page, button, click, fold, capture };
 }
 
@@ -603,9 +603,9 @@ test("Shows sorts full-width rows and combines search with schedule membership",
 test("Shows keeps ID copying and confirmed deletion in the row menu and drafts private", async (t) => {
   // Given a shared show and a draft on a small phone.
   const { page, click, button } = await designer(t);
-  assert.ok(await button("Save draft").isDisabled());
+  assert.ok(await button("Save private copy").isDisabled());
   await page.getByLabel("Group name").fill("Edited");
-  await click("Save draft");
+  await click("Save private copy");
   await click("Cancel");
   await page.setViewportSize({ width: 320, height: 480 });
   const shared = page.getByRole("list", { name: "Shows" });
@@ -648,7 +648,7 @@ test("Copy automation ID is explicit and unavailable for private drafts", async 
     Object.defineProperty(navigator, "clipboard", {value: {writeText: async text => { window.copied = text; }}});
   });
   await page.getByLabel("Group name").fill("Edited");
-  await click("Save draft");
+  await click("Save private copy");
   await click("Cancel");
   // When using the overflow action on a shared show.
   const shared = page.getByRole("list", { name: "Shows" });
@@ -743,8 +743,8 @@ test("Preview as resolves saved memberships and local overrides without changing
   assert.deepEqual(await values(), ["Yes · Schedule","0 · Schedule","Empty text · Schedule","Unset"]);
   await context.selectOption("rotation");
   assert.deepEqual(await values(), ["No · Schedule","8 · Schedule","Day · Schedule","Unset"]);
-  assert.equal(await button("Share show").isDisabled(), true);
-  assert.equal(await button("Save draft").isDisabled(), true);
+  assert.equal(await button("Save changes").isDisabled(), true);
+  assert.equal(await button("Save private copy").isDisabled(), true);
   assert.equal(await count(), before);
   // Then explicit unsaved values survive a switch and still belong to the show.
   await page.getByLabel("Sample flag").selectOption("false");
@@ -755,12 +755,12 @@ test("Preview as resolves saved memberships and local overrides without changing
   await page.getByLabel("Note value").fill("Unshared");
   await context.selectOption("");
   assert.deepEqual(await values(), ["No · Show","0 · Show","Unshared · Show","Unset"]);
-  assert.equal(await button("Share show").isEnabled(), true);
+  assert.equal(await button("Save changes").isEnabled(), true);
   assert.equal(await count(), before);
   await panel.scrollIntoViewIfNeeded();
   await capture("integration-show");
   await context.selectOption("staged");
-  await click("Save draft");
+  await click("Save private copy");
   const draft = await page.evaluate(() => Object.values(window.workspace.drafts)[0]);
   assert.deepEqual(draft.properties, {flag:false, amount:0, note:"Unshared"});
   assert.doesNotMatch(JSON.stringify(draft), /staged|previewSchedule/);
@@ -792,7 +792,7 @@ test("Preview as resolves saved memberships and local overrides without changing
   });
   assert.equal(await context.inputValue(), "");
   assert.deepEqual(await values(), ["Yes · Setup","3 · Setup","<plain> · Setup","Unset"]);
-  assert.equal(await button("Share show").isDisabled(), true);
+  assert.equal(await button("Save changes").isDisabled(), true);
 });
 
 test("Everyday manages stages across profiles without changing existing assignments", async (t) => {
@@ -1275,12 +1275,13 @@ test("touch navigation leaves the native dropdown closed on all three pickers", 
   await click("Shows");
   // Then the designer shows the group preview and one tap advances a group.
   await click("Open Demo");
+  await click("Groups");
   await checkArrows("group", page.locator("#show-scope"));
   await click("Cancel");
   await click("Preview Demo");
   await capture("preview-only");
   assert.equal(await page.locator("#preview canvas").count(), 1);
-  assert.equal(await button("Share show").count(), 0);
+  assert.equal(await button("Save changes").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.commands.map(m => m.op)), ["load","load","save"]);
 });
 
@@ -1408,7 +1409,7 @@ test("Show Zones guide setup, match a different name and preserve native order i
   await click("Static");
   assert.match(await page.locator(".members").innerText(), /Entrance/);
   await click("Stationary");
-  await click("Share show");
+  await click("Save show");
   // Then the group has the native ID, native ordering and no private map dependencies.
   const commands = await page.evaluate(() => window.commands);
   assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "check_zones", "save", "save"]);
@@ -1489,7 +1490,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   assert.match(await page.locator(".members").innerText(),/No single native zone/);
   assert.match(await fold("animation").innerText(), /Static/);
   assert.match(await fold("bulbs").innerText(), /Steps/);
-  await click("Previous group");
+  await click("Show");
   await click("+ Group");
   await editMembers(page);
   await dialog.getByRole("button",{name:"Review Show Zone",exact:true}).click();
@@ -1500,7 +1501,7 @@ test("Show Zones keep overlapping presets separate and block unrelated native ef
   await click("Individual Bulbs");
   await dialog.getByLabel("Bulb ranges").fill("8");
   await click("Done");
-  await click("Share show");
+  await click("Save show");
   // Then only the original static membership and the corrected group are shared.
   const commands = await page.evaluate(() => window.commands);
   assert.deepEqual(commands.map((msg) => msg.op), ["load", "load", "save", "save"]);
@@ -1576,14 +1577,41 @@ test("Joined sections follow the slope and heading of an earlier end after savin
   assert.equal((await saved()).height, 3);
 });
 
-test("Full show separates master and HA settings from per-group controls", async (t) => {
+test("a rotation flags only the controllers that are off during a member", async t => {
+  // Given a two-controller show and a second show on just one controller.
+  const {page,click} = await designer(t, {overview:true});
+  await click("Cancel");
+  await page.evaluate(() => {
+    const {shows,controllers} = window.workspace;
+    const both = Object.values(shows)[0];
+    shows["2".repeat(32)] = {...both, name:"Solo", groups:[both.groups[0]]};
+    controllers[both.groups[1].controller].name = "Side & <annex>";
+  });
+  await reloadWorkspace(page);
+  await click("Schedules");
+  await click("New schedule");
+  await page.getByLabel("Schedule name").fill("Cycle");
+  await click("+ Solo");
+  assert.equal(await page.locator(".member .help").count(), 0);
+  // When the second controller becomes part of the rotation, the first member explains its power state.
+  await click("+ Demo");
+  assert.equal(await page.locator(".member .help").innerText(), "Off during this show · Side & <annex>");
+  assert.equal(await page.locator(".member annex").count(), 0);
+  await click("Save schedule");
+  // Then no off groups or controller commands are added to the library.
+  const changes = await page.evaluate(() => window.commands.filter(m=>m.op!=="load"));
+  assert.deepEqual(changes.map(m => m.op), ["save"]);
+  assert.deepEqual(changes[0].value.shows, ["2".repeat(32),"e".repeat(32)]);
+});
+
+test("Show and Groups tabs separate master and HA settings from per-group controls", async (t) => {
   // Given a saved show with one static group and one native group.
   const { page, click, fold, capture } = await designer(t, { overview: true });
   await seekWaveCrest(page);
-  const picker = page.getByRole("combobox", { name: "Show or group" });
+  const picker = page.getByRole("combobox", { name: "Group", exact: true });
   const canvas = page.locator("#preview canvas");
-  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Outline · Static", "Motion · Wave"]);
-  assert.equal(await picker.inputValue(), "-1");
+  assert.equal(await picker.count(), 0);
+  assert.equal(await page.getByRole("button", {name: "Show", exact: true}).getAttribute("aria-pressed"), "true");
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
   assert.equal(await page.locator(".views, .fold").count(), 0);
   assert.equal(await page.getByLabel("Group name").count(), 0);
@@ -1595,6 +1623,9 @@ test("Full show separates master and HA settings from per-group controls", async
   await page.locator(".ha-settings summary").click();
   await page.getByLabel("Speed override").check();
   await page.getByLabel("Brightness override").check();
+  await click("Groups");
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Outline · Static", "Motion · Wave"]);
+  assert.equal(await page.locator(".show-actions .pending").getAttribute("aria-label"), "Save changes");
   await picker.selectOption({ label: "Motion · Wave" });
   assert.equal(await page.getByLabel("Show name").count(), 0);
   assert.equal(await page.getByLabel("Master brightness").count(), 0);
@@ -1607,18 +1638,19 @@ test("Full show separates master and HA settings from per-group controls", async
   await click("Previous group");
   assert.equal(await page.getByLabel("Group name").inputValue(), "Outline");
   assert.equal(await page.locator(".fold[open]").count(), 0);
-  await click("Previous group");
+  await click("Show");
   assert.equal(await page.getByLabel("Show name").inputValue(), "Evening");
   await page.locator(".group-link").filter({ hasText: "Edge <west>" }).click();
   assert.equal(await page.getByLabel("Speed", { exact: true }).inputValue(), "90");
   assert.match(await page.locator(".members").textContent(), /Using Edge/);
-  await click("Next group");
+  await click("Show");
   // Then switching scopes issued no writes and a preview still targets the complete show.
-  assert.equal(await picker.inputValue(), "-1");
+  assert.equal(await picker.count(), 0);
   assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load"]);
   await click("Preview live");
-  await click("Previous group");
-  await click("Next group");
+  await click("Groups");
+  assert.equal(await picker.inputValue(), "1");
+  await click("Show");
   await click("Stop live preview");
   const commands = await page.evaluate(() => window.commands);
   assert.deepEqual(commands.map((m) => m.op), ["load", "preview", "stop"]);
@@ -1636,10 +1668,14 @@ test("group creation opens membership, and blank names fall back to numbered lab
   await click("Cancel");
   await click("Shows");
   await click("New show");
-  const picker = page.getByRole("combobox", { name: "Show or group" });
+  const picker = page.getByRole("combobox", { name: "Group", exact: true });
+  await click("Groups");
+  assert.ok(await button("Save show").isDisabled());
+  assert.ok(await button("Save private draft").isDisabled());
   assert.equal(await button("Next group").isDisabled(), true);
   assert.equal(await button("Preview live").isDisabled(), true);
-  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show"]);
+  assert.ok(await picker.isDisabled());
+  await click("Show");
   // When the user adds a group, assigns bulbs and fixes a bad address before navigating.
   await page.getByLabel("Show name").fill("New");
   await click("+ Group");
@@ -1657,12 +1693,14 @@ test("group creation opens membership, and blank names fall back to numbered lab
   await name.fill("A very long group name ".repeat(3));
   assert.ok(await page.locator("gemstone-roofline-studio").evaluate((el) => el.scrollWidth <= el.clientWidth));
   await name.fill("");
-  await click("Previous group");
-  await click("+ Group");
+  assert.ok(await button("Previous group").isDisabled());
+  await click("New group");
   await setRanges(page,"5");
-  assert.deepEqual(await picker.locator("option").allTextContents(), ["Full show", "Group 1 · Static", "Group 2 · Static"]);
+  assert.equal(await page.locator(".show-actions .pending").getAttribute("aria-label"), "Save show");
+  assert.ok(await page.locator("gemstone-roofline-studio").evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Group 1 · Static", "Group 2 · Static"]);
   await click("Remove group");
-  assert.equal(await picker.inputValue(), "-1");
+  assert.equal(await picker.inputValue(), "0");
   await click("Preview live");
   // Then the remaining unnamed group has a valid fallback in the payload.
   const commands = await page.evaluate(() => window.commands);
@@ -1672,7 +1710,7 @@ test("group creation opens membership, and blank names fall back to numbered lab
   assert.deepEqual(group.bulbs, [2, 4]);
 });
 
-test("a static group can copy a zone and return to Full show for a missing name", async (t) => {
+test("a static group can copy a zone and return to Show for a missing name", async (t) => {
   // Given a new show with an unnamed group on a controller with native zones.
   const { page, click } = await designer(t, { overview: true });
   await click("Cancel");
@@ -1691,7 +1729,7 @@ test("a static group can copy a zone and return to Full show for a missing name"
   await click("Done");
   await click("Preview live");
   // Then the designer requests the show name before sending only the edited static bulbs.
-  assert.equal(await page.locator("#show-scope").inputValue(), "-1");
+  assert.equal(await page.locator("#show-scope").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.commands.map((m) => m.op)), ["load"]);
   await page.getByLabel("Show name").fill("Example");
   await click("Preview live");
@@ -1808,6 +1846,7 @@ test("custom settings follow their effect and decimal brightness keeps precision
   await reloadWorkspace(page);
   await click("Open Demo");
   await page.getByLabel("Master brightness").fill("45.9");
+  await click("Groups");
   await click("Previous group");
   await fold("animation").click();
   const effect = page.getByRole("combobox", { name: "Effect", exact: true });
@@ -1822,15 +1861,15 @@ test("custom settings follow their effect and decimal brightness keeps precision
   await page.locator(".palette-editor summary").click();
   await page.getByLabel("Rocket colour", { exact: true }).fill("#112243");
   await page.getByLabel("Rocket white").fill("128");
-  await click("Save draft");
+  await click("Save private copy");
   await click("Stationary");
   await effect.selectOption("tremor");
   assert.equal(await custom.isChecked(), false);
   await custom.check();
   await page.getByLabel("Intensity (%)").fill("40");
-  await click("Save draft");
+  await click("Save private copy");
   await click("Static");
-  await click("Save draft");
+  await click("Save private copy");
   // Then the drafts keep only their own settings. No controller action was sent.
   const saves = await page.evaluate(() => window.commands.filter((m) => m.op === "save").map((m) => m.value));
   assert.equal(saves[0].brightness, 117);
@@ -1861,11 +1900,11 @@ test("individual static levels update both previews and survive selection edits"
   await click("Full 3D");
   await seekWaveCrest(page);
   assert.deepEqual(await canvas.evaluate(litColours), ["green", "red"]);
-  await click("Previous group");
+  await click("Show");
   await page.getByLabel("Master brightness").fill("47");
   assert.deepEqual(await canvas.evaluate(litColours), []);
   await page.getByLabel("Master brightness").fill("100");
-  await click("Next group");
+  await click("Groups");
   await click("Editing");
   await capture("individual");
   // When the selection is typed in reverse and a custom level is reset to its group default.
@@ -2439,7 +2478,7 @@ test("one appearance spans controllers and round trips with legacy groups", asyn
   await click("Done");
   assert.match(await page.locator(".members").innerText(),/First.*1–5.*Second.*6–8/s);
   // When saved privately and reopened, the new group has a shared palette.
-  await click("Save draft");
+  await click("Save private copy");
   const draft = await page.evaluate(() => Object.values(window.workspace.drafts)[0]);
   const [group, motion] = draft.groups;
   assert.deepEqual(group.targets.map((part) => part.controller), ["a".repeat(32), "b".repeat(32)]);
@@ -2449,7 +2488,7 @@ test("one appearance spans controllers and round trips with legacy groups", asyn
   assert.equal(motion.targets, undefined);
   await click("Cancel");
   await page.getByRole("list", { name: "Private drafts" }).getByRole("button", { name: "Open Demo" }).click();
-  await click("Next group");
+  await click("Groups");
   // Then removing a selection restores the single-controller representation.
   await setRanges(page,"","Second");
   await click("Save draft");
@@ -2505,7 +2544,7 @@ test("pick Show Zones together, prevent overlap and use native order per selecti
   await dialog.getByLabel(/End/).uncheck();
   await click("Done");
   await click("Moving");
-  await click("Share show");
+  await click("Save show");
   // Then the editor records both origins and sends one ordered target per controller.
   const saved = await page.evaluate(() => window.commands.at(-1).value.groups[0]);
   assert.equal(saved.animation, "wave");
@@ -2527,7 +2566,7 @@ test("RGBW favourites persist separately and percentage displays preserve old ra
   await reloadWorkspace(page);
   await click("Open Demo");
   assert.equal(await page.getByLabel("Master brightness").inputValue(), "71");
-  await click("Next group");
+  await click("Groups");
   await fold("colours").click();
   await click("Edit colour 1");
   await click("Warm white");
@@ -2539,7 +2578,7 @@ test("RGBW favourites persist separately and percentage displays preserve old ra
   await click("Cool white");
   await click("Favourite 1");
   await click("Remove favourite");
-  await click("Save draft");
+  await click("Save private copy");
   // Then all four channels survive, original brightness stays exact and playback never starts.
   const { commands, workspace } = await page.evaluate(() => ({ commands: window.commands, workspace: window.workspace }));
   assert.deepEqual(commands.map((c) => c.op), ["load", "load", "save", "delete", "save"]);
@@ -2584,7 +2623,7 @@ test("tap a static preview bulb, adjust its level and change membership locally"
   assert.equal(await page.getByRole("button", { name: "Edit individual bulbs" }).isVisible(), false);
   await canvas.click();
   assert.equal(await dialog.count(), 0);
-  await click("Save draft");
+  await click("Save private copy");
   // Then edits only affect the chosen static addresses. They do not start live preview.
   const commands = await page.evaluate(() => window.commands);
   assert.deepEqual(commands.map((m) => m.op), ["load", "save"]);
@@ -2608,7 +2647,7 @@ test("the numbered picker pages through large controllers and guards reserved ad
   });
   await reloadWorkspace(page);
   await click("Open Demo");
-  await click("Next group");
+  await click("Groups");
   await click("Edit individual bulbs");
   assert.equal(await button("Bulb 6 · Hidden").isDisabled(), true);
   await click("Bulb 9 · In use");
@@ -2628,7 +2667,7 @@ test("the numbered picker pages through large controllers and guards reserved ad
   assert.equal(await dialog.getByRole("checkbox").isDisabled(), true);
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await click("Done");
-  await click("Save draft");
+  await click("Save private copy");
   // Then order is preserved and only the valid addition is recorded.
   const saved = await page.evaluate(() => window.commands.at(-1).value);
   assert.deepEqual(saved.groups[0].bulbs, [3, 2, 1, 39]);
@@ -2655,14 +2694,14 @@ test("duplicate shared shows and private drafts under independent keys without c
   await click("Duplicate show");
   assert.equal(await page.getByLabel("Show name").inputValue(), "Demo (copy)");
   await capture("designer-copy");
-  await click("Save draft");
+  await click("Save private draft");
   await click("Cancel");
   // When the draft is duplicated and the new copy gets its own brightness and identity.
   await click("More actions for Demo (copy)");
   await click("Duplicate draft");
   await page.getByLabel("Show name").fill("Variation");
   await page.getByLabel("Master brightness").fill("40");
-  await click("Share show");
+  await click("Save show");
   // Then neither source is overwritten and the schedule keeps its original ID.
   const { workspace, commands } = await page.evaluate(() => ({ workspace: window.workspace, commands: window.commands }));
   const [original, shared] = Object.values(workspace.shows);
@@ -2694,7 +2733,7 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   await page.getByRole("group", { name: "Colour 1 options" }).getByRole("button", { name: "Amber" }).click();
   // When the existing static group is also duplicated from its own editor.
   await click("Next group");
-  await click("Next group");
+  assert.equal(await page.getByLabel("Group name").inputValue(), "Outline");
   await fold("bulbs").click();
   await click("Duplicate group");
   await editMembers(page,"bulbs");
@@ -2706,7 +2745,7 @@ test("duplicate group reuses the appearance and requires new bulb ownership", as
   await review.getByText("Cancel").click();
   await bulbs.fill("8, 9");
   await click("Done");
-  await click("Save draft");
+  await click("Save private copy");
   // Then each copy has its own selection and palette, with no mutation of the original.
   const groups = await page.evaluate(() => window.commands.at(-1).value.groups);
   assert.deepEqual(groups[1].colors, [65280]);
@@ -2740,7 +2779,7 @@ test("five static selections stay intact when the controller cannot animate all 
   await fold("animation").click();
   assert.ok(await page.getByRole("button",{name:"Moving"}).isDisabled());
   assert.match(await page.locator(".members").innerText(), /No single native zone/);
-  await click("Save draft");
+  await click("Save private draft");
   // Then the switch is atomic and the draft remains static.
   const [group] = await page.evaluate(() => window.commands.at(-1).value.groups);
   assert.equal(group.animation, undefined);
@@ -2768,7 +2807,7 @@ test("elevation, Full 3D and standalone paint the same Chase frame in each nativ
   });
   await reloadWorkspace(page);
   await click("Open Demo");
-  await click("Next group");
+  await click("Groups");
   const readFrame = count => page.locator("#preview canvas").evaluate((canvas, count) => {
     const editor = document.querySelector("gemstone-roofline-studio").editor;
     Object.assign(editor.camera, {paused:editor.camera.start + 400, angle:0, zoom:1});
@@ -2810,7 +2849,7 @@ test("Motionless and Accent stay fixed while Gradient has a running preview", as
   await click("Open Demo");
   await page.locator(".ha-settings summary").click();
   assert.equal(await page.getByLabel("Speed override").count(), 0);
-  await click("Next group");
+  await click("Groups");
   await fold("animation").click();
   const effect = page.getByRole("combobox", { name:"Effect", exact:true });
   // When selecting fixed native effects, no timer, speed or pause control is needed.
@@ -2825,7 +2864,7 @@ test("Motionless and Accent stay fixed while Gradient has a running preview", as
   await effect.selectOption("gradient");
   assert.ok(await button("Pause animation").isVisible());
   assert.equal(await page.getByLabel("Speed", {exact:true}).inputValue(), "128");
-  await click("Save draft");
+  await click("Save private copy");
   const [saved] = await page.evaluate(() => Object.values(window.workspace.drafts)[0].groups);
   assert.deepEqual([saved.animation,saved.zone,saved.bulbs], ["gradient","edge",[1,2,3,4,5]]);
 });
@@ -2840,6 +2879,7 @@ test("local effects share the site and side previews, with a landscape player", 
   });
   await reloadWorkspace(page);
   await click("Open Demo");
+  await click("Groups");
   await click("Previous group");
   const canvas = page.locator("#preview canvas");
   const image = () => canvas.evaluate(c => c.toDataURL());
@@ -2920,7 +2960,7 @@ test("compact categories and buildings use separate setup lists", async t => {
   await click("Open Demo");
   await page.getByLabel("Show category").selectOption({label:"Special"});
   page.once("dialog", dialog => dialog.accept());
-  await click("Share show");
+  await click("Save changes");
   await capture("categories");
   await click("Special · 1");
   assert.equal(await page.locator(".show-row").isVisible(), false);
@@ -2958,7 +2998,7 @@ test("zone favourites and visual selection share visible wall membership", async
   await click("Save");
   await click("Shows");
   await click("Open Demo");
-  await click("Next group");
+  await click("Groups");
   await fold("bulbs").click();
   const dialog=await editMembers(page);
   await capture("visual");
@@ -2972,7 +3012,7 @@ test("zone favourites and visual selection share visible wall membership", async
   assert.equal(await dialog.getByLabel("Bulb ranges").inputValue(),"1");
   await click("Done");
   page.once("dialog", dialog => dialog.accept());
-  await click("Share show");
+  await click("Save changes");
   // Then only the tapped lamp remains and the starred zone still has all visible lamps.
   const state = await page.evaluate(() => window.workspace);
   assert.deepEqual(Object.values(state.shows)[0].groups[0].bulbs, [1]);
@@ -2997,7 +3037,7 @@ test("a larger Show Zone moves mixed ownership as one selection with review and 
   });
   await reloadWorkspace(page);
   await click("Open Demo");
-  await click("Next group");
+  await click("Groups");
   await fold("bulbs").click();
   const add = async () => {
     await editMembers(page);
@@ -3008,19 +3048,19 @@ test("a larger Show Zone moves mixed ownership as one selection with review and 
   assert.match(await review.innerText(), /Band \(Group 3\)/);
   await review.getByText("Cancel").click();
   await page.locator(".editor-footer").getByText("Cancel").click();
-  assert.ok(await button("Save draft").isDisabled());
+  assert.ok(await button("Save private copy").isDisabled());
   // When accepted, there is one larger zone. Undo recovers the original document.
   await add();
   await click("Move & add");
   assert.equal(await page.locator(".candidate input:checked").count(),1);
   await click("Undo");
   await click("Done");
-  assert.ok(await button("Save draft").isDisabled());
+  assert.ok(await button("Save private copy").isDisabled());
   await add();
   await click("Move & add");
   await click("Done");
   assert.match(await page.locator(".members").innerText(), /Combined/);
-  await click("Save draft");
+  await click("Save private copy");
   // Then controller identity, the hidden originals and surviving overrides are intact.
   const groups = await page.evaluate(() => window.commands.at(-1).value.groups);
   assert.deepEqual(groups[0].bulbs, [1,2,3,4,5]);
@@ -3033,7 +3073,7 @@ test("a larger Show Zone moves mixed ownership as one selection with review and 
 test("a compact palette moves brightness with each colour and tracks unsaved changes", async t => {
   // Given a saved palette, opening controls alone must not dirty the show.
   const {page, click, button, fold} = await designer(t);
-  const save = button("Save draft");
+  const save = button("Save private copy");
   await fold("colours").click();
   assert.equal(await page.locator(".palette-editor").count(),0);
   await click("Edit colour 1");
@@ -3050,11 +3090,12 @@ test("a compact palette moves brightness with each colour and tracks unsaved cha
   await click("Move colour up");
   assert.equal(await page.locator(".palette-editor").count(),1);
   assert.ok(await button("Move colour up").isDisabled());
-  assert.ok(await save.evaluate(el=>el.classList.contains("pending")));
-  await click("Save draft");
+  assert.equal(await page.locator(".show-actions .pending").count(), 1);
+  assert.ok(await button("Save changes").evaluate(el=>el.classList.contains("pending")));
+  await click("Save private copy");
   // Then the draft includes its own ordered levels. Publishing is still available.
   assert.ok(await save.isDisabled());
-  assert.ok(await button("Share show").isEnabled());
+  assert.ok(await button("Save changes").isEnabled());
   const g = await page.evaluate(()=>window.commands.at(-1).value.groups[0]);
   assert.deepEqual(g.color_levels,[128,255]);
   assert.equal(g.colors[1],255);
@@ -3085,7 +3126,7 @@ test("sharing the scheduled show offers a non-disruptive save and binds restart 
   // Given a pending change to the current show on a small phone.
   const {page,click,capture} = await playingEditor(t);
   await page.setViewportSize({width:320,height:568});
-  await click("Share show");
+  await click("Save changes");
   const dialog = page.getByRole("dialog");
   assert.match(await dialog.innerText(),/next show starts at .* either way/);
   assert.ok(await dialog.evaluate(el=>el.scrollWidth <= el.clientWidth));
@@ -3093,7 +3134,7 @@ test("sharing the scheduled show offers a non-disruptive save and binds restart 
   await dialog.getByText("Cancel").click();
   assert.equal(await page.evaluate(()=>window.commands.some(m=>m.op==="save")),false);
   // When the user requests restart, a single save carries the original playback identity.
-  await click("Share show");
+  await click("Save changes");
   await click("Save & restart");
   await page.getByText("Show saved and restarted.").waitFor();
   // Then there is no manual Play, Stop or schedule reset.
@@ -3107,7 +3148,7 @@ test("sharing the scheduled show offers a non-disruptive save and binds restart 
 test("sharing a matching private draft preserves schedule references only on explicit update", async t => {
   // Given a reopened draft sharing a unique title with the current show.
   const {page,click,button,capture} = await playingEditor(t,{draft:true});
-  await click("Share show");
+  await click("Add to Shows");
   await capture("draft-match");
   assert.ok(await button("Create separate copy").isVisible());
   // When updating the existing show without a restart.
@@ -3125,7 +3166,7 @@ test("sharing a matching private draft preserves schedule references only on exp
 test("a temporary override suppresses restart and a draft copy stays separate", async t => {
   // Given an override and an existing shared title.
   const {page,click,button} = await playingEditor(t,{draft:true,temporary:true});
-  await click("Share show");
+  await click("Add to Shows");
   assert.equal(await button("Save & restart").count(),0);
   // When choosing a separate copy.
   await click("Create separate copy");
@@ -3142,7 +3183,7 @@ test("saving during playback reports a failed restart separately from the saved 
   const {page, click} = await playingEditor(t);
   await page.evaluate(()=>{ window.workspace.restart_error = "Controller unavailable."; });
   // When the current show is saved with restart.
-  await click("Share show");
+  await click("Save changes");
   await click("Save & restart");
   await page.getByText("Show saved. Restart failed. Controller unavailable.").waitFor();
   // Then reopening the show uses the new value and the client does not try again.
@@ -3160,6 +3201,7 @@ test("the controller picker keeps native effects and requires explicit reassignm
   });
   await reloadWorkspace(page);
   await click("Open Demo");
+  await click("Groups");
   await click("Previous group");
   await fold("bulbs").click();
   const dialog=await editMembers(page);
@@ -3257,7 +3299,7 @@ test("phone selection protects other tabs, previews Replace and recognises a com
   });
   await reloadWorkspace(page);
   await click("Open Demo");
-  await click("Next group");
+  await click("Groups");
   const dialog=await editMembers(page,"bulbs");
   const input=dialog.getByLabel("Bulb ranges");
   const counts=()=>dialog.locator(".walls small").allTextContents();
@@ -3314,7 +3356,7 @@ test("phone selection protects other tabs, previews Replace and recognises a com
   await dialog.locator(".editor-footer").getByText("Cancel").click();
   await fold("animation").click();
   await click("Moving");
-  await click("Save draft");
+  await click("Save private copy");
   const saved=await page.evaluate(()=>window.commands.at(-1).value.groups[0]);
   assert.deepEqual(saved.bulbs,[6,5,4,3,2,1]);
   assert.equal(saved.zone,"whole");
