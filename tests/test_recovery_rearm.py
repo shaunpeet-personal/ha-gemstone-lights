@@ -179,6 +179,9 @@ async def test_rearm_after_cooldown_requires_new_sustained_failure(
     assert recovery_attributes(hass)["recovery_status"] == "monitoring"
     assert len(reboots(vendor)) == 1
     await failed_probe(loaded_entry, vendor, freezer, 1)
+    # Re-arming retains the current two-minute probe deadline.
+    assert recovery_attributes(hass)["recovery_failed_probes"] == 0
+    await failed_probe(loaded_entry, vendor, freezer, 1)
     attrs = recovery_attributes(hass)
     assert attrs["recovery_status"] == "waiting"
     assert attrs["recovery_failed_probes"] == 1

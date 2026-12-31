@@ -278,7 +278,7 @@ async def test_recovery_options_survive_reload_and_local_only_wins(
             "auto_recovery": True,
             "local_only": True,
             "recovery_delay_minutes": 15,
-            "recovery_cooldown_hours": 12,
+            "recovery_cooldown_minutes": 720,
         },
     )
     await hass.async_block_till_done()
@@ -289,3 +289,100 @@ async def test_recovery_options_survive_reload_and_local_only_wins(
     assert entry.runtime_data._auto_recovery is False
     assert entry.runtime_data._recovery_delay == 900
     assert entry.runtime_data._recovery_cooldown == 43200
+
+
+async def test_legacy_recovery_cooldown_in_options(hass, entry, loaded_entry):
+    # Given an installation with a custom whole-hour cooldown.
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "recovery_cooldown_hours": 12}
+    )
+    await hass.async_block_till_done()
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    field = next(
+        k for k in flow["data_schema"].schema if k == "recovery_cooldown_minutes"
+    )
+    assert field.description["suggested_value"] == 720
+    assert entry.runtime_data._recovery_cooldown == 43200
+    # When saving an unrelated option with the cooldown field omitted.
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"enable_local": False}
+    )
+    await hass.async_block_till_done()
+    # Then the stored unit changes without shortening the cooldown.
+    assert entry.options["recovery_cooldown_minutes"] == 720
+    assert "recovery_cooldown_hours" not in entry.options
+    assert entry.runtime_data._recovery_cooldown == 43200
+
+
+async def test_minute_recovery_and_trace(hass, entry, loaded_entry, vendor, freezer):
+    # Given a healthy controller and the shortest supported recovery intervals.
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {
+            "auto_recovery": True,
+            "recovery_delay_minutes": 5,
+            "recovery_cooldown_minutes": 15,
+        },
+    )
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    # When the quick retry fails, wait two minutes per probe but check at the threshold.
+    await failed_probe(coordinator, vendor, freezer, 0)
+    await failed_probe(coordinator, vendor, freezer, 0.1)
+    assert coordinator.recovery_details("hub")["recovery_failed_probes"] == 2
+    await failed_probe(coordinator, vendor, freezer, 1)
+    assert coordinator.recovery_details("hub")["recovery_failed_probes"] == 2
+    await failed_probe(coordinator, vendor, freezer, 1)
+    await failed_probe(coordinator, vendor, freezer, 2)
+    assert coordinator.recovery_details("hub")["recovery_failed_probes"] == 4
+    assert not reboots(vendor)
+    await failed_probe(coordinator, vendor, freezer, 0.9)
+    # Then the timeline distinguishes an accepted reboot from confirmed recovery.
+    assert len(reboots(vendor)) == 1
+    log = coordinator.poll_diagnostics("hub")
+    assert log["policy"]["cooldown_minutes"] == 15
+    assert log["policy"]["delay_minutes"] == 5
+    assert log["recovery"][0]["source"] == "automatic"
+    assert [item["event"] for item in log["recovery"][:4]] == [
+        "reboot_accepted",
+        "reboot_requested",
+        "reboot_check",
+        "cloud_read_ok",
+    ]
+    await failed_probe(coordinator, vendor, freezer, 16)
+    assert len(reboots(vendor)) == 1
+    vendor.failures.clear()
+    freezer.tick(timedelta(minutes=2))
+    await coordinator.async_refresh()
+    assert coordinator.poll_diagnostics("hub")["recovery"][0]["event"] == "lan_restored"
+    assert coordinator.recovery_details("hub")["recovery_failed_probes"] == 0
+
+
+async def test_cooldown_survives_distinct_outages(
+    hass, entry, loaded_entry, vendor, freezer
+):
+    # Given a manual reboot followed by a verified LAN recovery.
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {
+            "auto_recovery": True,
+            "recovery_delay_minutes": 5,
+            "recovery_cooldown_minutes": 15,
+        },
+    )
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    await coordinator.async_soft_reboot("hub")
+    freezer.tick(timedelta(minutes=2))
+    await coordinator.async_refresh()
+    # When another failure persists long enough but the previous reboot is still recent.
+    for _ in range(4):
+        await failed_probe(coordinator, vendor, freezer, 3)
+    assert coordinator.recovery_details("hub")["recovery_status"] == "cooldown"
+    assert len(reboots(vendor)) == 1
+    # Then a new outage can receive its own attempt only after cooldown.
+    await failed_probe(coordinator, vendor, freezer, 2)
+    assert len(reboots(vendor)) == 2
+    assert coordinator.recovery_details("hub")["recovery_status"] == "exhausted"

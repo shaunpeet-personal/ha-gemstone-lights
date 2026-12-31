@@ -480,7 +480,9 @@ async function designer(t, options = {}) {
       window.commands.push(structuredClone(msg));
       if (op === "timings") return {
         controllers: {C1:"First"},
-        polls:{C1:{counts:{state:4,settings:1,http_5xx:1,timeout:1},recent:[
+        polls:{C1:{policy:{enabled:true,recovery_status:"local_available",delay_minutes:5,cooldown_minutes:15,recovery_failed_probes:0},
+          recovery:[{event:"lan_restored",source:"poll",started:new Date().toISOString()}],
+          counts:{state:4,settings:1,http_5xx:1,timeout:1},recent:[
           {step:"settings",ms:135,status:500,result:"http_5xx",started:new Date().toISOString()},
           {step:"state",ms:900,result:"timeout",started:new Date().toISOString()}]}},
         operations:[{action:"preview",started:new Date().toISOString(),outcome:"ok",
@@ -3212,6 +3214,9 @@ test("admin timings distinguish browser, HA and controller waits without exporti
   await click("Refresh timings");
   await page.locator("#timings .history summary").first().click();
   await page.getByText(/C1 · Background reads/).click();
+  await page.getByText(/C1 · LAN recovery/).click();
+  assert.match(await page.locator("#timings").innerText(), /15 min cooldown/);
+  assert.match(await page.locator("#timings").innerText(), /lan restored · poll/);
   await capture("timings");
   // Then anonymous timing records carry the browser correlation and phases.
   assert.match(await page.locator("#timings .history summary").first().innerText(), /Sent 487 ms–512 ms · Total 932 ms/);
@@ -3224,6 +3229,7 @@ test("admin timings distinguish browser, HA and controller waits without exporti
   const report = JSON.parse(require("node:fs").readFileSync(await (await download).path(),"utf8"));
   assert.equal(report.browser.find(r => r.action === "preview").request,report.operations[0].request);
   assert.equal(report.polls.C1.recent[0].status,500);
+  assert.equal(report.polls.C1.recovery[0].event,"lan_restored");
   assert.doesNotMatch(JSON.stringify(report), /First|Second|Demo|Motion|controller_id/);
   assert.equal(await page.locator("gemstone-roofline-studio").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
 });
