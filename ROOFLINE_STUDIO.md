@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.23
+# Roofline Studio 1.9.0-rc.24
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -8,6 +8,21 @@ This prerelease uses the existing `gemstone_lights` domain. The custom
 integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github.com/shaunpeet-personal/ha-gemstone-lights).
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
+
+## Upgrade to RC24
+
+Make a full backup and finish playback before upgrading through HACS.
+Restart Home Assistant, reopen the panel and verify the controller routes
+and your schedules. See [recovery settings](RECOVERY.md) to opt in to
+automatic reboot. RC24 converts saved cooldowns to minutes without
+changing their duration. The setting applies to all controllers on an
+entry. Each controller has an independent outage counter and cooldown.
+
+Review **Setup → Controllers → Playback timings** for LAN failures, cloud
+checks, reboot decisions and successful LAN reads. Download the report
+before reloading HA. These bounded records are held in memory. Review
+your data before sharing. For rollback, restore the pre-upgrade backup,
+including the integration options and any changed automations.
 
 ## Upgrade to RC23
 
@@ -67,7 +82,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.23**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.24**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -178,7 +193,7 @@ Switching controllers in a group keeps the effect and asks for a new zone.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.23**, restart HA and confirm the installed version.
+download **1.9.0-rc.24**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -186,7 +201,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.23` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.24` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js`, `selection.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.

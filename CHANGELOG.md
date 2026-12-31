@@ -1,5 +1,13 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.24
+
+- Automated schedules, stages and temporary overrides can keep playing on reachable controllers. Missing controllers rejoin the current frame after a safe LAN check. Home identifies waiting controllers.
+- Home Assistant can hand an active schedule directly to the default with `start_everyday` and `replace_show_id`. The new `shutdown` action can retry a pending power-off. An optional cloud Off checks Studio ownership and requires readback.
+- Opt-in recovery retries LAN about every two minutes. Cooldowns are configurable in minutes, with a minimum of 15. Existing durations and the one-attempt limit per outage are preserved.
+- An additional live preview option checks the affected controller immediately. Three or more fresh failures spanning 30 seconds can trigger guarded recovery. Failed previews never start later on their own.
+- Playback timings include LAN failures, cloud checks, blocked and accepted reboot requests and confirmed recovery. [Read the RC24 upgrade notes](ROOFLINE_STUDIO.md#upgrade-to-rc24).
+
 ## Roofline Studio 1.9.0-rc.23
 
 - Review each controller's selections and animation slots in **Zones & bulbs**. One editor covers Show Zones, Track Sections and Individual Bulbs, with side counts, zoom and spacing tools.

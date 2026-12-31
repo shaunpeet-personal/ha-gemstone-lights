@@ -27,7 +27,7 @@ HTTP 5xx on a state poll, or an unconfirmed write timeout. Local polling becomes
 after five seconds. A separate per-controller timer requests a refresh at six
 seconds if a normal refresh has not already handled it. The retry reads state
 without replaying a command. A persistent failure returns to the usual five-minute
-backoff, or one minute with automatic recovery enabled. This does not enable
+backoff, or two minutes with automatic recovery enabled. This does not enable
 automatic recovery or bypass the reboot grace period.
 
 An interactive Studio action can check a previously configured LAN endpoint
@@ -60,13 +60,27 @@ is not replaced or replayed by this action.
 
 Enable **Automatically soft reboot after persistent LAN failure** in Configure.
 It is off by default. The default failure duration is 10 minutes (configurable
-5–60); the cooldown is six hours (configurable 1–168).
+5–60). The default cooldown is 360 minutes (configurable 15–10,080).
+Earlier whole-hour settings keep their duration. Each controller has
+its own cooldown. A soft reboot may briefly interrupt its lights.
+
+**Allow automatic recovery after 30 seconds of failed live preview checks**
+is an additional opt-in. It requires automatic recovery. A failed live
+preview start, loss of LAN during preview, or a pending preview restore
+starts a bounded series of local playback checks on the affected controller.
+They start immediately and repeat roughly every ten seconds. At least three
+fresh failures spanning 30 seconds are required for the faster reboot path.
+Existing cloud, identity, cooldown and outage limits still apply. A successful
+read cancels the extra checks. If a preview failed to start, choose **Preview
+live** again after recovery. Studio never queues the failed start.
 
 Recovery requires all of the following:
 
 - At least three failed LAN state probes against the same address, spanning the
-  configured failure duration. With recovery enabled, failed LAN probes are
-  retried at one-minute intervals; ordinary cloud polling remains unchanged.
+  applicable failure duration. With recovery enabled, failed LAN probes are
+  retried at two-minute intervals after the early retry. A shorter final interval
+  permits a check at the failure threshold. The actual probe runs on the
+  next coordinator refresh. Ordinary polling continues every 30 seconds.
 - Successful cloud state access and fresh account discovery reporting the same
   controller online, with local commands enabled and the same LAN address.
 - No previous automatic attempt in this outage unless an administrator has
