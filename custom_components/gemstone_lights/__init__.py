@@ -27,11 +27,11 @@ from .const import (
     CONF_LOCAL_ONLY,
     CONF_PASSWORD,
     CONF_PREFER_LOCAL,
-    CONF_RECOVERY_COOLDOWN,
     CONF_RECOVERY_DELAY,
     DOMAIN,
 )
 from .coordinator import GemstoneCoordinator
+from .recovery import cooldown_minutes
 from .services import register_services
 from .studio import async_add_panel, async_setup_studio
 from .studio_player import PLAYER, StudioPlayer
@@ -114,7 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GemstoneConfigEntry) -> 
         enable_library=entry.options.get(CONF_ENABLE_LIBRARY, True),
         auto_recovery=entry.options.get(CONF_AUTO_RECOVERY, False),
         recovery_delay_minutes=entry.options.get(CONF_RECOVERY_DELAY, 10),
-        recovery_cooldown_hours=entry.options.get(CONF_RECOVERY_COOLDOWN, 6),
+        recovery_cooldown_minutes=cooldown_minutes(entry.options),
     )
     await coordinator.async_config_entry_first_refresh()
 

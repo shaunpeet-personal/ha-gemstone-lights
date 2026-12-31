@@ -250,7 +250,24 @@ class RooflineStudioPanel extends HTMLElement {
         detail.append(summary,element("small","",metrics.join(" · ")),events);
         return detail;
       });
-      for (const [id, {counts, recent}] of Object.entries(polls)) {
+      for (const [id, {counts, recent, policy, recovery = []}] of Object.entries(polls)) {
+        if (policy) {
+          const detail = element("details", "");
+          const readable = value => value?.replaceAll("_", " ");
+          detail.append(element("summary", "", id+" · LAN recovery · "+readable(policy.recovery_status)));
+          const settings = policy.enabled ? policy.delay_minutes+" min threshold · "+policy.cooldown_minutes+" min cooldown" : "Automatic reboot off";
+          detail.append(element("small", "", settings+" · "+policy.recovery_failed_probes+" failed probes"));
+          const events = element("ol", "");
+          for (const event of recovery) {
+            const item = element("li", /failed|blocked|unconfirmed/.test(event.event) ? "issue" : "", "");
+            item.append(element("time", "", new Date(event.started).toLocaleTimeString()),
+              element("span", "", [readable(event.event),event.source,readable(event.reason),event.error,
+                event.event === "lan_probe_failed" && readable(event.recovery_status)].filter(Boolean).join(" · ")));
+            events.append(item);
+          }
+          detail.append(events);
+          rows.push(detail);
+        }
         if (!recent.length) continue;
         const detail = element("details", "");
         const summary = element("summary", "", id+" · Background reads · "+(counts.state || 0)+" state · "+(counts.settings || 0)+" settings");

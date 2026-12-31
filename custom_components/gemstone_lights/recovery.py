@@ -4,6 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from .const import CONF_RECOVERY_COOLDOWN, LEGACY_RECOVERY_HOURS
+
+
+def cooldown_minutes(options):
+    """Interpret legacy hours until the next options save. Never rewrite an entry on load."""
+    return options.get(
+        CONF_RECOVERY_COOLDOWN, options.get(LEGACY_RECOVERY_HOURS, 6) * 60
+    )
+
 
 class RecoveryPolicy:
     """Count actual failed probes; reserve attempts before any reboot request."""

@@ -24,9 +24,14 @@ class PollHistory:
     def __init__(self):
         self.recent = deque(maxlen=64)
         self.counts = Counter()
+        self.recovery = deque(maxlen=128)
 
     def snapshot(self):
-        return {"counts": dict(self.counts), "recent": list(self.recent)}
+        return {
+            "counts": dict(self.counts),
+            "recent": list(self.recent),
+            "recovery": list(self.recovery),
+        }
 
     @contextmanager
     def record(self, step):
@@ -41,6 +46,9 @@ class PollHistory:
         except BaseException as err:
             if not event.get("finished_for_studio"):
                 event.setdefault("error", type(err).__name__)
+                cause = err.__cause__ or err
+                if isinstance(cause, OSError) and cause.errno is not None:
+                    event["errno"] = cause.errno
             raise
         finally:
             _poll.reset(token)

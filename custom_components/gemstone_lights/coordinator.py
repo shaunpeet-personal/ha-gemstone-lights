@@ -108,7 +108,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         enable_library: bool = True,
         auto_recovery: bool = False,
         recovery_delay_minutes: int = 10,
-        recovery_cooldown_hours: int = 6,
+        recovery_cooldown_minutes: int = 360,
     ) -> None:
         """Initialise the coordinator."""
         super().__init__(
@@ -125,7 +125,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.recovery = RecoveryPolicy()
         self._auto_recovery = auto_recovery and api is not None
         self._recovery_delay = max(5, recovery_delay_minutes) * 60
-        self._recovery_cooldown = max(1, recovery_cooldown_hours) * 3600
+        self._recovery_cooldown = max(15, recovery_cooldown_minutes) * 60
         self.catalog = LocalCatalog(self)
         self._bluetooth_address = bluetooth_address
         self._host_override = host_override
@@ -548,8 +548,30 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def poll_diagnostics(self, device_id):
         """Return recent LAN read metadata without performing any I/O."""
-        history = self._poll_history.get(device_id)
-        return history.snapshot() if history else {"counts": {}, "recent": []}
+        history = self._poll_history.get(device_id) or PollHistory()
+        return {
+            **history.snapshot(),
+            "policy": {
+                "enabled": self._auto_recovery,
+                "delay_minutes": self._recovery_delay // 60,
+                "cooldown_minutes": self._recovery_cooldown // 60,
+                **self.recovery_details(device_id),
+            },
+        }
+
+    def _recovery_event(self, device_id, event, **fields):
+        """Capture decisions separately from the busy read log. Omit addresses and payloads."""
+        history = self._poll_history.setdefault(device_id, PollHistory())
+        retry = self._local_retry_after.get(device_id)
+        history.recovery.appendleft(
+            {
+                "started": dt_util.utcnow().isoformat(timespec="milliseconds"),
+                "event": event,
+                "retry_at": retry.isoformat() if retry else None,
+                **self.recovery_details(device_id),
+                **fields,
+            }
+        )
 
     @asynccontextmanager
     async def _poll_read(self, device_id, client, step):
@@ -704,6 +726,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._local_ok[device_id] = True
         self._local_retry_after.pop(device_id, None)
+        self._recovery_event(device_id, "lan_restored", source="studio")
         if cancel := self._early_retry.pop(device_id, None):
             cancel()
         self.recovery.recovered(device_id)
@@ -1224,9 +1247,14 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.info(
                         "Gemstone %s: using local control at %s", device_id, client.host
                     )
-                self._local_ok[device_id] = True
-                self.recovery.recovered(device_id)
                 self._local_retry_after.pop(device_id, None)
+                recovered = self._local_ok.get(device_id) is False and isinstance(
+                    client, GemstoneLocalApi
+                )
+                self._local_ok[device_id] = True
+                if recovered:
+                    self._recovery_event(device_id, "lan_restored", source="poll")
+                self.recovery.recovered(device_id)
                 await self._async_poll_settings(device_id, client, info)
                 return state
             except GemstoneLocalError as err:
@@ -1241,13 +1269,22 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         device_id,
                         err,
                     )
-                self._local_failed(
-                    device_id,
-                    err,
-                    timedelta(minutes=1)
-                    if self._auto_recovery and failed_lan
-                    else LOCAL_RETRY_BACKOFF,
-                )
+                backoff = LOCAL_RETRY_BACKOFF
+                if self._auto_recovery and failed_lan:
+                    # A final shorter interval lets a five-minute threshold
+                    # fall between two ordinary two-minute probes.
+                    _, since, _ = self.recovery.failures[device_id]
+                    remaining = (
+                        since + self._recovery_delay - dt_util.utcnow().timestamp()
+                    )
+                    backoff = timedelta(
+                        seconds=min(120, remaining) if remaining > 0 else 120
+                    )
+                self._local_failed(device_id, err, backoff)
+                if failed_lan:
+                    self._recovery_event(
+                        device_id, "lan_probe_failed", error=type(err).__name__
+                    )
 
         if self.api is None:
             raise GemstoneError(
@@ -1255,8 +1292,16 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         if self._reauth_started:
             raise GemstoneAuthError("Gemstone account needs reauthentication")
-        state = await self.api.async_get_state(device_id)
+        try:
+            state = await self.api.async_get_state(device_id)
+        except GemstoneError as err:
+            if failed_lan:
+                self._recovery_event(
+                    device_id, "cloud_read_failed", error=type(err).__name__
+                )
+            raise
         if failed_lan:
+            self._recovery_event(device_id, "cloud_read_ok")
             await self._async_recover_lan(device_id, client.host)
         return state
 
@@ -1301,10 +1346,14 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise GemstoneError(
                 "A reboot was recently requested; wait at least two minutes"
             )
+        source = "automatic" if automatic_host is not None else "manual"
+        self._recovery_event(device_id, "reboot_check", source=source)
+        blocked = "cloud_check"
         try:
             devices = await self._async_discover()
             current = next((d for d in devices if d.get("id") == device_id), {})
             if not current.get("homegroupId") or current.get("online") is not True:
+                blocked = "offline_or_missing"
                 raise GemstoneError(
                     "Cloud did not confirm an online controller in this account"
                 )
@@ -1313,16 +1362,30 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hub.get("tcpEnabled") is not True
                 or hub.get("localIp") != automatic_host
             ):
+                blocked = (
+                    "address_changed"
+                    if hub.get("localIp") != automatic_host
+                    else "local_disabled"
+                )
                 raise GemstoneError(
                     "Automatic reboot skipped: LAN address or local-command setting changed"
                 )
             await self.api.async_get_state(device_id)
-        except GemstoneAuthError as err:
-            self._handle_cloud_error(err)
+        except GemstoneError as err:
+            self._recovery_event(
+                device_id,
+                "reboot_blocked",
+                reason=blocked,
+                source=source,
+                error=type(err).__name__,
+            )
+            if isinstance(err, GemstoneAuthError):
+                self._handle_cloud_error(err)
             raise
         try:
             await self._async_save_recovery(device_id, attempt_at=now)
         except OSError as err:
+            self._recovery_event(device_id, "reboot_blocked", reason="storage")
             raise GemstoneError(
                 "Could not persist reboot cooldown; no reboot sent"
             ) from err
@@ -1330,11 +1393,17 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._local_ok[device_id] = False
         self._local_retry_after[device_id] = dt_util.utcnow() + _REBOOT_GRACE
         self._pending_states.pop(device_id, None)
+        self._recovery_event(device_id, "reboot_requested", source=source)
         try:
             await self.api.async_soft_reboot(device_id, current["homegroupId"])
-        except GemstoneAuthError as err:
-            self._handle_cloud_error(err)
+        except GemstoneError as err:
+            self._recovery_event(
+                device_id, "reboot_unconfirmed", source=source, error=type(err).__name__
+            )
+            if isinstance(err, GemstoneAuthError):
+                self._handle_cloud_error(err)
             raise
+        self._recovery_event(device_id, "reboot_accepted", source=source)
         _LOGGER.warning(
             "Gemstone %s: cloud soft reboot requested; waiting for local service recovery",
             device_id,

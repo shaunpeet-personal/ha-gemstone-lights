@@ -39,6 +39,7 @@ from .const import (
     DOMAIN,
 )
 from .local_api import GemstoneLocalApi, GemstoneLocalError
+from .recovery import cooldown_minutes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,8 +59,8 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional(CONF_RECOVERY_DELAY, default=10): vol.All(
             vol.Coerce(int), vol.Range(min=5, max=60)
         ),
-        vol.Optional(CONF_RECOVERY_COOLDOWN, default=6): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=168)
+        vol.Optional(CONF_RECOVERY_COOLDOWN): vol.All(
+            vol.Coerce(int), vol.Range(min=15, max=10080)
         ),
         vol.Optional(CONF_PREFER_LOCAL, default=True): bool,
         vol.Optional(CONF_ENABLE_LOCAL, default=False): bool,
@@ -418,7 +419,10 @@ class GemstoneOptionsFlow(OptionsFlow):
                     CONF_LOCAL_ONLY: local_only,
                     CONF_AUTO_RECOVERY: user_input.get(CONF_AUTO_RECOVERY, False),
                     CONF_RECOVERY_DELAY: user_input.get(CONF_RECOVERY_DELAY, 10),
-                    CONF_RECOVERY_COOLDOWN: user_input.get(CONF_RECOVERY_COOLDOWN, 6),
+                    CONF_RECOVERY_COOLDOWN: user_input.get(
+                        CONF_RECOVERY_COOLDOWN,
+                        cooldown_minutes(self.config_entry.options),
+                    ),
                     CONF_PREFER_LOCAL: local_only
                     or user_input.get(CONF_PREFER_LOCAL, True),
                     CONF_ENABLE_LOCAL: user_input.get(CONF_ENABLE_LOCAL, False),
@@ -440,6 +444,7 @@ class GemstoneOptionsFlow(OptionsFlow):
                         if key in self.config_entry.data
                     },
                     **self.config_entry.options,
+                    CONF_RECOVERY_COOLDOWN: cooldown_minutes(self.config_entry.options),
                 },
             ),
         )
