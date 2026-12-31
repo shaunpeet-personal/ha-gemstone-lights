@@ -3070,6 +3070,50 @@ test("a larger Show Zone moves mixed ownership as one selection with review and 
   assert.deepEqual(groups[2].bulb_levels, {6:77});
 });
 
+test("repeat mouse and touch drags reorder colours without opening their editor", async t => {
+  // Given three distinct swatches and levels, with the colour list collapsed to rows.
+  const { page, click, fold } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => {
+    const group = Object.values(window.workspace.shows)[0].groups[0];
+    group.colors = [255, 65280, 16711680];
+    group.color_levels = [255, 128, 64];
+  });
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Groups");
+  await fold("colours").click();
+  const handles = page.locator(".palette-row[data-slot] .handle");
+  const editor = page.locator(".palette-editor");
+  await handles.first().tap();
+  assert.equal(await editor.count(), 0);
+  const point = async index => {
+    const r = await handles.nth(index).boundingBox();
+    return {x:r.x+r.width/2, y:r.y+r.height/2};
+  };
+  // When a mouse drag is followed by a touch drag, each move leaves the rows compact.
+  await handles.first().evaluate(el => el.scrollIntoView({block:"center"}));
+  const first = await point(0), last = await point(2);
+  await page.mouse.move(first.x,first.y);
+  await page.mouse.down();
+  await page.mouse.move(last.x,last.y,{steps:8});
+  await page.mouse.up();
+  assert.equal(await editor.count(),0);
+  const touch = await page.context().newCDPSession(page);
+  const send = (type,touchPoints) => touch.send("Input.dispatchTouchEvent",{type,touchPoints});
+  await send("touchStart",[await point(1)]);
+  await send("touchMove",[await point(0)]);
+  await send("touchEnd",[]);
+  assert.equal(await editor.count(),0);
+  // Then a deliberate edit still opens and both drags preserved the paired levels.
+  await click("Edit colour 1");
+  assert.equal(await page.getByLabel("Colour brightness").inputValue(),"25");
+  await click("Save private copy");
+  const g = await page.evaluate(()=>window.commands.at(-1).value.groups[0]);
+  assert.deepEqual(g.colors,[16711680,65280,255]);
+  assert.deepEqual(g.color_levels,[64,128,255]);
+});
+
 test("a compact palette moves brightness with each colour and tracks unsaved changes", async t => {
   // Given a saved palette, opening controls alone must not dirty the show.
   const {page, click, button, fold} = await designer(t);
