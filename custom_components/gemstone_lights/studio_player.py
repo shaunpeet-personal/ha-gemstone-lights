@@ -1348,9 +1348,12 @@ class StudioPlayer:
                 raise
             # Once Off was verified, switching the prior design back on is a
             # new external action, including when its identity is unchanged.
+            released_design = False
             for k, result in results.items():
                 if result is None and not commands[k]["onState"]:
-                    session["claims"][k].pop("previous", None)
+                    prior = session["claims"][k].pop("previous", None)
+                    if prior and prior["onState"]:
+                        released_design = True
             failures = [key for key in results if results[key] is not None]
             if (
                 independent
@@ -1370,6 +1373,9 @@ class StudioPlayer:
                         mark("deferred_write")
                 await self.persist(session)
                 failures = []
+            elif released_design and not failures:
+                # A restart must respect the same change of owner as a live rotation.
+                await self.write_journal(session)
             if failures:
                 for key in failures:
                     if isinstance(results[key], StudioPartialStart):
