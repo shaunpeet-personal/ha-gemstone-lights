@@ -1057,7 +1057,7 @@ async def test_partial_write_compensates_first_controller(
     await add_controller(vendor, loaded_entry, hass)
     one, two = (await workspace())["controllers"]
     value = design(one)
-    # An edit must not invalidate an existing multi-show rotation.
+    # A member can expand the rotation's controller set before playback.
     for revision, show_id in enumerate((SHOW, SECOND)):
         await workspace(
             "save", section="shows", key=show_id, value=value, revision=revision
@@ -1070,10 +1070,8 @@ async def test_partial_write_compensates_first_controller(
         revision=2,
     )
     value["groups"] += design(two)["groups"]
-    assert "same controllers" in await workspace(
-        "save", section="shows", key=SHOW, value=value, revision=3, error="studio_error"
-    )
-    assert len((await workspace())["shows"][SHOW]["groups"]) == 1
+    await workspace("save", section="shows", key=SHOW, value=value, revision=3)
+    assert len((await workspace())["shows"][SHOW]["groups"]) == 2
     # When the second controller rejects its LAN command.
     vendor.reject_local_writes.add("aux")
     await workspace("preview", value=value, error="studio_error")
@@ -2367,9 +2365,159 @@ async def two_controller_rotation(workspace, vendor, hass, loaded_entry):
     return two
 
 
+@pytest.mark.parametrize("order", ["ordered", "random"])
+async def test_disjoint_rotation_owns_only_current_lighting(
+    workspace, vendor, hass, loaded_entry, freezer, order
+):
+    # Given two shows with no shared controllers, either may be drawn first.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    shows = {SHOW: (one, "hub"), SECOND: (two, "aux")}
+    for revision, (key, (device, _)) in enumerate(shows.items()):
+        await workspace(
+            "save", section="shows", key=key, revision=revision, value=design(device)
+        )
+    await workspace(
+        "save",
+        section="schedules",
+        key=SCHEDULE,
+        revision=2,
+        value={"name": "Mix", "order": order, "minutes": 1, "shows": list(shows)},
+    )
+    assert not vendor.writes
+    # When a show is restarted, retain the original clock, queue and dark peer.
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    first = (await workspace())["session"]
+    key = first["show_id"]
+    device, active = shows[key]
+    other_key = next(k for k in shows if k != key)
+    other_device, dark = shows[other_key]
+    assert vendor.states[active]["onState"] and not vendor.states[dark]["onState"]
+    assert hass.data[PLAYER].playback(other_device) == {"state": "idle"}
+    freezer.tick(timedelta(seconds=4))
+    vendor.writes.clear()
+    result = await workspace(
+        "save",
+        section="shows",
+        key=key,
+        revision=3,
+        restart_id=first["restart_id"],
+        value=design(device, 123),
+    )
+    assert result["session"]["due"] == first["due"] and "restart_error" not in result
+    assert [w[1] for w in vendor.writes] == [active]
+    # Then rotate to the other building and back without replaying stale shows.
+    await elapse(hass, freezer, 57)
+    assert not vendor.states[active]["onState"] and vendor.states[dark]["onState"]
+    assert (await workspace())["session"]["show_id"] == other_key
+    assert [w[3] for w in vendor.writes[1:] if w[1] == active] == [{"onState": False}]
+    await elapse(hass, freezer, 61)
+    assert vendor.states[active]["onState"] and not vendor.states[dark]["onState"]
+    freezer.tick(timedelta(seconds=4))
+    vendor.writes.clear()
+    await action(hass, "stop_schedule", schedule_id=SCHEDULE)
+    assert [(w[1], w[3]) for w in vendor.writes] == [(active, {"onState": False})]
+    assert not (await workspace())["session"]
+
+
+async def test_mixed_profile_and_override(
+    workspace, vendor, hass, loaded_entry, freezer
+):
+    # Given a profile that drops a controller after dusk.
+    await add_controller(vendor, loaded_entry, hass)
+    one, two = (await workspace())["controllers"]
+    both = design(one)
+    both["groups"] += design(two)["groups"]
+    await workspace("save", section="shows", key=SHOW, value=both, revision=0)
+    await workspace("save", section="shows", key=SECOND, value=design(one), revision=1)
+    profile = everyday_profile(SHOW)
+    profile["stages"]["late"] = {"show": SECOND}
+    await workspace(
+        "save",
+        section="everyday",
+        revision=2,
+        value={"mode": "fixed", "selected": 0, "profiles": [profile]},
+    )
+    await action(hass, "start_everyday", stage="dusk")
+    assert vendor.states["aux"]["onState"]
+    # When a temporary overlay uses both controllers in the single-controller stage.
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="late")
+    assert not vendor.states["aux"]["onState"]
+    freezer.tick(timedelta(seconds=4))
+    await action(
+        hass, "start_override", show_id=SHOW, seconds=30, preserve_unselected=True
+    )
+    assert vendor.states["aux"]["onState"]
+    await elapse(hass, freezer, 31)
+    # Then the idle peer goes dark again and participates in the next stage.
+    assert vendor.states["hub"]["onState"] and not vendor.states["aux"]["onState"]
+    freezer.tick(timedelta(seconds=4))
+    await action(hass, "set_stage", stage="overnight")
+    assert vendor.states["hub"]["onState"] and vendor.states["aux"]["onState"]
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
+
+
+async def test_mixed_rotation_preserves_external_playback(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given a two-controller rotation with a single-controller second member.
+    await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    one, _ = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SECOND, value=design(one), revision=4)
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    assert "Stop this schedule" in await workspace(
+        "save",
+        section="shows",
+        key=SHOW,
+        value=design(one),
+        revision=5,
+        error="studio_error",
+    )
+    await elapse(hass, freezer, 121)
+    assert not vendor.states["aux"]["onState"]
+    # When another writer turns the previous design back on while that peer is dark.
+    vendor.states["aux"]["onState"] = True
+    vendor.writes.clear()
+    await elapse(hass, freezer, 121)
+    # Then Studio releases it without overwriting that newer choice.
+    assert vendor.states["aux"]["onState"] and not vendor.states["hub"]["onState"]
+    assert not any(w[1] == "aux" for w in vendor.writes)
+    assert not (await workspace())["session"]
+
+
 async def lose_second(device, path):
     if device == "aux":
         raise TimeoutError
+
+
+async def test_mixed_rotation_late_peer_joins_dark(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given a peer that lost its connection while playing the first member.
+    two = await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    one = next(iter((await workspace())["controllers"]))
+    await workspace("save", section="shows", key=SECOND, value=design(one), revision=4)
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    vendor.on_lan_request = lose_second
+    await elapse(hass, freezer, 121)
+    waiting = (await studio_info(hass))["playback"]
+    assert waiting["waiting_controllers"] == [two] and waiting["show_id"] == SECOND
+    assert vendor.states["aux"]["onState"]
+    # When it returns in the single-controller slot, only its power changes.
+    vendor.on_lan_request = None
+    freezer.tick(timedelta(seconds=8))
+    await loaded_entry.async_refresh()
+    vendor.writes.clear()
+    await elapse(hass, freezer, 31)
+    assert [(w[1], w[3]) for w in vendor.writes] == [("aux", {"onState": False})]
+    # Then it participates on time when the two-controller member returns.
+    assert (await studio_info(hass))["playback"]["due"] == waiting["due"]
+    await elapse(hass, freezer, 82)
+    assert vendor.states["aux"]["onState"] and vendor.states["hub"]["onState"]
+    freezer.tick(timedelta(seconds=4))
+    await studio_switch(hass, False)
 
 
 @pytest.mark.parametrize("phase", ["start", "advance", "send"])
