@@ -208,6 +208,10 @@ async def websocket_workspace(hass, connection, msg):
             if "restart_id" in msg:
                 player.check_restart(user, msg)
             if op in ("save", "delete"):
+                if op == "save" and msg.get("section") in DOCUMENTS:
+                    # The schema restricts section to fixed library labels. Never
+                    # include item keys, user input or exceptions in the report.
+                    mark("save_" + msg["section"])
                 await player.library.change(user, msg, devices, player.session)
                 if "restart_id" in msg:
                     # The save is durable. Even if a controller then fails, the
@@ -283,6 +287,8 @@ async def websocket_workspace(hass, connection, msg):
                 await player.finish(resolved)
         except KeyError, vol.Invalid:
             outcome("invalid")
+            if op == "save":
+                mark("invalid_fields")
             connection.send_error(
                 msg["id"],
                 "invalid_format",

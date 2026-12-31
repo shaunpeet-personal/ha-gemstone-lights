@@ -439,6 +439,7 @@ def resolve_stage(settings, value):
 
 def check_dates(item):
     if item["order"] == "random" and len(set(item["shows"])) != len(item["shows"]):
+        mark("duplicate_random_member")
         raise vol.Invalid("Use each show only once in a random rotation")
     if not item.get("start") and not item.get("end"):
         return item
@@ -446,8 +447,10 @@ def check_dates(item):
         start = date.fromisoformat(item["start"])
         end = date.fromisoformat(item["end"])
     except (ValueError, KeyError) as err:
+        mark("missing_or_invalid_dates")
         raise vol.Invalid("Choose a start and end date") from err
     if end < start or (item.get("annual") and (end - start).days >= 365):
+        mark("invalid_date_range")
         raise vol.Invalid("Invalid schedule date range")
     return item
 
@@ -576,6 +579,7 @@ def schedule_members(item):
     elif len(item["shows"]) > 128:
         raise vol.Invalid("Use at most 128 shows in a rotation")
     if not item["shows"]:
+        mark("empty_schedule")
         raise HomeAssistantError("Add a show or profile to this schedule.")
     return item
 
@@ -615,6 +619,7 @@ IDENTIFY = vol.Schema(
 
 def check_counts(counts, device):
     if not device or not counts or counts != device["counts"]:
+        mark("controller_missing" if not device else "output_counts_changed")
         raise HomeAssistantError(
             "Controller missing or outputs changed. Review the bulb layout."
         )
@@ -770,6 +775,7 @@ def compile_show(
     """Resolve all targets against current output counts and exact native pixels."""
     show = SHOW(value)
     if not show["groups"]:
+        mark("empty_show")
         raise HomeAssistantError("Add at least one group to the show.")
     brightness = show["brightness"]
     label = controller_name(show["name"])
@@ -779,6 +785,7 @@ def compile_show(
     used = set()
     for group in playback_groups(show):
         if not group["bulbs"]:
+            mark("empty_selection")
             raise HomeAssistantError(
                 "Assign bulbs to each group before sharing or playing."
             )
@@ -818,6 +825,7 @@ def compile_show(
         size = sum(device["counts"])
         for bulb in group["bulbs"]:
             if bulb > size or (key, bulb) in used:
+                mark("bulb_out_of_range" if bulb > size else "duplicate_bulb")
                 raise HomeAssistantError(
                     "Bulbs must exist and belong to only one group."
                 )
@@ -834,10 +842,12 @@ def compile_show(
         if "animation" in group or "zone" in group:
             zone = device["native"].get(group.get("zone"))
             if not zone or group["bulbs"] != zone["bulbs"] or "animation" not in group:
+                mark("native_zone_mismatch")
                 raise HomeAssistantError(
                     "Select an unchanged native zone for each animated group."
                 )
             if len(design["zonePatterns"]) >= 4:
+                mark("animation_slot_limit")
                 raise HomeAssistantError(
                     "Use at most four animated zones on each controller."
                 )

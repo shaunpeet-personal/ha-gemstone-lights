@@ -203,6 +203,7 @@ def check_visibility(library, show, *, owner=None):
             if key not in masks:
                 masks[key] = hidden_bulbs(layout)
             if masks[key].intersection(group["bulbs"]):
+                mark("hidden_bulbs")
                 raise HomeAssistantError(
                     "This selection includes hidden bulbs. Review the controller map and group."
                 )
@@ -212,6 +213,7 @@ def preflight(command):
     try:
         GemstoneLocalApi.encode_play(command)
     except GemstoneLocalError as err:
+        mark("payload_too_large")
         raise HomeAssistantError(
             "This design or its restore exceeds the 15 KiB LAN limit."
         ) from err
@@ -233,6 +235,7 @@ def plan(library, kind, key, devices, **overrides):
             compile_show(library["shows"][item], devices, **overrides) for item in ids
         ]
     except KeyError as err:
+        mark("missing_show_or_schedule")
         raise HomeAssistantError(
             "Show or schedule missing. Refresh the library."
         ) from err
@@ -361,6 +364,7 @@ def check_animation_selections(show, previous):
     for saved in previous:
         required.difference_update(split_sequences(saved))
     if required:
+        mark("multiple_zones_per_controller")
         raise HomeAssistantError(
             "Choose one native zone per controller in each animated group. "
             "Use separate groups for independent animations."
@@ -522,6 +526,7 @@ class StudioLibrary:
 
     async def change(self, user, msg, devices, active):
         if msg["revision"] != self.data["revision"]:
+            mark("revision_conflict")
             raise HomeAssistantError("The library changed. Refresh before saving.")
         next_data = deepcopy(self.data)
         section = msg["section"]
@@ -567,6 +572,7 @@ class StudioLibrary:
             collection = private.setdefault(section, {})
         else:
             if active and (section != "shows" or msg["op"] != "save"):
+                mark("playback_active")
                 raise HomeAssistantError(
                     "Stop playback before deleting a show or editing schedules."
                 )
@@ -663,6 +669,7 @@ class StudioLibrary:
                             next_data, schedule_id, profile, devices
                         )
                         if before != after:
+                            mark("active_controller_set_changed")
                             raise HomeAssistantError(
                                 "Stop this schedule before changing its controllers."
                             )
