@@ -256,7 +256,7 @@ class RooflineStudioPanel extends HTMLElement {
           const readable = value => value?.replaceAll("_", " ");
           detail.append(element("summary", "", id+" · LAN recovery · "+readable(policy.recovery_status)));
           const settings = policy.enabled ? policy.delay_minutes+" min threshold · "+policy.cooldown_minutes+" min cooldown" : "Automatic reboot off";
-          detail.append(element("small", "", settings+" · "+policy.recovery_failed_probes+" failed probes"));
+          detail.append(element("small", "", [settings,policy.fast_preview && "30 s live preview",policy.recovery_failed_probes+" failed probes"].filter(Boolean).join(" · ")));
           const events = element("ol", "");
           for (const event of recovery) {
             const item = element("li", /failed|blocked|unconfirmed/.test(event.event) ? "issue" : "", "");

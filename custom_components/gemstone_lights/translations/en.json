@@ -99,6 +99,7 @@
           "local_only": "Disable all Gemstone cloud access",
           "bluetooth_address": "Bluetooth address (optional; replaces LAN for the selected controller)",
           "auto_recovery": "Automatically soft reboot after persistent LAN failure (requires cloud)",
+          "fast_preview_recovery": "Allow automatic recovery after 30 seconds of failed live preview checks",
           "recovery_delay_minutes": "LAN failure duration before recovery (minutes)",
           "recovery_cooldown_minutes": "Automatic reboot cooldown (minutes, 15–10080)"
         },

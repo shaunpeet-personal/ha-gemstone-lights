@@ -181,7 +181,10 @@ def mark(step, **fields):
 def measure(step, **fields):
     start = monotonic()
     event = _poll.get()
-    if event is None or event["step"] != step:
+    if event is None or (
+        event["step"] != step
+        and not (event["step"] == "preview_probe" and step == "state")
+    ):
         event = mark(step, **fields)
     try:
         yield event

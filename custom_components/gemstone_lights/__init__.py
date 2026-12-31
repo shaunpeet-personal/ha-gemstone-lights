@@ -27,6 +27,7 @@ from .const import (
     CONF_LOCAL_ONLY,
     CONF_PASSWORD,
     CONF_PREFER_LOCAL,
+    CONF_PREVIEW_RECOVERY,
     CONF_RECOVERY_DELAY,
     DOMAIN,
 )
@@ -113,6 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GemstoneConfigEntry) -> 
         enable_local=entry.options.get(CONF_ENABLE_LOCAL, False),
         enable_library=entry.options.get(CONF_ENABLE_LIBRARY, True),
         auto_recovery=entry.options.get(CONF_AUTO_RECOVERY, False),
+        fast_preview_recovery=entry.options.get(CONF_PREVIEW_RECOVERY, False),
         recovery_delay_minutes=entry.options.get(CONF_RECOVERY_DELAY, 10),
         recovery_cooldown_minutes=cooldown_minutes(entry.options),
     )

@@ -117,6 +117,7 @@ DATA_SETTINGS: Final = "settings"
 
 # Cloud-assisted LAN recovery is explicitly opt-in.
 CONF_AUTO_RECOVERY: Final = "auto_recovery"
+CONF_PREVIEW_RECOVERY: Final = "fast_preview_recovery"
 CONF_RECOVERY_DELAY: Final = "recovery_delay_minutes"
 CONF_RECOVERY_COOLDOWN: Final = "recovery_cooldown_minutes"
 LEGACY_RECOVERY_HOURS: Final = "recovery_cooldown_hours"

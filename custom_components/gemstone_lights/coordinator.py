@@ -107,6 +107,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         enable_local: bool = False,
         enable_library: bool = True,
         auto_recovery: bool = False,
+        fast_preview_recovery: bool = False,
         recovery_delay_minutes: int = 10,
         recovery_cooldown_minutes: int = 360,
     ) -> None:
@@ -124,6 +125,9 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api = api
         self.recovery = RecoveryPolicy()
         self._auto_recovery = auto_recovery and api is not None
+        self._fast_preview = self._auto_recovery and fast_preview_recovery
+        self._previewing: set[str] = set()
+        self._preview_checks: dict[str, Callable[[], None]] = {}
         self._recovery_delay = max(5, recovery_delay_minutes) * 60
         self._recovery_cooldown = max(15, recovery_cooldown_minutes) * 60
         self.catalog = LocalCatalog(self)
@@ -284,6 +288,10 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for cancel in self._early_retry.values():
             cancel()
         self._early_retry.clear()
+        for cancel in self._preview_checks.values():
+            cancel()
+        self._preview_checks.clear()
+        self._previewing.clear()
         await super().async_shutdown()
 
     def _publish_command(
@@ -553,6 +561,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             **history.snapshot(),
             "policy": {
                 "enabled": self._auto_recovery,
+                "fast_preview": self._fast_preview,
                 "delay_minutes": self._recovery_delay // 60,
                 "cooldown_minutes": self._recovery_cooldown // 60,
                 **self.recovery_details(device_id),
@@ -716,13 +725,102 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         return True
 
+    def set_preview(self, device_id, active):
+        """Track only live show previews. Ending one releases its fast checks."""
+        if active:
+            self._previewing.add(device_id)
+        else:
+            self._previewing.discard(device_id)
+            self._cancel_preview_check(device_id)
+
+    def _cancel_preview_check(self, device_id):
+        if cancel := self._preview_checks.pop(device_id, None):
+            cancel()
+
+    def preview_failed(self, device_id):
+        """Check just the failed hub. Never queue a delayed playback command."""
+        if not self._fast_preview:
+            return False
+        if device_id in self._preview_checks:
+            return True
+        try:
+            client = self._studio_client(device_id)
+        except HomeAssistantError:
+            return False
+        started = dt_util.utcnow()
+        failures = 0
+        first_failure = None
+        cancel = None
+        self._recovery_event(device_id, "preview_checks_started")
+
+        def schedule(delay):
+            nonlocal cancel
+            cancel = async_call_later(self.hass, delay, check)
+            self._preview_checks[device_id] = cancel
+
+        async def check(_now):
+            nonlocal failures, first_failure
+            async with self._device_lock(device_id):
+                if self._preview_checks.get(device_id) is not cancel:
+                    return
+                # A normal poll, Stop, reboot or an unload may clear this
+                # window while the callback is waiting on the device lock.
+                try:
+                    if self._studio_client(device_id) is not client:
+                        self._cancel_preview_check(device_id)
+                        return
+                    async with self._poll_read(device_id, client, "preview_probe"):
+                        await client.async_get_state(timeout=2)
+                except _PollYielded:
+                    # A competing interactive command takes priority.
+                    if self._preview_checks.get(device_id) is cancel:
+                        self._cancel_preview_check(device_id)
+                    return
+                except GemstoneLocalError as err:
+                    first_failure = first_failure or dt_util.utcnow()
+                    failures += 1
+                    self.recovery.failed(
+                        device_id, client.host, dt_util.utcnow().timestamp()
+                    )
+                    self._recovery_event(
+                        device_id,
+                        "preview_probe_failed",
+                        probes=failures,
+                        error=type(err).__name__,
+                    )
+                except HomeAssistantError:
+                    self._cancel_preview_check(device_id)
+                    return
+                else:
+                    self._cancel_preview_check(device_id)
+                    self._studio_recovered(device_id, client)
+                    self._recovery_event(device_id, "preview_probe_ok")
+                    return
+                if self._preview_checks.get(device_id) is not cancel:
+                    return
+                age = (dt_util.utcnow() - started).total_seconds()
+                if age > 60:
+                    self._cancel_preview_check(device_id)
+                elif failures >= 3 and dt_util.utcnow() - first_failure >= timedelta(
+                    seconds=30
+                ):
+                    self._cancel_preview_check(device_id)
+                    await self._async_recover_lan(device_id, client.host, preview=True)
+                else:
+                    schedule(10)
+
+        schedule(0)
+        return True
+
     def _studio_recovered(self, device_id, client):
         """Retire only the failed route that just answered a Studio read."""
         if self._studio_client(device_id) is not client:
             raise HomeAssistantError(
                 "Controller changed during playback. Refresh first."
             )
+        self._cancel_preview_check(device_id)
         if self.is_local(device_id):
+            self.recovery.recovered(device_id)
             return
         self._local_ok[device_id] = True
         self._local_retry_after.pop(device_id, None)
@@ -1252,6 +1350,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     client, GemstoneLocalApi
                 )
                 self._local_ok[device_id] = True
+                self._cancel_preview_check(device_id)
                 if recovered:
                     self._recovery_event(device_id, "lan_restored", source="poll")
                 self.recovery.recovered(device_id)
@@ -1282,6 +1381,8 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 self._local_failed(device_id, err, backoff)
                 if failed_lan:
+                    if device_id in self._previewing:
+                        self.preview_failed(device_id)
                     self._recovery_event(
                         device_id, "lan_probe_failed", error=type(err).__name__
                     )
@@ -1305,17 +1406,23 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_recover_lan(device_id, client.host)
         return state
 
-    async def _async_recover_lan(self, device_id: str, host: str) -> None:
+    async def _async_recover_lan(
+        self, device_id: str, host: str, *, preview=False
+    ) -> None:
         """Recover only sustained LAN failures with a fresh healthy cloud route."""
+        if device_id in self._preview_checks:
+            return
         if not self._auto_recovery or not self.recovery.due(
             device_id,
             dt_util.utcnow().timestamp(),
-            self._recovery_delay,
+            30 if preview else self._recovery_delay,
             self._recovery_cooldown,
         ):
             return
         try:
-            await self.async_soft_reboot(device_id, automatic_host=host)
+            await self.async_soft_reboot(
+                device_id, automatic_host=host, preview=preview
+            )
         except GemstoneError as err:
             self._handle_cloud_error(err)
             _LOGGER.warning(
@@ -1324,7 +1431,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @serialized
     async def async_soft_reboot(
-        self, device_id: str, *, automatic_host: str | None = None
+        self, device_id: str, *, automatic_host: str | None = None, preview=False
     ) -> None:
         """Request one cloud soft reboot, including when the light is unavailable."""
         if self.api is None:
@@ -1347,7 +1454,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "A reboot was recently requested; wait at least two minutes"
             )
         source = "automatic" if automatic_host is not None else "manual"
-        self._recovery_event(device_id, "reboot_check", source=source)
+        self._recovery_event(device_id, "reboot_check", source=source, preview=preview)
         blocked = "cloud_check"
         try:
             devices = await self._async_discover()
@@ -1392,6 +1499,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A lost response is ambiguous: never automatically repeat this attempt.
         self._local_ok[device_id] = False
         self._local_retry_after[device_id] = dt_util.utcnow() + _REBOOT_GRACE
+        self._cancel_preview_check(device_id)
         self._pending_states.pop(device_id, None)
         self._recovery_event(device_id, "reboot_requested", source=source)
         try:

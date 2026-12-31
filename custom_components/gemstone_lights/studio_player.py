@@ -1207,6 +1207,14 @@ class StudioPlayer:
                 observed = await run_controllers(
                     resolved, [k for k in commands if k in active], prepare
                 )
+                if kind == "preview":
+                    for k, result in observed.items():
+                        if isinstance(result, StudioUnavailable):
+                            target = resolved[k]
+                            if target.coordinator.preview_failed(target.device):
+                                observed[k] = StudioUnavailable(
+                                    f"{target.details['name']} — Checking the local connection. Retry Preview live when connected."
+                                )
                 can_wait = independent and any(
                     not isinstance(value, HomeAssistantError)
                     for value in observed.values()
@@ -1326,6 +1334,9 @@ class StudioPlayer:
                 err = results[failed]
                 name = resolved[failed].details["name"]
                 raise HomeAssistantError(f"{name} — {err}") from err
+            if kind == "preview":
+                for k in commands:
+                    resolved[k].coordinator.set_preview(resolved[k].device, True)
             self.changed()
 
     async def finish(self, resolved, *, rollback=False, allow_cloud_off=False):
@@ -1366,6 +1377,13 @@ class StudioPlayer:
             resolved, [k for k in claims if k in resolved], finish_one
         )
         pending = {k: v for k, v in claims.items() if k not in results or results[k]}
+        if session["kind"] == "preview":
+            for k, result in results.items():
+                target = resolved[k]
+                if isinstance(result, StudioUnavailable):
+                    target.coordinator.preview_failed(target.device)
+                elif not result:
+                    target.coordinator.set_preview(target.device, False)
         if pending:
             outcome("restore_pending")
         if pending and len(pending) != len(session["claims"]):

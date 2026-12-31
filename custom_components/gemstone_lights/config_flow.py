@@ -34,6 +34,7 @@ from .const import (
     CONF_LOCAL_ONLY,
     CONF_PASSWORD,
     CONF_PREFER_LOCAL,
+    CONF_PREVIEW_RECOVERY,
     CONF_RECOVERY_COOLDOWN,
     CONF_RECOVERY_DELAY,
     DOMAIN,
@@ -56,6 +57,7 @@ OPTIONS_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_LOCAL_ONLY, default=False): bool,
         vol.Optional(CONF_AUTO_RECOVERY, default=False): bool,
+        vol.Optional(CONF_PREVIEW_RECOVERY, default=False): bool,
         vol.Optional(CONF_RECOVERY_DELAY, default=10): vol.All(
             vol.Coerce(int), vol.Range(min=5, max=60)
         ),
@@ -418,6 +420,7 @@ class GemstoneOptionsFlow(OptionsFlow):
                 data={
                     CONF_LOCAL_ONLY: local_only,
                     CONF_AUTO_RECOVERY: user_input.get(CONF_AUTO_RECOVERY, False),
+                    CONF_PREVIEW_RECOVERY: user_input.get(CONF_PREVIEW_RECOVERY, False),
                     CONF_RECOVERY_DELAY: user_input.get(CONF_RECOVERY_DELAY, 10),
                     CONF_RECOVERY_COOLDOWN: user_input.get(
                         CONF_RECOVERY_COOLDOWN,
