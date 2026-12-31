@@ -203,7 +203,8 @@ export const styles = `
   .palette-edit strong {font-size:.91rem;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .palette-edit output {margin-left:auto;font-variant-numeric:tabular-nums}
   .palette-edit i {display:block;width:32px;height:28px;border-radius:8px;border:1px solid #93a3ad;flex:none}
-  .palette-row .handle {cursor:grab;touch-action:none;padding:0;min-width:26px;color:var(--muted)}
+  .palette-row .handle {display:grid;place-items:center;cursor:grab;touch-action:none;user-select:none;
+    min-width:30px;min-height:44px;color:var(--muted)}
   .handle .glyph {stroke-width:3}
   .palette-row.dragging {opacity:.6}
   .palette-row.drop {outline:2px solid #28978e;border-radius:9px}
@@ -573,7 +574,7 @@ export class StudioEditor {
     this.bindings = [];
     this.main.addEventListener("pointerdown", e => {
       const handle = e.target.closest(".handle");
-      if (!handle || e.button !== 0 || this.main.querySelector(":invalid")) return;
+      if (!handle || !e.isPrimary || e.button !== 0 || this.main.querySelector(":invalid")) return;
       const row = handle.closest(".palette-row");
       const rows = [...this.main.querySelectorAll(".palette-row[data-slot]")];
       handle.setPointerCapture(e.pointerId);
@@ -597,7 +598,7 @@ export class StudioEditor {
         row.classList.remove("dragging");
         over?.classList.remove("drop");
         if (event.type === "pointerup" && over && over !== row)
-          this.act("moveColor", row.dataset.slot + "/" + over.dataset.slot);
+          this.act("dropColor", row.dataset.slot + "/" + over.dataset.slot);
       };
     });
     root.addEventListener("click", (e) => {
@@ -2245,8 +2246,7 @@ export class StudioEditor {
       `<button type="button" data-action="${action}" data-arg="${value}" title="${title}" aria-label="${title}"
         ${disabled ? "disabled" : ""}>${icon(symbol)}</button>`;
     const row = `<div class="palette-row" data-word="${key}" ${slot ? `data-slot="${key}"` : ""}>
-      ${slot ? `<button type="button" class="handle" aria-label="Reorder colour ${key+1}" data-action="openColor"
-        data-arg="${key}" title="Drag to reorder">${icon("grab")}</button>` : ""}
+      ${slot ? `<span class="handle" aria-hidden="true" title="Drag to reorder">${icon("grab")}</span>` : ""}
       <button type="button" class="palette-edit" data-action="openColor" data-arg="${key}"
         aria-expanded="${open}" aria-label="Edit ${label.toLowerCase()}">
         <i style="background:${rgb(color)}"></i><strong>${slot ? escape(this.paletteTitle(color)) : label}</strong>
@@ -3331,13 +3331,15 @@ export class StudioEditor {
           break;
         case "addColor":
         case "copyColor":
+        case "dropColor":
         case "moveColor":
         case "removeColor": {
           const [index, to] = String(arg).split("/").map(Number);
-          const kind = action.slice(0,-5);
+          const kind = action === "dropColor" ? "move" : action.slice(0,-5);
           changePalette(group, kind, index, to);
           const slot = kind === "move" ? to : kind === "copy" ? index+1 : group.colors.length-1;
-          this.openColour = kind === "remove" ? null : {group,key:slot};
+          // Dragging reorders the list. The explicit up/down actions keep editing the moved colour.
+          this.openColour = kind === "remove" || action === "dropColor" ? null : {group,key:slot};
           this.markEdited();
           break;
         }
