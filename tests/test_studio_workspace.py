@@ -2735,6 +2735,43 @@ async def test_uncertain_rotation_retains_ownership(workspace, vendor, hass, fre
     await studio_switch(hass, False)
 
 
+async def test_failed_save_timings_explain_rejections_without_library_data(
+    workspace, vendor
+):
+    # Given a saved show and a new schedule whose title and member IDs are private.
+    (key,) = (await workspace())["controllers"]
+    await workspace("save", section="shows", key=SHOW, value=design(key), revision=0)
+    preset = {"name": "Private title", "shows": [SHOW], "minutes": 5}
+    # When a stale update, reversed date range and missing member prevent saving.
+    for changes, revision, error, reason in (
+        ({}, 0, "studio_error", "revision_conflict"),
+        (
+            {"start": "2026-06-30", "end": "2026-06-01"},
+            1,
+            "invalid_format",
+            "invalid_date_range",
+        ),
+        ({"shows": [SECOND]}, 1, "studio_error", "missing_show_or_schedule"),
+    ):
+        await workspace(
+            "save",
+            section="schedules",
+            key=SCHEDULE,
+            value={**preset, **changes},
+            revision=revision,
+            error=error,
+        )
+        # Then timings identify the section and cause without exposing the library.
+        record = (await workspace("timings"))["operations"][0]
+        steps = [event["step"] for event in record["events"]]
+        assert "save_schedules" in steps and reason in steps
+        assert not any(
+            text in json.dumps(record)
+            for text in (key, SHOW, SECOND, SCHEDULE, preset["name"])
+        )
+    assert not (await workspace())["schedules"] and not vendor.writes
+
+
 async def test_shared_timings_restrict_and_record_failures(
     workspace, vendor, hass_read_only_user
 ):
