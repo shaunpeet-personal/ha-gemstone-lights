@@ -1838,6 +1838,103 @@ test("one Animation section filters effects and keeps the active native zone", a
   assert.equal(g.bulb_levels, undefined);
 });
 
+test("animation speed keeps native steps in sync with the slider and percentage", async (t) => {
+  // Given a saved group at the midpoint on both wide and narrow screens.
+  const { page, click, button, fold, capture } = await designer(t);
+  await click("Next group");
+  await fold("animation").click();
+  const number = page.getByLabel("Speed", { exact:true });
+  const slider = page.getByRole("slider", { name:"Adjust speed" });
+  const readout = page.locator(".animation-speed output");
+  const check = async (value, percentage) => {
+    assert.equal(await number.inputValue(), String(value));
+    assert.equal(await slider.inputValue(), String(value));
+    assert.equal(await readout.textContent(), percentage);
+  };
+  for (const width of [820, 320]) {
+    await page.setViewportSize({width, height:900});
+    await check(128, "50%");
+    const [left, middle, right] = await Promise.all([number, slider, readout].map(el => el.boundingBox()));
+    assert.ok(left.width <= 60 && left.x + left.width < middle.x && middle.x + middle.width < right.x);
+    assert.ok(left.y === middle.y && right.y === middle.y && right.x + right.width <= width);
+    await fold("animation").evaluate(el => el.scrollIntoView({block:"start"}));
+    await capture("speed-" + width);
+  }
+  // When the user types a value, then adjusts it with the slider.
+  await number.fill("64");
+  await check(64, "25%");
+  await slider.tap({position:{x:8,y:22}});
+  await check(0, "0%");
+  await slider.press("Home");
+  await check(0, "0%");
+  await slider.press("End");
+  await check(255, "100%");
+  await number.fill("256");
+  assert.ok(await button("Save private copy").isDisabled());
+  await slider.press("ArrowLeft");
+  await check(254, "100%");
+  await number.fill("128");
+  assert.ok(await button("Save private copy").isDisabled());
+  await slider.press("ArrowLeft");
+  await check(127, "50%");
+  // Then the draft preserves the exact step even when the percentage hasn't changed.
+  await click("Save private copy");
+  assert.equal(await page.evaluate(() => window.commands.find(m => m.op === "save").value.groups[1].speed), 127);
+});
+
+test("native bulb settings are optional and follow only the selected animation", async (t) => {
+  // Given a group with access to app effects with different parameter layouts.
+  const { page, click, fold, capture, button } = await designer(t);
+  await click("Cancel");
+  await page.evaluate(() => window.workspace.effects.push("glitter","isofade","smooth","pyramid_chase","gradient_wave"));
+  await reloadWorkspace(page);
+  await click("Open Demo");
+  await click("Groups");
+  await click("Next group");
+  await fold("animation").click();
+  const effect = page.getByRole("combobox", { name:"Effect", exact:true });
+  const custom = page.getByRole("checkbox", {name:/^Custom/});
+  const field = name => page.getByLabel(name, {exact:true});
+  // When each effect is selected the controller defaults apply until explicitly changed.
+  await effect.selectOption("gradient_wave");
+  assert.equal(await custom.count(), 0);
+  await fold("animation").evaluate(el => el.scrollIntoView({block:"start"}));
+  await capture("gradient-wave");
+  await click("Stationary");
+  await effect.selectOption("glitter");
+  assert.equal(await custom.isChecked(), false);
+  await custom.check();
+  await field("Active bulbs").fill("101");
+  assert.ok(await button("Save private copy").isDisabled());
+  await field("Active bulbs").fill("80");
+  await field("Reverse fade").check();
+  await capture("glitter");
+  await click("Save private copy");
+  for (const animation of ["accent", "isofade", "smooth", "pyramid_chase"]) {
+    if (animation === "smooth") await click("Moving");
+    await effect.selectOption(animation);
+    assert.equal(await custom.isChecked(), false);
+    await custom.check();
+    if (animation === "accent" || animation === "isofade") {
+      assert.equal(await field("Speed").count(), animation === "accent" ? 0 : 1);
+      await field("Bulbs on").fill("2");
+      await field("Bulbs off").fill("3");
+    } else {
+      await field("Colour (bulbs)").fill("4");
+      await field(animation === "smooth" ? "Gap (bulbs)" : "Pyramid (bulbs)").fill("6");
+    }
+    await click("Save private copy");
+  }
+  await custom.uncheck();
+  await click("Save private copy");
+  // Then no stale fields survive an effect change or a return to controller defaults.
+  assert.deepEqual(await page.evaluate(() => window.commands.filter(m => m.op === "save")
+    .map(m => m.value.groups[1].effect_settings)), [
+    { reverse_fade:1, active_pct:80 }, { on_length:2, off_length:3 }, { on_length:2, off_length:3 },
+    { color_length:4, spacing:6 }, { pyramid_length:6, color_length:4 }, undefined,
+  ]);
+});
+
 test("custom settings follow their effect and decimal brightness keeps precision", async (t) => {
   // Given a saved animation with no custom settings.
   const { page, click, fold } = await designer(t);

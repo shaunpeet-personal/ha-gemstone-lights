@@ -1,4 +1,4 @@
-# Native animation review for RC22
+# Native animation review
 
 Studio offers all 29 effect identifiers in the integration's
 [Hub2 catalogue](custom_components/gemstone_lights/const.py).
@@ -29,7 +29,7 @@ where the simulation makes a choice the app example cannot settle.
 
 | Effect | Screen behaviour | What to check on hardware |
 | --- | --- | --- |
-| Accent | Fixed lit points with two gaps between them | Actual default spacing and colour order |
+| Accent | Fixed runs of lit bulbs alternate with gaps | Actual default spacing and colour order |
 | Around | One edge replaces the previous colour along the zone | Time for one pass as the zone gets longer |
 | Chase | The exact palette shifts one bulb at a time, including repeated colours and dark slots | Step rate and initial offset |
 | Eyeball | Repeated pale outlines with coloured centres and moving pupils | Eye size, blink and pupil movement on short runs |
@@ -39,7 +39,7 @@ where the simulation makes a choice the app example cannot settle.
 | Flow | A repeating stream enters from one end and clears behind it | Fill, exit and restart timing |
 | Ghost | A pale highlight crosses a coloured field | Highlight colour, width and persistence |
 | Glitch | Short patches flash at changing positions | Density and patch length |
-| Glitter | Isolated, sharp peaks fade into the background | Peak density and fade direction |
+| Glitter | Each point fades in or out during a fraction of its cycle | Active fraction across the zone and fade direction |
 | Gradient | Broad moving blends use the selected colours | Band width and wrap at the last colour |
 | Gradient Wave | Moving blends rise and fall in brightness | Number and depth of swells |
 | IsoFade | Spaced lights fade in unison, leaving gaps | On and off lengths |
@@ -67,22 +67,25 @@ The editor hides speed for Accent and Motionless. The screen uses illustrative
 spacing, default colours, density and timing where the controller supplies
 its own defaults. These illustrative values stay on screen.
 
-| App controls reviewed | RC22 support |
+| App controls reviewed | Studio support |
 | --- | --- |
 | Fireworks count, rocket colour and travel | Editable under **Custom settings** and used by the preview |
 | Tremor intensity | Editable under **Custom settings** and used by the preview |
-| Accent and IsoFade on and off lengths | Controller defaults only |
+| Accent and IsoFade on and off lengths | **Custom bulb spacing** sets the lit count and the gap in bulbs |
 | Eyeball outer colour and size, iris size, pupil colour and size, spacing | Controller defaults only |
-| Glitter fade direction and active percentage, Starry density | Controller defaults only |
-| Pyramid Chase pyramid length, colour length and base brightness | Controller defaults only. Parameter layouts vary by version |
-| Smooth colour length and spacing | Controller defaults only |
+| Glitter fade direction and active percentage | **Custom active bulbs & fade** sets the percentage and reverses the fade independently of zone direction |
+| Starry density | No confirmed parameter in the reviewed patterns |
+| Pyramid Chase pyramid length and colour length | Both lengths are editable in bulbs. Base brightness uses a different parameter version and remains unavailable |
+| Smooth colour length and spacing | Both lengths are editable in bulbs |
 | Spectrum solid and gradient lengths | Controller defaults only |
 | Wave length and tail brightness | Controller defaults only |
 
-Only the known version-zero Fireworks and Tremor settings are sent as extra
-parameters. Other effects use the common controls. Optional app controls can
-vary by firmware and catalogue version. A similar picture cannot establish
-which extra fields a controller accepts.
+Studio sends optional version-zero fields only when custom settings are
+enabled for the effect. The field names, order and numeric formats come from
+native patterns. Studio limits lengths to 1–255 bulbs, allows zero for a gap
+and limits percentages to 0–100. These are editor limits. The accepted ranges
+and visual behaviour on each firmware version still need hardware checks.
+Gradient Wave has no confirmed bulb-count setting in the patterns reviewed.
 
 ## Verification
 

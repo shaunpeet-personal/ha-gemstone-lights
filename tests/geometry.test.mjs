@@ -291,6 +291,28 @@ test("screen samples preserve native controls, direction and zero levels", () =>
   assert.notEqual(lamp({...group,animation:"glitter"},1,255,0),lamp({...group,animation:"glitter"},1,255,.3));
 });
 
+test("custom bulb settings change the screen pattern while speed stays illustrative", () => {
+  // Given a short zone with a two-colour palette and black background.
+  const group = { bulbs:[1,2,3,4,5,6], colors:[255,65280] };
+  const frame = (animation, effect_settings, speed = 128) =>
+    group.bulbs.map((_, i) => sample({ ...group, animation, effect_settings, speed }, i, 0));
+  // When a two-bulb segment alternates with a one-bulb gap.
+  const pair = { on_length:2, off_length:1 };
+  assert.deepEqual(frame("accent", pair), [255,255,0,65280,65280,0]);
+  assert.deepEqual(frame("isofade", pair), [255,255,0,255,255,0]);
+  assert.deepEqual(frame("smooth", { color_length:2, spacing:1 }), [255,255,0,65280,65280,0]);
+  assert.deepEqual(frame("accent", { ...pair, off_length:0 }), [255,255,65280,65280,255,255]);
+  // Then Glitter can go completely dark, and both pyramid widths are independent.
+  assert.deepEqual(frame("glitter", { active_pct:0, reverse_fade:0 }), [0,0,0,0,0,0]);
+  assert.notDeepEqual(frame("glitter", { active_pct:60, reverse_fade:1 }),
+    frame("glitter", { active_pct:60, reverse_fade:0 }));
+  const pyramid = { pyramid_length:4, color_length:2 };
+  const baseline = frame("pyramid_chase", pyramid, 0);
+  assert.deepEqual(frame("pyramid_chase", pyramid, 255), baseline);
+  assert.notDeepEqual(frame("pyramid_chase", { ...pyramid, color_length:1 }), baseline);
+  assert.notDeepEqual(frame("pyramid_chase", { ...pyramid, pyramid_length:2 }), baseline);
+});
+
 test("all 29 native previews have distinct, repeatable signatures in zone order", () => {
   // Given the gallery plus Accent and Spectrum, with the same RGBW palette and background.
   const effects = [

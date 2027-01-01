@@ -605,12 +605,21 @@ summarize the current settings.
   effects such as Pulse and Fade, and **Moving** for effects such as Wave
   and Chase. **Stationary → Motionless** repeats a fixed palette across
   a complete native zone. Use **Static** for individual bulb choices
-  and levels. Accent and Motionless have no speed control. The effect
-  determines how it uses direction and the RGBW background. See the
+  and levels. Type a speed from 0 to 255 or drag the slider. The percentage
+  shows the position on this scale, so 128 displays as 50%. Studio saves
+  the exact number. The screen preview keeps a medium pace. Use
+  **Preview live** to judge the actual speed. Accent and Motionless have no
+  speed control. Each effect uses direction and the RGBW background
+  differently. See the
   [animation review](ANIMATION_REVIEW.md) for details and preview limits.
+  For Accent and IsoFade, turn on **Custom bulb spacing** to set the number
+  of bulbs on and off in each repeat.
+  Glitter offers an active bulb percentage and a separate fade direction.
+  Smooth has a colour length and gap. Pyramid Chase has separate pyramid
+  and colour lengths. These lengths are measured in bulbs.
   For Fireworks, turn on **Custom settings** to set the firework count,
-  rocket travel and RGBW rocket colour. Tremor offers intensity. Leave
-  the switch off to use the controller defaults. Changing the effect or
+  rocket travel and RGBW rocket colour. Tremor offers intensity. Leave each
+  effect’s switch off to use controller defaults. Changing the effect or
   turning the switch off clears these custom values.
 - **Zones & bulbs** opens automatically for a new group. Choose **Edit**
   to [change selections](#editing-a-groups-selection) across controllers.

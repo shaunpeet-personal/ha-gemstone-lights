@@ -727,6 +727,67 @@ async def test_native_options_survive_save_and_play(workspace, vendor, hass):
     }
 
 
+@pytest.mark.parametrize(
+    ("animation", "settings", "first", "second"),
+    [
+        (
+            "accent",
+            {"on_length": 2, "off_length": 5},
+            ("On Length", 2),
+            ("Off Length", 5),
+        ),
+        (
+            "isofade",
+            {"on_length": 3, "off_length": 1},
+            ("On Length", 3),
+            ("Off Length", 1),
+        ),
+        (
+            "glitter",
+            {"reverse_fade": 1, "active_pct": 60},
+            ("Reverse Fade", 1),
+            ("Active Light %", 60),
+        ),
+        (
+            "pyramid_chase",
+            {"pyramid_length": 20, "color_length": 1},
+            ("Pyramid Length", 20),
+            ("Color Length", 1),
+        ),
+        (
+            "smooth",
+            {"color_length": 10, "spacing": 2},
+            ("Color Length", 10),
+            ("Spacing", 2),
+        ),
+    ],
+)
+async def test_native_bulb_options(
+    workspace, vendor, hass, animation, settings, first, second
+):
+    # Given a zone with explicit bulb controls and a non-default native speed.
+    (key,) = (await workspace())["controllers"]
+    show = design(
+        key,
+        animation=animation,
+        zone="front",
+        bulbs=[11, 12, 13],
+        speed=127,
+        effect_settings=settings,
+    )
+    # When the saved show plays through HA.
+    await workspace("save", section="shows", key=SHOW, revision=0, value=show)
+    await action(hass, "start_show", show_id=SHOW)
+    # Then the native speed stays exact and the two v0 slots are in wire order.
+    pattern = vendor.writes[0][3]["architectural"]["zonePatterns"][0]["pattern"]
+    assert pattern["speed"] == 127
+    assert pattern["extraParameters"] == {
+        "version": 0,
+        "0": {"name": first[0], "value": first[1]},
+        "1": {"name": second[0], "value": second[1]},
+    }
+
+
 async def test_reject_unknown_or_incompatible_effect_settings(workspace, vendor):
     # Given an exact native zone and invalid or mismatched options.
     (key,) = (await workspace())["controllers"]
@@ -741,6 +802,13 @@ async def test_reject_unknown_or_incompatible_effect_settings(workspace, vendor)
         ("tremor", valid),
         ("tremor", {"intensity": -1}),
         ("tremor", {"intensity": 20, "version": 1}),
+        ("accent", {"on_length": 0, "off_length": 2}),
+        ("isofade", {"on_length": 1, "off_length": -1}),
+        ("glitter", {"reverse_fade": 1, "active_pct": 101}),
+        ("glitter", {"reverse_fade": True, "active_pct": 80}),
+        ("pyramid_chase", {"pyramid_length": 256, "color_length": 1}),
+        ("smooth", {"color_length": 1, "spacing": 2, "version": 1}),
+        ("gradient_wave", {"color_length": 1, "spacing": 2}),
     ]:
         value = design(
             key,

@@ -210,11 +210,29 @@ def check_groups(groups):
 
 
 # Only generate known, versioned pattern fields. Never forward arbitrary options.
+_ON_OFF_LENGTHS = (
+    ("on_length", "On Length", integer(1, 255)),
+    ("off_length", "Off Length", integer(0, 255)),
+)
 EFFECT_SETTINGS = {
+    "accent": _ON_OFF_LENGTHS,
     "fireworks": (
         ("count", "Firework Count", integer(1, 255)),
         ("rocket_color", "Rocket Color", COLOR),
         ("travel", "Rocket Travel %", integer(0, 100)),
+    ),
+    "glitter": (
+        ("reverse_fade", "Reverse Fade", integer(0, 1)),
+        ("active_pct", "Active Light %", integer(0, 100)),
+    ),
+    "isofade": _ON_OFF_LENGTHS,
+    "pyramid_chase": (
+        ("pyramid_length", "Pyramid Length", integer(1, 255)),
+        ("color_length", "Color Length", integer(1, 255)),
+    ),
+    "smooth": (
+        ("color_length", "Color Length", integer(1, 255)),
+        ("spacing", "Spacing", integer(0, 255)),
     ),
     "tremor": (("intensity", "Intensity Percentage", integer(0, 100)),),
 }

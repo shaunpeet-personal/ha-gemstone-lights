@@ -150,7 +150,13 @@ export function sample(group, index, seconds) {
   const width = Math.min(12, Math.max(3, length / colors.length));
   switch (animation) {
     case "motionless": return base;
-    case "accent": return i % 3 === 0 ? color(i / 3) : background;
+    case "accent":
+    case "isofade": {
+      const on = settings.on_length ?? 1;
+      const span = on + (settings.off_length ?? 2);
+      if (i % span >= on) return background;
+      return animation === "accent" ? color(i / span) : gradient(t * .65);
+    }
     case "chase": return color(i - Math.floor(step));
     case "around": return color((step - i) / length);
     case "marquee": {
@@ -177,7 +183,10 @@ export function sample(group, index, seconds) {
     case "glitter": {
       const seed = noise(i);
       const age = fract(t * (.7 + seed) + seed * 9);
-      return light((1 - age) ** 5);
+      const active = (settings.active_pct ?? 100) / 100;
+      if (age >= active) return background;
+      const phase = age / active;
+      return light((settings.reverse_fade ? phase : 1 - phase) ** 5);
     }
     case "starry": return light(wave(t * .4 + noise(i)) ** 3);
     case "flicker": {
@@ -208,7 +217,6 @@ export function sample(group, index, seconds) {
       return light(shine * (1 - burst) ** .5);
     }
     case "fade": return gradient(t * .65);
-    case "isofade": return i % 3 ? background : gradient(t * .65);
     case "pulse": return light(wave(t * .325 - .25), color(t * .325));
     case "multipulse": return light(wave(t * .325 - .25));
     case "gradient": return gradient((i - step) / width);
@@ -221,8 +229,12 @@ export function sample(group, index, seconds) {
       return gradient(Math.floor(band) + Math.max(0, 2 * fract(band) - 1));
     }
     case "smooth": {
-      const band = (i - step) / width;
-      const edge = Math.min(1, fract(band) * 5, (1 - fract(band)) * 5);
+      const lit = settings.color_length ?? width;
+      const span = lit + (settings.spacing ?? 0);
+      const band = (i - step + (settings.color_length ? .5 : 0)) / span;
+      const position = fract(band) * span / lit;
+      if (position >= 1) return background;
+      const edge = Math.min(1, position * 5, (1 - position) * 5);
       return light(edge, color(band));
     }
     case "spotlight": {
@@ -254,8 +266,9 @@ export function sample(group, index, seconds) {
       return i <= head && i > head - length ? color(head - i) : background;
     }
     case "pyramid_chase": {
-      const band = (i - step) / width;
-      return light(1 - Math.abs(fract(band) - .5) * 1.6, color(band));
+      const peak = fract((i - step) / (settings.pyramid_length ?? width));
+      const hue = color((i - step) / (settings.color_length ?? width));
+      return light(1 - Math.abs(peak - .5) * 1.6, hue);
     }
     case "pacman": {
       const pass = t / 3;

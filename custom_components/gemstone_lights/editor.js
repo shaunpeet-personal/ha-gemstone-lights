@@ -197,6 +197,14 @@ export const styles = `
   label.check {display:flex;align-items:center;gap:10px;min-height:44px;margin:0}
   input[type=checkbox] {height:20px;width:20px;margin:0}
   input[type=color] {padding:4px;cursor:pointer}
+  .animation-speed {display:grid;grid-template-columns:54px minmax(0,1fr) 5ch;gap:10px;align-items:end;margin:9px 0}
+  .animation-speed label {margin:0}
+  .animation-speed input[type=number] {text-align:center;appearance:textfield;padding-inline:4px}
+  .animation-speed input::-webkit-inner-spin-button {appearance:none}
+  .animation-speed input[type=range] {cursor:pointer;padding:0;border:0;background:transparent;margin:0}
+  .animation-speed output {line-height:44px;text-align:right;font-variant-numeric:tabular-nums}
+  .bulb-fade {align-items:end}
+  .bulb-fade .percentage label {margin:0}
   .palette-row {display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);min-height:50px}
   .palette-row button {min-width:36px;min-height:44px;padding:4px}
   .palette-row .palette-edit {flex:1;min-width:0;justify-content:start;gap:9px;color:inherit}
@@ -403,7 +411,12 @@ const stationary = new Set([
 ]);
 const modeOf = (effect) => !effect ? "Static" : stationary.has(effect) ? "Stationary" : "Moving";
 const effectDefaults = {
+  accent: { on_length: 1, off_length: 2 },
   fireworks: { count: 1, rocket_color: 0xffffff, travel: 50 },
+  glitter: { reverse_fade: 0, active_pct: 60 },
+  isofade: { on_length: 1, off_length: 2 },
+  pyramid_chase: { pyramid_length: 20, color_length: 1 },
+  smooth: { color_length: 10, spacing: 2 },
   tremor: { intensity: 50 },
 };
 const colourValue = (group, key) => key === "rocket" ? group.effect_settings.rocket_color
@@ -907,7 +920,8 @@ export class StudioEditor {
       ? `min="${options.min ?? 0}" max="${options.max ?? 255}" step="${options.decimal ? "any" : 1}" ${options.optional ? "" : "required"}`
       : "";
     const placeholder = options.placeholder ? `placeholder="${escape(options.placeholder)}"` : "";
-    return `<label>${caption}<input ${attr} type="${type}" value="${escape(value)}" ${limits} ${placeholder} maxlength="${options.length ?? 80}"></label>`;
+    const keypad = options.numeric ? 'inputmode="numeric"' : "";
+    return `<label>${caption}<input ${attr} type="${type}" value="${escape(value)}" ${limits} ${placeholder} ${keypad} maxlength="${options.length ?? 80}"></label>`;
   }
 
   brightness(label, level, accept) {
@@ -2461,14 +2475,49 @@ export class StudioEditor {
     return this.data.effects.filter((effect) => modeOf(effect) === mode);
   }
 
+  speedControl(group) {
+    // Both inputs use native steps. Only the readout rounds to a percentage.
+    const change = (speed, input) => {
+      if (speed < 0 || speed > 255) throw Error("Choose a speed from 0 to 255.");
+      group.speed = speed;
+      const row = input.closest(".animation-speed");
+      const other = row.querySelector(input.type === "range" ? "input[type=number]" : "input[type=range]");
+      other.value = String(speed);
+      other.setCustomValidity("");
+      row.querySelector("output").textContent = percent(speed);
+    };
+    return `<div class="animation-speed">
+      ${this.field("Speed", group.speed, change, "number", { numeric: true })}
+      ${this.field("Adjust speed", group.speed, change, "range", { compact: true })}
+      <output aria-label="Speed percentage">${percent(group.speed)}</output>
+    </div>`;
+  }
+
   nativeSettings(group) {
     if (!effectDefaults[group.animation]) return "";
     const settings = group.effect_settings;
-    const toggle = this.field("Custom settings", !!settings, (enabled, input) => {
+    const label = {
+      accent: "Custom bulb spacing", isofade: "Custom bulb spacing",
+      glitter: "Custom active bulbs & fade", pyramid_chase: "Custom pyramid & colour lengths",
+      smooth: "Custom colour length & spacing",
+    }[group.animation] ?? "Custom settings";
+    const toggle = this.field(label, !!settings, (enabled, input) => {
       input.checked = !!settings;
       this.act("effectSettings", enabled);
     }, "checkbox", { view: true });
     if (!settings) return toggle;
+    const count = (key, name, min = 1) => this.bind(settings, key, name, "number", { min, numeric: true });
+    if (group.animation === "accent" || group.animation === "isofade")
+      return toggle + `<div class="form">${count("on_length", "Bulbs on")}${count("off_length", "Bulbs off", 0)}</div>`;
+    if (group.animation === "glitter")
+      return toggle + `<div class="form bulb-fade">
+        <div class="percentage">${this.bind(settings, "active_pct", "Active bulbs", "number", { max: 100, numeric: true })}</div>
+        ${this.field("Reverse fade", !!settings.reverse_fade, v => { settings.reverse_fade = Number(v); }, "checkbox")}
+      </div>`;
+    if (group.animation === "pyramid_chase")
+      return toggle + `<div class="form">${count("pyramid_length", "Pyramid (bulbs)")}${count("color_length", "Colour (bulbs)")}</div>`;
+    if (group.animation === "smooth")
+      return toggle + `<div class="form">${count("color_length", "Colour (bulbs)")}${count("spacing", "Gap (bulbs)", 0)}</div>`;
     if (group.animation === "tremor")
       return toggle + this.bind(settings, "intensity", "Intensity (%)", "number", { max: 100 });
     return toggle + `<div class="form">
@@ -2491,7 +2540,7 @@ export class StudioEditor {
         actionPicker: true, view: true,
         items: this.effectsFor(mode).map((e) => [e, effectName(e)]),
       })}
-      ${hasMotion(group) ? this.bind(group, "speed", "Speed", "number") : ""}
+      ${hasMotion(group) ? this.speedControl(group) : ""}
       ${this.bind(group, "reverse", "Reverse direction", "checkbox")}
       ${group.animation === "motionless" ? hint("Fixed palette in native zone order.") :
         this.colourFields("Background", group.background ?? 0, (v) => { group.background = v; })}
