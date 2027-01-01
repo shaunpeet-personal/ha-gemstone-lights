@@ -1,5 +1,11 @@
 # Changelog
 
+## Roofline Studio 1.9.0-rc.26
+
+- Type the exact animation speed or use the slider. Both show the same 0–255 value with a percentage alongside. On-screen previews keep a steady pace.
+- Adjust bulb spacing for Accent and IsoFade, active percentage and fade direction for Glitter, colour length and gap for Smooth, and pyramid and colour lengths for Pyramid Chase. All five controls are optional.
+- After an explicitly permitted cloud Off, Studio can confirm a delayed response on a cleanup retry without sending another cloud command. [Read the RC26 upgrade notes](ROOFLINE_STUDIO.md#upgrade-to-rc26).
+
 ## Roofline Studio 1.9.0-rc.25
 
 - Combine shows that use different controllers in a rotation or profile. Studio turns off omitted controllers for that show. The rotation editor identifies which controllers will be off.

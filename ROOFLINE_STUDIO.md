@@ -1,4 +1,4 @@
-# Roofline Studio 1.9.0-rc.25
+# Roofline Studio 1.9.0-rc.26
 
 This fork starts from [Gemstone Lights v1.8.2](https://github.com/xagon0/ha-gemstone-lights/tree/8e61ca3575a6498d7e9ec44873272811fd5601b1).
 Credit for the original integration and protocol work belongs to Ethan Frances and
@@ -8,6 +8,19 @@ This prerelease uses the existing `gemstone_lights` domain. The custom
 integration repository is [shaunpeet-personal/ha-gemstone-lights](https://github.com/shaunpeet-personal/ha-gemstone-lights).
 Select the exact prerelease tag. The default branch still contains upstream
 v1.8.2. Keep playback supervised until hardware checks are complete.
+
+## Upgrade to RC26
+
+End playback, make a full HA backup and install the prerelease through
+HACS. Restart HA and refresh the panel. Existing shows keep their exact
+speeds and effect settings. No conversion is required.
+
+To test the new controls, open a moving group and expand **Animation**.
+Check that speed 128 displays as 50%. The preview keeps its usual pace.
+Use [the effect table](ANIMATION_REVIEW.md) to check which bulb settings
+are available. These settings still need comparison with real controllers.
+If you save new effect settings, restore the pre-upgrade backup to return
+to RC25. Older versions cannot read the new fields.
 
 ## Upgrade to RC25
 
@@ -100,7 +113,7 @@ restore the previous version and its matching storage and automations.
 1. Finish playback and live previews. Verify restoration, pause competing
    automations and back up HA, including custom integrations and hidden storage.
 2. Open the installed **shaunpeet-personal/ha-gemstone-lights** repository
-   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.25**.
+   in HACS or Marketplace. Enable prereleases and select **1.9.0-rc.26**.
    Refresh the repository if needed. Keep the installation, HA config entry
    and controller registrations in place.
 3. Restart HA, confirm the version and reload the browser. Sign in as the
@@ -217,7 +230,7 @@ Switching controllers in a group keeps the effect and asks for a new zone.
 
 On a disposable instance with no Gemstone integration, add the fork as an
 **Integration** custom repository in HACS or Marketplace. Enable prereleases,
-download **1.9.0-rc.25**, restart HA and confirm the installed version.
+download **1.9.0-rc.26**, restart HA and confirm the installed version.
 Continue with [First use](#first-use). If the upstream package is present,
 review [switching owners](#installation-and-rollback-rehearsal) first.
 
@@ -225,7 +238,7 @@ review [switching owners](#installation-and-rollback-rehearsal) first.
 
 1. Extract the source archive for the exact release tag outside
    Home Assistant. Confirm `custom_components/gemstone_lights/manifest.json`
-   reports `1.9.0-rc.25` and that the directory contains `studio.js`, `editor.js`,
+   reports `1.9.0-rc.26` and that the directory contains `studio.js`, `editor.js`,
    `setup.js`, `geometry.js`, `preview.js`, `scene.js`, `designer.js`, `selection.js` and `show_zones.js`. Keep `LICENSE`
    and the guides with the ZIP.
 2. Start with a disposable HA instance and no other Gemstone installation.
@@ -994,13 +1007,16 @@ app or external scheduler from writing to the same controller. Avoid overlapping
 commands and pause competing triggers before testing.
 
 A pending power-off sets `shutdown_pending`. This distinguishes it from
-preview restoration. The switch and automatic recovery use LAN only.
+preview restoration. Switch and automatic shutdown commands use LAN only.
 An administrator can explicitly call `gemstone_lights.shutdown` with
 `allow_cloud_off: true` to permit a cloud power-off if the LAN playback
 read fails. Studio requires a fresh cloud response matching the last
 sent design's ID, name and contents, then checks for an off response.
-Cloud reports may lag the hardware. This option never starts a design
-or restores a preview.
+Cloud reports may lag the hardware. If the cloud accepts Off but the
+immediate check fails, Studio keeps shutdown pending. While LAN remains
+unavailable, cleanup retries can read the cloud response again without
+resending Off. A fresh Off ends the wait. This option never starts a
+design or restores a preview.
 
 An unavailable controller with outstanding cleanup stays pending. Retry after restoring connectivity,
 or wait for automatic retries with backoff. Reload or restart ends the

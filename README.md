@@ -1,14 +1,16 @@
 # Roofline Studio for Gemstone Lights
 
-**1.9.0-rc.25 · Prerelease for supervised testing.** The Roofline Studio
+**1.9.0-rc.26 · Prerelease for supervised testing.** The Roofline Studio
 switch starts today's matching schedule or the eligible default. Choose a
 timed rotation or [profiles and stages](ROOFLINE_STUDIO.md#everyday-lighting).
 Define your stages in Studio. Home Assistant signals when to change stages.
 Each profile can change the show, brightness or speed, or keep playing.
 Manual Play takes control until you switch the lights off or resume automation.
 
-**Back up HA before [upgrading from an earlier prerelease](ROOFLINE_STUDIO.md#upgrade-to-rc25).**
-RC25 lets each show use a different set of controllers. Studio turns off
+**Back up HA before [upgrading from an earlier prerelease](ROOFLINE_STUDIO.md#upgrade-to-rc26).**
+RC26 adds a speed slider and optional bulb settings for Accent, IsoFade,
+Glitter, Smooth and Pyramid Chase. [Check effect coverage](ANIMATION_REVIEW.md).
+Each show can use a different set of controllers. Studio turns off
 controllers in the rotation or selected profile that the current show skips.
 Automated playback can continue on reachable controllers during a peer's LAN outage.
 Check **Setup → Controllers → Playback timings** for recovery decisions.
@@ -125,7 +127,7 @@ Requires **Home Assistant 2026.9.1 or later**.
 
 On a fresh test instance, add `https://github.com/shaunpeet-personal/ha-gemstone-lights`
 as a custom **Integration** repository in HACS or Marketplace. Enable
-prereleases and select **1.9.0-rc.25**. The default branch still contains
+prereleases and select **1.9.0-rc.26**. The default branch still contains
 upstream v1.8.2. Restart HA and confirm the installed version.
 
 If you already have upstream Gemstone Lights, review the
