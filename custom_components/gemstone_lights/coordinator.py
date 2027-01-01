@@ -914,18 +914,21 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             actual = await self.async_read_local_playback(device_id, retry=True)
         except StudioUnavailable:
+            awaiting_off = claim.get("cloud_off_sent") is True
             if (
                 not power_off
-                or not allow_cloud_off
+                or not (allow_cloud_off or awaiting_off)
                 or not self.api
                 or self._reauth_started
                 or (layout_error and not isinstance(layout_error, StudioUnavailable))
             ):
                 raise
-            # Explicit HA shutdown only. Never substitute cloud data for a
-            # preview restore, a LAN handoff or a failed-start rollback.
+            # Only an explicit HA shutdown can send a cloud command.
+            # A later retry can read its result, never repeat the write.
             self._studio_client(device_id)
-            await self._cloud_shutdown(device_id, claim)
+            if not awaiting_off:
+                await self._cloud_shutdown(device_id, claim)
+            await self._confirm_cloud_off(device_id)
             return None
         if not actual["onState"] and (power_off or actual == claim["original"]):
             return actual
@@ -952,7 +955,7 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return None
 
     async def _cloud_shutdown(self, device_id, claim):
-        """Only power off a freshly matched Studio design, then require readback."""
+        """Only power off a freshly matched Studio design."""
         if (delay := self._studio_write_delay(device_id)) > 0:
             await asyncio.sleep(delay)
         mark("cloud_compare")
@@ -973,6 +976,12 @@ class GemstoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mark("cloud_power_off")
         await self.api.async_set_power(device_id, False)
         self._last_write[device_id] = monotonic()
+        # The player journals outstanding claims if immediate readback fails.
+        claim["cloud_off_sent"] = True
+
+    async def _confirm_cloud_off(self, device_id):
+        """Acknowledge delayed power-off only from a fresh, explicit Off."""
+        mark("cloud_off_readback")
         confirmed = await self.api.async_get_state(device_id)
         if not isinstance(confirmed, dict) or confirmed.get("onState") is not False:
             raise HomeAssistantError("Cloud shutdown was not confirmed.")

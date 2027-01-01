@@ -2745,6 +2745,35 @@ async def test_explicit_shutdown_after_failed_stop(
     await studio_switch(hass, False)
 
 
+async def test_delayed_cloud_off_confirmation(
+    workspace, vendor, loaded_entry, hass, freezer
+):
+    # Given an authorised shutdown where the cloud still echoes the old design.
+    await two_controller_rotation(workspace, vendor, hass, loaded_entry)
+    await action(hass, "start_schedule", schedule_id=SCHEDULE)
+    freezer.tick(timedelta(seconds=4))
+    vendor.on_lan_request = lose_second
+    with pytest.raises(HomeAssistantError, match="Shutdown pending"):
+        await studio_switch(hass, False)
+    vendor.writes.clear()
+    vendor.echo_writes = False
+    with pytest.raises(HomeAssistantError, match="Shutdown pending"):
+        await action(hass, "shutdown", allow_cloud_off=True)
+    assert [w[:2] for w in vendor.writes if w[0] == "cloud"] == [("cloud", "aux")]
+    vendor.writes.clear()
+    # When Studio reloads the journal and a retry still sees On.
+    player = hass.data[PLAYER]
+    await player.initialize()
+    await elapse(hass, freezer, 31)
+    assert (await studio_info(hass))["playback"]["shutdown_pending"]
+    assert not vendor.writes
+    # Then a later Off releases the claim even while LAN remains down.
+    vendor.states["aux"]["onState"] = False
+    await elapse(hass, freezer, 61)
+    assert (await studio_info(hass))["playback"]["state"] == "idle"
+    assert not vendor.writes
+
+
 async def test_shutdown_cannot_replace_preview_restoration(
     workspace, vendor, hass, freezer
 ):
